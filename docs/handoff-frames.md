@@ -69,6 +69,21 @@ Key numbers:
   the carrier's top strip (link ribbon around the block corner, 30 to 35 cm), the four units
   (326 mm) along the 8 frames. Chain connector = 3V3, GND, I2C only; link = CAN FD.
 
+## State 2026-11-27 (updated 2026-11-27): print files with the contact
+
+- The contact is printing now from the pushed master (0d6d51d): `frame_flood.3mf`,
+  `infra_frame_flood.3mf`, `end_frame_flood.3mf`, `plane_carrier_half.3mf`. Set walls 0 on
+  the flood_modifiers object in each *_flood.3mf.
+- Next: when the prints arrive, check (1) 3 x 10 self-tapping screws bite in the 2.5 mm
+  pilots of the board and core standoffs without splitting them (PETG), (2) the flood
+  openings really open (walls 0 leaves the infill exposed on the rail side face),
+  (3) the end frame's corner flood boxes (y 5.5..8.5, 95 % inside plastic) print clean.
+- Open: the user's new board STEP `mech/frame/Unnamed2-Board without cooler (with
+  backplate).step` (100 MB, untracked) is the same board model as MoboLink in Frame.FCStd;
+  keep it out of git. Backups `Frame.pre-*.FCStd` are untracked too.
+- Dead end: drop-in claw mount (board slid into top/bottom slots, zip tie): built in
+  2149b23, reverted the same day, would not fit.
+
 ## Board screws: self-tapping, no inserts (2026-11-27)
 
 - The four standoff holes are pilot holes for 3 mm self-tapping screws (3 x 10 pan head,
