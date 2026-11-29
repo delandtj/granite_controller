@@ -163,6 +163,34 @@ Open:
   plane log.
 - Flaky sim test first_boot_then_power_a_node_on (pre-existing).
 
+Later that night (also pushed):
+
+- Link counters: the discovery scan probes each empty address once and
+  counts it as `scan probes / unanswered`, so `timeouts` on the console
+  `link` line now means a present plane went quiet (it was 2/s of scan
+  misses before, and the 3x retries held the link 420 ms every 10 s).
+- READMEs and firmware docs re-synced with the code by three agents
+  (firmware/README.md rewritten; plane-fd, sim, mcp2518fd, web,
+  docs/mqtt.md, docs/switch.md corrected); stale code comments fixed;
+  hot-and-hung scenario rewritten as a plane.
+- Crash record only attaches a coredump that is new (CRC identity in
+  NVS, 16ab319). Not yet seen on hardware in the stale case.
+
+Known bench quirk, not chased: **the controller's USB console can wedge
+it.** Opening /dev/ttyACM0 resets the C6 (USB Serial/JTAG reset on the
+DTR/RTS pattern, boot_reason `external`). On 2026-11-29 a script that
+opened/closed the port in a retry loop, then an `espflash reset` that
+hung holding the port, left the controller half-alive (ping yes, MQTT
+keepalive timeouts) for ~10 min until a task watchdog reset it; the PC
+side then dropped its whole USB hub (fixed by rebinding xhci
+0000:7b:00.0). Cause unproven: console output blocking was the guess,
+but the IDF driver-mode write drops after one short blocking timeout.
+In a frame nothing is on USB, so it only matters on the bench: open the
+console once and keep it open, never script rapid open/close. The crash
+record of that event (boot 76, count 1, unacked) wrongly carries the
+earlier test dump (written before 16ab319); still on the record, clear it
+when convenient.
+
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
 Two systemd user units, both marked temporary in their unit files. Linger
