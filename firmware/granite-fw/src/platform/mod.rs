@@ -41,7 +41,9 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::netif::NetifStack;
 use esp_idf_svc::sys::{
     esp_reset_reason, esp_reset_reason_t_ESP_RST_BROWNOUT, esp_reset_reason_t_ESP_RST_INT_WDT,
+    esp_reset_reason_t_ESP_RST_EXT, esp_reset_reason_t_ESP_RST_JTAG,
     esp_reset_reason_t_ESP_RST_PANIC, esp_reset_reason_t_ESP_RST_POWERON,
+    esp_reset_reason_t_ESP_RST_USB,
     esp_reset_reason_t_ESP_RST_SW, esp_reset_reason_t_ESP_RST_TASK_WDT,
     esp_reset_reason_t_ESP_RST_WDT, esp_restart, esp_timer_get_time,
     mbedtls_md_type_t_MBEDTLS_MD_SHA256, mbedtls_pkcs5_pbkdf2_hmac_ext,
@@ -92,6 +94,12 @@ pub fn boot_reason() -> BootReason {
         }
         r if r == esp_reset_reason_t_ESP_RST_BROWNOUT => BootReason::BrownOut,
         r if r == esp_reset_reason_t_ESP_RST_PANIC => BootReason::Panic,
+        r if r == esp_reset_reason_t_ESP_RST_EXT
+            || r == esp_reset_reason_t_ESP_RST_USB
+            || r == esp_reset_reason_t_ESP_RST_JTAG =>
+        {
+            BootReason::External
+        }
         _ => BootReason::Unknown,
     }
 }

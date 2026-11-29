@@ -143,7 +143,7 @@ What the record says:
 
 | Field | Reads |
 |---|---|
-| `reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out` or `unknown`. A reboot, an OTA or a factory reset is planned and writes nothing. |
+| `reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out` or `unknown`. A reboot, an OTA, a factory reset, the reset pin or opening the USB console port is planned and writes nothing. |
 | `panic` | The panic message and the line it came from, for a panic. This is the field that names the bug, and it used to reach the USB console only. |
 | `task`, `pc`, `ra`, `cause`, `mtval` | From the coredump, when one was written. |
 | `fw`, `image_sha` | The version and image hash that crashed - after an OTA, not the one now running. |

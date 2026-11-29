@@ -781,7 +781,8 @@ default: `docs/switch.md` section 12.
 ```
 
 - `boot_reason`: `power_on`, `software`, `task_watchdog`,
-  `int_watchdog`, `brown_out`, `panic`, `unknown`.
+  `int_watchdog`, `brown_out`, `panic`, `external` (reset pin, USB
+  Serial/JTAG - a host opening the console port - or JTAG), `unknown`.
 - `ota`: the running image: `valid`, `pending` (on probation),
   `invalid`, `factory`, `unknown`.
 - `heap` (ADR 0001 component 27): bytes. `free` now, `low` the least
@@ -930,7 +931,9 @@ The retained crash record (ADR 0007), the same JSON as
 - `reason` is one of `panic`, `task_watchdog`, `int_watchdog`,
   `brown_out`, `unknown` - the same names `status.boot_reason` uses. A
   planned restart (`power_on`, `software`: a reboot, an OTA, a factory
-  reset) writes no record at all.
+  reset; `external`: the reset pin or the USB console port) writes no
+  record at all. `cause` and `mtval` are 0 unless the reason is `panic`:
+  a watchdog has no exception to describe.
 - `panic` is only ever set for `reason: "panic"`; `task` and the four
   registers come from the coredump, so they are absent (`null`, `0`)
   when none was written.

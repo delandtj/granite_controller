@@ -276,6 +276,10 @@ pub enum BootReason {
     BrownOut,
     /// Panic or exception, usually with a core dump.
     Panic,
+    /// Reset from outside the firmware: the reset pin, the USB
+    /// Serial/JTAG peripheral (a host opening the USB console port) or
+    /// a JTAG debugger. Deliberate, so not a crash.
+    External,
     /// Could not be determined.
     Unknown,
 }
@@ -290,6 +294,7 @@ impl BootReason {
             BootReason::IntWatchdog => "int_watchdog",
             BootReason::BrownOut => "brown_out",
             BootReason::Panic => "panic",
+            BootReason::External => "external",
             BootReason::Unknown => "unknown",
         }
     }

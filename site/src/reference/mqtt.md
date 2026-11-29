@@ -37,7 +37,9 @@ described in the firmware guide `firmware/docs/switch.md` (sections 8,
 9 and 12); this book does not repeat them.
 
 `boot_reason` is one of `power_on`, `software`, `task_watchdog`,
-`int_watchdog`, `brown_out`, `panic`, `unknown`.
+`int_watchdog`, `brown_out`, `panic`, `external`, `unknown`.
+`external` is a reset from outside the firmware: the reset pin, or a
+computer opening the controller's USB console port.
 
 `<base>/crash` is the record a controller keeps of its own unplanned
 restarts, the same JSON as `GET /api/v1/crash` (its fields are in the

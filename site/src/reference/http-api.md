@@ -177,7 +177,7 @@ The crash record, field by field:
 | Field | Meaning |
 |---|---|
 | `count`, `unacked` | Unplanned restarts in total, and those nobody has acknowledged |
-| `last.reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out`, `unknown` (the names `boot_reason` uses). A planned restart writes no record |
+| `last.reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out`, `unknown` (the names `boot_reason` uses). A planned restart (reboot, OTA, factory reset, reset pin, USB console port) writes no record |
 | `last.panic` | The panic message and `file:line:col`, with the task name; only for `reason: "panic"` |
 | `last.task`, `last.pc`, `last.ra`, `last.cause`, `last.mtval` | From the coredump summary; absent (`null`, `0`) when no dump was written |
 | `last.image_sha` | First 16 hex of the crashed image's ELF SHA-256: the `key_id` of `/api/v1/firmware` for that image |

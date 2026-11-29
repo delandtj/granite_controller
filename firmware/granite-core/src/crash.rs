@@ -82,7 +82,7 @@ impl CrashReason {
     /// factory reset).
     pub const fn of_boot(reason: BootReason) -> Option<Self> {
         match reason {
-            BootReason::PowerOn | BootReason::Software => None,
+            BootReason::PowerOn | BootReason::Software | BootReason::External => None,
             BootReason::Panic => Some(CrashReason::Panic),
             BootReason::TaskWatchdog => Some(CrashReason::TaskWatchdog),
             BootReason::IntWatchdog => Some(CrashReason::IntWatchdog),
@@ -565,8 +565,13 @@ pub fn record_of_boot(
         record.task = (!dump.task.is_empty()).then(|| dump.task.to_string());
         record.pc = dump.pc;
         record.ra = dump.ra;
-        record.cause = dump.cause;
-        record.mtval = dump.mtval;
+        // mcause and mtval describe an exception. A watchdog reset has
+        // none, and the dump then carries the stack fill pattern
+        // (0xa5a5a5a5) there: leave them at 0 rather than report it.
+        if record.reason == CrashReason::Panic {
+            record.cause = dump.cause;
+            record.mtval = dump.mtval;
+        }
         record.image_sha = dump.image_sha.to_string();
     }
     record.boot_count = boot_count;
@@ -655,10 +660,39 @@ mod tests {
 
     #[test]
     fn a_planned_reset_writes_no_record() {
-        for reason in [BootReason::PowerOn, BootReason::Software] {
+        // External: the reset pin, or a host opening the USB console
+        // port, which resets the ESP32-C6 through USB Serial/JTAG.
+        for reason in [BootReason::PowerOn, BootReason::Software, BootReason::External] {
             assert_eq!(CrashReason::of_boot(reason), None);
             assert!(record_of_boot(reason, None, None, None, "0.1.0", 3).is_none());
         }
+    }
+
+    #[test]
+    fn a_watchdog_record_keeps_pc_and_ra_but_not_the_fill_pattern() {
+        // Seen on the bench: a task watchdog dump has no exception, and
+        // mcause / mtval read as the stack fill pattern.
+        let record = record_of_boot(
+            BootReason::TaskWatchdog,
+            None,
+            Some((13, "0.1.0")),
+            Some(DumpSummary {
+                task: "console",
+                pc: 0x4208_f064,
+                ra: 0x4209_549a,
+                cause: 0xa5a5_a5a5,
+                mtval: 0xa5a5_a5a5,
+                image_sha: "6b58253b8a08a51a",
+            }),
+            "0.1.0",
+            6,
+        )
+        .expect("a watchdog is unplanned");
+        assert_eq!(record.pc, 0x4208_f064);
+        assert_eq!(record.ra, 0x4209_549a);
+        assert_eq!(record.cause, 0);
+        assert_eq!(record.mtval, 0);
+        assert_eq!(record.task.as_deref(), Some("console"));
     }
 
     #[test]
