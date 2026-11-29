@@ -5,8 +5,8 @@ is on an isolated network and these are served from the firmware image
 (ADR 0001 component 8).
 
 - `index.html` - every page of the setup UI as one document: Status,
-  Network, MQTT, Nodes, Rules, Security, Firmware, Maintenance, plus the
-  first-setup and login panels.
+  Network, MQTT, Switch, Nodes, Rules, Security, Firmware, Maintenance,
+  plus the first-setup and login panels.
 - `app.js` - the whole client: `/id` on load decides between first setup,
   login and the application; everything else is `fetch` against
   `/api/v1/...`.
@@ -27,9 +27,11 @@ and commit `dist/` with the change. `./build.sh --check` fails when
 `dist/` is stale, which is what CI should call.
 
 The script also enforces the 100 KB uncompressed budget from ADR 0001
-("the HTTP assets (gzip'd, under 100 KB)"). Current size: 72697 bytes
-raw, 21162 gzipped (`index.html` 21333 -> 6161, `app.js` 46844 ->
-13506, `style.css` 4520 -> 1495). `--check` still writes the fresh
+("the HTTP assets (gzip'd, under 100 KB)"). Current size: 97607 bytes
+raw, 27607 gzipped (`index.html` 31333 -> 8586, `app.js` 61582 ->
+17434, `style.css` 4692 -> 1587), so there is about 4.7 KB of raw
+budget left: the next page that needs a form of its own probably costs
+more than that. `--check` still writes the fresh
 `dist/`; what it adds is a non-zero exit when what was committed did
 not match.
 

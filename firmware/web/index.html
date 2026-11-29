@@ -74,6 +74,7 @@
     <button data-tab="status" class="active">Status</button>
     <button data-tab="network">Network</button>
     <button data-tab="mqtt">MQTT</button>
+    <button data-tab="switch">Switch</button>
     <button data-tab="nodes">Nodes</button>
     <button data-tab="rules">Rules</button>
     <button data-tab="security">Security</button>
@@ -122,10 +123,24 @@
       <table id="plane-table">
         <thead><tr><th>#</th><th>Address</th><th>Type</th><th>Firmware</th>
           <th>Bus</th><th>Temp</th><th>Boots</th><th>Uptime</th><th>Image</th>
-          <th>Units</th></tr></thead>
+          <th>Units</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
       <p class="dim" id="plane-note"></p>
+      <p class="dim">
+        <code>log</code> reads that plane's own log ring now, over the
+        link: a few dozen lines, the plane's view and not the controller's.
+        They go to the controller log as well, so the Maintenance log has
+        them too.
+      </p>
+      <p class="dim" id="plane-log-head" hidden></p>
+      <pre id="plane-log" class="log" hidden></pre>
+    </div>
+    <!-- ADR 0006: the block switch, absent from the state while no
+         switch section is enabled. -->
+    <div class="card" id="switch-card" hidden>
+      <h2>Block switch</h2>
+      <div id="switch-live"></div>
     </div>
   </section>
 
@@ -202,6 +217,132 @@
           clear the stored client certificate and key</label>
         <button type="submit">Save credentials</button>
       </form>
+    </div>
+  </section>
+
+  <!-- ADR 0006: the two block switch sections. One form, which section
+       it edits is the select at the top. -->
+  <section id="tab-switch" class="tab" hidden>
+    <div class="card">
+      <h2>Block switch</h2>
+      <p class="dim">
+        Reading is the default: without <code>manage</code> the only POST
+        the controller ever sends the switch is the login. Saving replaces
+        the whole section, and it is staged and applied like a network
+        change - a VLAN or address mistake can cut this session - so
+        confirm it before the window passes or both the section and the
+        switch go back. The switch's own login password is a controller
+        secret, not settable here or over the API (ADR 0006 component 19):
+        it is the factory <code>admin</code> until provisioning changes it.
+      </p>
+      <label>Section
+        <select id="sw-which">
+          <option value="switch">switch - the first block</option>
+          <option value="switch2">switch2 - the second block</option>
+        </select></label>
+      <p class="dim">Switching sections reloads the form, so save
+        first.</p>
+      <form id="sw-form">
+        <label class="check"><input id="sw-enabled" type="checkbox">
+          enabled (talk to the switch at all)</label>
+        <label class="check"><input id="sw-manage" type="checkbox">
+          manage (allow writes; without it the desired state is ignored)</label>
+        <label class="check"><input id="sw-enforce" type="checkbox">
+          enforce (put the desired state back when the switch drifts from
+          it; off means drift is only reported)</label>
+        <label>Management address or hostname <input id="sw-host"></label>
+        <label>MAC from provisioning (empty = do not check) <input id="sw-mac"
+          placeholder="1c:2a:a3:24:26:7e"></label>
+        <label>Login user <input id="sw-user" placeholder="admin"></label>
+        <label>Uplink port, protected from VLAN and admin-state changes
+          (0 = none) <input id="sw-uplink_port" type="number" min="0" max="9"></label>
+        <h3>Poll periods (s)</h3>
+        <div class="grid-form">
+          <label>Link and counters <input id="sw-poll-stats_s" type="number" min="1"></label>
+          <label>Uptime, firmware, MAC <input id="sw-poll-info_s" type="number" min="5"></label>
+          <label>MAC table walk <input id="sw-poll-mac_s" type="number" min="10"></label>
+          <label>Drift check <input id="sw-poll-drift_s" type="number" min="30"></label>
+          <label>Counters publish <input id="sw-poll-counters_s" type="number" min="5"></label>
+        </div>
+        <h3>Desired state</h3>
+        <p class="dim">
+          What is left empty or unticked is not managed: the switch keeps
+          whatever it has there. The VLAN list is the exception - tick it and
+          it is the complete table, so a VLAN not in it is deleted (VLAN 1
+          never is). A port that is not in the table below is left alone.
+        </p>
+        <label class="check"><input id="sw-vlans-on" type="checkbox">
+          manage the VLAN table</label>
+        <label>VLANs, <code>id</code> or <code>id:name</code>, comma
+          separated (names up to 14 characters)
+          <input id="sw-vlans" placeholder="1, 100:data, 200:backend"></label>
+        <label>Maximum frame size
+          <select id="sw-jumbo">
+            <option value="">not managed</option>
+            <option value="0">jumbo frames off</option>
+            <option value="1522">1522</option>
+            <option value="1536">1536</option>
+            <option value="1552">1552</option>
+            <option value="9216">9216</option>
+            <option value="10000">10000</option>
+            <option value="12000">12000</option>
+          </select></label>
+        <label>Loop prevention
+          <select id="sw-loop">
+            <option value="">not managed</option>
+            <option value="off">off</option>
+            <option value="loop">loop detection</option>
+            <option value="stp">spanning tree (flaps the uplink for ~10 s)</option>
+          </select></label>
+        <h3>Ports</h3>
+        <table id="sw-port-table">
+          <thead><tr><th>Port</th><th>Mode</th><th>Access VLAN</th>
+            <th>Native VLAN</th><th>Allowed (tagged)</th><th>Admin</th>
+            <th>Speed</th><th>Node</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="row">
+          <label class="check">Add port
+            <input id="sw-port-add-n" type="number" min="1" max="9"></label>
+          <button type="button" id="sw-port-add">Add</button>
+        </div>
+        <p class="dim">
+          Port 9 is the SFP+ cage: the only one that does 10g and the only
+          one that cannot do 10m. <code>Node</code> is your statement about
+          cabling - never written to the switch, it is what routes a command
+          that names a node, and a port labelled with one may not carry
+          VLAN 1, where the switch's web UI answers.
+        </p>
+        <h3>Storm control</h3>
+        <label class="check"><input id="sw-storm-on" type="checkbox">
+          manage storm control</label>
+        <label>Ports, a range list <input id="sw-storm-ports" placeholder="1-8"></label>
+        <div class="grid-form">
+          <label>Broadcast (Kbit/s) <input id="sw-storm-bcast_kbps" type="number" min="0"></label>
+          <label>Multicast (Kbit/s) <input id="sw-storm-mcast_kbps" type="number" min="0"></label>
+          <label>Unknown unicast (Kbit/s)
+            <input id="sw-storm-unknown_ucast_kbps" type="number" min="0"></label>
+          <label>Unknown multicast (Kbit/s)
+            <input id="sw-storm-unknown_mcast_kbps" type="number" min="0"></label>
+        </div>
+        <h3>The switch's management address</h3>
+        <label class="check"><input id="sw-ip-on" type="checkbox">
+          manage the switch's own address</label>
+        <label>Mode
+          <select id="sw-ip-mode"><option value="dhcp">DHCP</option>
+            <option value="static">Static</option></select></label>
+        <label>Address (CIDR) <input id="sw-ip-addr" placeholder="192.168.64.241/24"></label>
+        <label>Gateway <input id="sw-ip-gw" placeholder="192.168.64.254"></label>
+        <p class="dim">
+          Applied last. Get it wrong and only a console on the switch or a
+          factory reset brings it back, so if the switch stops answering,
+          let the confirm window run out instead of confirming.
+        </p>
+        <button type="submit">Stage and apply</button>
+      </form>
+      <div class="row">
+        <button id="sw-reload">Reload from the controller</button>
+      </div>
     </div>
   </section>
 
@@ -333,6 +474,26 @@
       </form>
     </div>
     <div class="card">
+      <h2>Login policy</h2>
+      <p class="dim">
+        How long a session cookie lives, and the lockout: after this many
+        wrong passwords in a row the login is refused for the lockout time,
+        whoever asks. Part of the <code>sec</code> section, so it is staged
+        like a network change - confirm it or the stored values come back.
+      </p>
+      <form id="login-policy-form">
+        <label>Session lifetime (hours)
+          <input id="sec-session_hours" type="number" min="1" max="8760"></label>
+        <label>Failed logins before the lockout
+          <input id="sec-max_login_fails" type="number" min="1" max="255"></label>
+        <label>Lockout (s) <input id="sec-lockout_s" type="number" min="0"></label>
+        <label class="check"><input id="sec-id_on_plain_http" type="checkbox">
+          serve <code>/id</code> on plain HTTP too (the recovery path: the
+          device id, MAC, firmware and fingerprint, without a login)</label>
+        <button type="submit">Save</button>
+      </form>
+    </div>
+    <div class="card">
       <h2>API tokens</h2>
       <p class="dim">A token is 32 random bytes, shown once and stored
         hashed. It is preferred over the session cookie when a request sends
@@ -427,6 +588,39 @@
   </section>
 
   <section id="tab-maint" class="tab" hidden>
+    <div class="card">
+      <h2>System</h2>
+      <p class="dim">
+        The <code>sys</code> section, saved straight through: nothing here
+        can cut the session, so there is no confirm step.
+      </p>
+      <form id="sys-form">
+        <label>Device id (empty = <code>granite-&lt;mac6&gt;</code>)
+          <input id="sys-device_id" placeholder="granite-xxxxxx"></label>
+        <label>Log level (records at or above it are published)
+          <select id="sys-log_level">
+            <option value="error">error</option>
+            <option value="warn">warn</option>
+            <option value="info">info</option>
+            <option value="debug">debug</option>
+            <option value="trace">trace</option>
+          </select></label>
+        <label>OTA validation window (s, 0 = the 600 s default)
+          <input id="sys-t_validate_s" type="number" min="0"></label>
+        <label>Time zone, for display only (timestamps on the wire are UTC)
+          <input id="sys-timezone" placeholder="UTC"></label>
+        <label class="check"><input id="sys-coredump_report" type="checkbox">
+          publish a core-dump summary on the next boot</label>
+        <button type="submit">Save</button>
+      </form>
+      <p class="dim">
+        The log level applies at once. The device id is read at boot and
+        names the self-signed certificate, so reboot after changing it; the
+        same goes for the validation window, which is how long a freshly
+        booted image has to prove itself before the bootloader rolls back
+        to the other slot.
+      </p>
+    </div>
     <div class="card">
       <h2>Configuration</h2>
       <div class="row">

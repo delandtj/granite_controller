@@ -143,6 +143,7 @@ for (const b of $('tabs').querySelectorAll('button')) {
     for (const tab of document.querySelectorAll('.tab')) {
       show(tab, tab.id === 'tab-' + b.dataset.tab);
     }
+    if (b.dataset.tab === 'switch') { fillSwitch(); }
     if (b.dataset.tab === 'security') { loadTokens(); }
     if (b.dataset.tab === 'firmware') { loadFirmware(); }
     if (b.dataset.tab === 'maint') { loadLog(); }
@@ -162,6 +163,23 @@ function row(table, label, value, cls) {
   table.appendChild(tr);
 }
 
+// A table the page did not declare in the HTML, head and all: the live
+// switch cards are one table per switch, so they are built here.
+function headedTable(labels) {
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const tr = document.createElement('tr');
+  for (const label of labels) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    tr.appendChild(th);
+  }
+  head.appendChild(tr);
+  const body = document.createElement('tbody');
+  table.append(head, body);
+  return [table, body];
+}
+
 async function refreshStatus() {
   const r = await api('GET', '/api/v1/status', null, { quiet: true });
   if (r.status === 401) { toLogin('Session expired, log in again.'); return; }
@@ -169,6 +187,7 @@ async function refreshStatus() {
   status = r.data;
   renderNodes();
   renderPlanes();
+  renderSwitchLive();
   renderSensors();
   renderNet();
   renderMqtt();
@@ -415,7 +434,7 @@ function renderPlanes() {
   body.textContent = '';
   const planes = (status.state && status.state.planes) || [];
   if (!planes.length) {
-    emptyRow(table, 10, 'No plane answers. Check the address straps, the ' +
+    emptyRow(table, 11, 'No plane answers. Check the address straps, the ' +
       'link ribbons and the termination on the last unit board.');
     $('plane-note').textContent = '';
     return;
@@ -439,6 +458,14 @@ function renderPlanes() {
       .map((u) => u.unit + (u.latched_off ? ' (latched off)' : ''));
     cell(tr, units.length ? units.join(', ') : 'none',
       units.length ? '' : 'state-fault');
+    const tools = document.createElement('td');
+    const log = document.createElement('button');
+    log.className = 'small';
+    log.textContent = 'log';
+    log.title = "read this plane's own log ring now";
+    log.onclick = () => planeLog(p.plane);
+    tools.appendChild(log);
+    tr.appendChild(tools);
     body.appendChild(tr);
   }
   $('plane-note').textContent = lost
@@ -446,6 +473,106 @@ function renderPlanes() {
       'record of which slots were off; the controller re-applies the nodes ' +
       'it last commanded off.'
     : '';
+}
+
+// GET /api/v1/planes/<n>/log: the plane's own ring, read for this
+// request (the controller sends the plane a plane_log command and waits),
+// so what it shows is what the plane has just written. `stale` means the
+// plane did not answer and the lines are the controller's cache.
+// The plane has three levels of its own; anything else it may add later
+// is shown as the number.
+const PLANE_LEVELS = { 1: 'error', 2: 'warn', 3: 'info' };
+
+async function planeLog(plane) {
+  const head = $('plane-log-head');
+  const view = $('plane-log');
+  head.textContent = `plane ${plane}: reading the log ring...`;
+  view.textContent = '';
+  show(head, true);
+  show(view, true);
+  const r = await api('GET', `/api/v1/planes/${plane}/log`);
+  if (!r.ok) {
+    head.textContent = `plane ${plane}: the log could not be read.`;
+    return;
+  }
+  const lines = r.data.lines || [];
+  head.textContent = `plane ${plane}: ${lines.length} line(s)` +
+    (r.data.stale
+      ? ', stale: the plane did not answer, so these are the lines the ' +
+        'controller already had'
+      : '');
+  view.textContent = lines.length
+    ? lines.map((l) => `${(l.uptime_ms / 1000).toFixed(3)} ` +
+      `${PLANE_LEVELS[l.level] || l.level} ${l.text}`).join('\n')
+    : '(the ring is empty)';
+}
+
+// --- the block switch on the Status page (ADR 0006) -------------------
+
+// The two switch sections, and what to call them on the page. A section
+// that is not enabled is not in the state payload at all.
+const SWITCHES = [['switch', 'switch - the first block'],
+  ['switch2', 'switch2 - the second block']];
+
+function renderSwitchLive() {
+  const host = $('switch-live');
+  const state = status.state || {};
+  const live = SWITCHES.filter(([key]) => state[key]);
+  show($('switch-card'), live.length > 0);
+  host.textContent = '';
+  for (const [key, label] of live) {
+    const obs = state[key];
+    const head = document.createElement('h3');
+    head.textContent = label;
+    host.appendChild(head);
+    const summary = document.createElement('table');
+    const sbody = document.createElement('tbody');
+    summary.appendChild(sbody);
+    row(sbody, 'reachable', obs.reachable ? 'yes' : 'no',
+      obs.reachable ? 'state-on' : 'state-fault');
+    row(sbody, 'firmware', obs.fw || '-');
+    row(sbody, 'mac', obs.mac || '-');
+    row(sbody, 'uptime', obs.uptime_s + ' s');
+    const flags = [];
+    if (obs.managed) { flags.push('managed: the controller may write'); }
+    if (obs.mismatch) {
+      flags.push('MAC mismatch: nothing past info.cgi is read');
+    }
+    if (obs.fw_unknown) {
+      flags.push('no verified profile for this model and firmware: ' +
+        'polled, never written');
+    }
+    row(sbody, 'flags', flags.length ? flags.join('; ') : 'read-only',
+      obs.mismatch || obs.fw_unknown ? 'state-fault' : 'dim');
+    const drift = obs.drift || [];
+    row(sbody, 'drift', drift.length ? drift.join('; ') : 'none',
+      drift.length ? 'state-busy' : 'dim');
+    const exposed = obs.mgmt_exposed || [];
+    row(sbody, 'VLAN 1 on', exposed.length
+      ? exposed.join(', ') + ' (neither the uplink nor the controller: ' +
+        "whatever hangs there reaches the switch's web UI)"
+      : 'none reported', exposed.length ? 'state-fault' : 'dim');
+    host.appendChild(summary);
+    const [ports, pbody] = headedTable(['Port', 'Admin', 'Link', 'Speed',
+      'VLAN mode', 'VLAN', 'Node', 'MACs seen']);
+    for (const p of obs.ports || []) {
+      const tr = document.createElement('tr');
+      cell(tr, p.port);
+      cell(tr, p.enabled ? 'enabled' : 'disabled',
+        p.enabled ? '' : 'state-off');
+      cell(tr, p.link ? 'up' : 'down', p.link ? 'state-on' : 'state-off');
+      cell(tr, p.speed);
+      cell(tr, p.vlan_mode);
+      cell(tr, p.vlan);
+      cell(tr, p.node);
+      cell(tr, (p.macs || []).join(' ') || '-', 'mono');
+      pbody.appendChild(tr);
+    }
+    if (!(obs.ports || []).length) {
+      emptyRow(ports, 8, 'No port page was read yet.');
+    }
+    host.appendChild(ports);
+  }
 }
 
 function renderSensors() {
@@ -530,9 +657,11 @@ async function loadConfig() {
   config = r.data;
   fillNet();
   fillMqtt();
+  fillSwitch();
   fillNodes();
   fillRules();
   fillSecurity();
+  fillSys();
 }
 
 function val(id, v) {
@@ -651,6 +780,194 @@ $('mqttcred-form').onsubmit = async (e) => {
   $('mqttcred-clear-pair').checked = false;
   banner('Broker credentials saved. The broker worker uses them on its ' +
     'next connection attempt.', 'ok');
+  loadConfig();
+};
+
+// --- the block switch sections (ADR 0006) -----------------------------
+
+// Both sections have the same shape, so the page has one form and the
+// select at the top says which of the two it is editing.
+function swSection() { return $('sw-which').value; }
+
+const SW_POLL = ['stats_s', 'info_s', 'mac_s', 'drift_s', 'counters_s'];
+const SW_STORM = ['bcast_kbps', 'mcast_kbps', 'unknown_ucast_kbps',
+  'unknown_mcast_kbps'];
+// `-` is "not managed": the key is left out of `desired` and the switch
+// keeps whatever it has.
+const PORT_MODES = [['', '-'], ['access', 'access'], ['trunk', 'trunk']];
+const PORT_ADMIN = [['', '-'], ['up', 'enabled'], ['down', 'disabled']];
+const PORT_SPEEDS = [['', '-'], ['auto', 'auto'], ['10m', '10m'],
+  ['100m', '100m'], ['1g', '1g'], ['2.5g', '2.5g'], ['10g', '10g']];
+
+function pairSelect(pairs, value, cls) {
+  const s = document.createElement('select');
+  s.className = cls;
+  for (const [v, label] of pairs) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = label; o.selected = v === value;
+    s.appendChild(o);
+  }
+  return s;
+}
+
+function inputCell(tr, cls, value, type, min, max) {
+  const td = document.createElement('td');
+  const i = document.createElement('input');
+  i.className = cls;
+  if (type) { i.type = type; }
+  if (min !== undefined) { i.min = min; i.max = max; }
+  i.value = value === null || value === undefined ? '' : value;
+  td.appendChild(i);
+  tr.appendChild(td);
+  return i;
+}
+
+function selectCell(tr, pairs, value, cls) {
+  const td = document.createElement('td');
+  td.appendChild(pairSelect(pairs, value, cls));
+  tr.appendChild(td);
+}
+
+// One `desired.ports` entry. Only `port` is required; every other
+// control left at `-` or empty means that key is not written at all.
+function swPortRow(p) {
+  const tr = document.createElement('tr');
+  inputCell(tr, 'p-port', p.port, 'number', 1, 9);
+  selectCell(tr, PORT_MODES, p.mode || '', 'p-mode');
+  inputCell(tr, 'p-vlan', p.vlan, 'number', 1, 4094);
+  inputCell(tr, 'p-native', p.native, 'number', 1, 4094);
+  inputCell(tr, 'p-allowed', (p.allowed || []).join(', '));
+  selectCell(tr, PORT_ADMIN,
+    p.enabled === true ? 'up' : (p.enabled === false ? 'down' : ''), 'p-admin');
+  selectCell(tr, PORT_SPEEDS, p.speed || '', 'p-speed');
+  inputCell(tr, 'p-node', p.node, 'number', 1, 64);
+  const tools = document.createElement('td');
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'small danger';
+  del.textContent = 'x';
+  del.title = 'stop managing this port; the switch keeps what it has';
+  del.onclick = () => tr.remove();
+  tools.appendChild(del);
+  tr.appendChild(tools);
+  return tr;
+}
+
+function fillSwitch() {
+  if (!config) { return; }
+  const c = config[swSection()] || {};
+  for (const k of ['enabled', 'manage', 'enforce', 'host', 'mac', 'user',
+    'uplink_port']) { val('sw-' + k, c[k]); }
+  const poll = c.poll || {};
+  for (const k of SW_POLL) { val('sw-poll-' + k, poll[k]); }
+  const d = c.desired || {};
+  const vlans = Array.isArray(d.vlans);
+  val('sw-vlans-on', vlans);
+  val('sw-vlans', vlans
+    ? d.vlans.map((v) => (v.name ? v.id + ':' + v.name : String(v.id))).join(', ')
+    : '');
+  val('sw-jumbo', d.jumbo === null || d.jumbo === undefined ? '' : String(d.jumbo));
+  val('sw-loop', d.loop || '');
+  const storm = d.storm || {};
+  val('sw-storm-on', !!d.storm);
+  val('sw-storm-ports', storm.ports);
+  for (const k of SW_STORM) { val('sw-storm-' + k, storm[k]); }
+  const ip = d.ip || {};
+  val('sw-ip-on', !!d.ip);
+  val('sw-ip-mode', ip.mode || 'dhcp');
+  val('sw-ip-addr', ip.addr);
+  val('sw-ip-gw', ip.gw);
+  const body = $('sw-port-table').querySelector('tbody');
+  body.textContent = '';
+  for (const p of d.ports || []) { body.appendChild(swPortRow(p)); }
+}
+
+$('sw-which').onchange = fillSwitch;
+$('sw-reload').onclick = () => { loadConfig(); };
+
+$('sw-port-add').onclick = () => {
+  const port = Number($('sw-port-add-n').value);
+  if (!(port >= 1 && port <= 9)) { banner('A port is 1..9.', 'err'); return; }
+  const body = $('sw-port-table').querySelector('tbody');
+  const rows = [...body.querySelectorAll('tr')];
+  if (rows.some((tr) => Number(tr.querySelector('.p-port').value) === port)) {
+    banner(`Port ${port} is already in the table.`, 'err');
+    return;
+  }
+  const after = rows.find((tr) => Number(tr.querySelector('.p-port').value) > port);
+  body.insertBefore(swPortRow({ port }), after || null);
+  $('sw-port-add-n').value = '';
+  clearBanner();
+};
+
+// PUT /api/v1/config/switch (or /switch2) replaces the whole section, so
+// every key goes out; inside `desired` the opposite holds, a key that is
+// left out is not managed. The section is staged like a network change,
+// and the switch is really reconfigured while it is staged.
+$('sw-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const section = swSection();
+  const desired = {};
+  if ($('sw-vlans-on').checked) {
+    desired.vlans = $('sw-vlans').value.split(',')
+      .map((s) => s.trim()).filter((s) => s.length)
+      .map((s) => {
+        const colon = s.indexOf(':');
+        const id = Number((colon < 0 ? s : s.slice(0, colon)).trim());
+        const name = colon < 0 ? '' : s.slice(colon + 1).trim();
+        return name ? { id, name } : { id };
+      });
+  }
+  const ports = [...$('sw-port-table').querySelectorAll('tbody tr')].map((tr) => {
+    const g = (cls) => tr.querySelector('.' + cls);
+    const p = { port: Number(g('p-port').value) || 0 };
+    if (g('p-mode').value) { p.mode = g('p-mode').value; }
+    if (g('p-vlan').value.trim()) { p.vlan = Number(g('p-vlan').value); }
+    if (g('p-native').value.trim()) { p.native = Number(g('p-native').value); }
+    const allowed = g('p-allowed').value.split(',')
+      .map((s) => Number(s.trim())).filter((n) => n > 0);
+    if (allowed.length) { p.allowed = allowed; }
+    if (g('p-admin').value) { p.enabled = g('p-admin').value === 'up'; }
+    if (g('p-speed').value) { p.speed = g('p-speed').value; }
+    if (g('p-node').value.trim()) { p.node = Number(g('p-node').value); }
+    return p;
+  });
+  if (ports.length) { desired.ports = ports; }
+  if ($('sw-jumbo').value !== '') { desired.jumbo = Number($('sw-jumbo').value); }
+  if ($('sw-loop').value !== '') { desired.loop = $('sw-loop').value; }
+  if ($('sw-storm-on').checked) {
+    const storm = { ports: $('sw-storm-ports').value.trim() };
+    for (const k of SW_STORM) {
+      const v = $('sw-storm-' + k).value.trim();
+      if (v !== '') { storm[k] = Number(v); }
+    }
+    desired.storm = storm;
+  }
+  if ($('sw-ip-on').checked) {
+    desired.ip = {
+      mode: $('sw-ip-mode').value,
+      addr: $('sw-ip-addr').value.trim(),
+      gw: $('sw-ip-gw').value.trim(),
+    };
+  }
+  const poll = {};
+  for (const k of SW_POLL) { poll[k] = num('sw-poll-' + k); }
+  const r = await api('PUT', '/api/v1/config/' + section, {
+    enabled: $('sw-enabled').checked,
+    manage: $('sw-manage').checked,
+    host: $('sw-host').value.trim(),
+    mac: $('sw-mac').value.trim(),
+    user: $('sw-user').value.trim(),
+    uplink_port: num('sw-uplink_port'),
+    enforce: $('sw-enforce').checked,
+    poll,
+    desired,
+  });
+  if (!r.ok) { return; }
+  banner(`${section} staged and applied to the switch, not saved to it. ` +
+    `Confirm within ${r.data.confirm_s} s or both the section and the ` +
+    'switch go back to what they were.', '',
+  { label: 'Confirm', run: confirmStaged });
   loadConfig();
 };
 
@@ -1018,6 +1335,10 @@ $('rules-save').onclick = async () => {
 function fillSecurity() {
   $('cert-sha').textContent = text(ident.cert_sha256);
   val('fleet-pem', config.sec.fleet_recovery_pubkey_pem);
+  val('sec-session_hours', config.sec.session_hours);
+  val('sec-max_login_fails', config.sec.max_login_fails);
+  val('sec-lockout_s', config.sec.lockout_s);
+  val('sec-id_on_plain_http', config.sec.id_on_plain_http);
   const m = config.sec.modbus;
   val('modbus-enabled', m.enabled);
   val('modbus-port', m.port);
@@ -1025,6 +1346,31 @@ function fillSecurity() {
   val('modbus-max_conn', m.max_conn);
   val('modbus-allow', (m.allow || []).join(', '));
 }
+
+// The login policy is part of the `sec` section and there is no route of
+// its own for it, so this is a PUT of the whole section: start from what
+// was loaded, because a key left out of the body falls back to its
+// default (which would drop the fleet key, the device certificate and
+// the Modbus settings). `sec` is staged like a network change.
+$('login-policy-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const sec = Object.assign({}, config.sec, {
+    session_hours: num('sec-session_hours'),
+    max_login_fails: num('sec-max_login_fails'),
+    lockout_s: num('sec-lockout_s'),
+    id_on_plain_http: $('sec-id_on_plain_http').checked,
+  });
+  const r = await api('PUT', '/api/v1/config/sec', sec);
+  if (!r.ok) { return; }
+  if (r.data && r.data.staged) {
+    banner('Login policy staged. Confirm within ' +
+      `${r.data.confirm_s} s or the stored one comes back.`, '',
+    { label: 'Confirm', run: confirmStaged });
+  } else {
+    banner('Login policy saved.', 'ok');
+  }
+  loadConfig();
+};
 
 $('pw-form').onsubmit = async (e) => {
   e.preventDefault();
@@ -1208,6 +1554,35 @@ $('fw-mark-valid').onclick = async () => {
 };
 
 // --- maintenance ------------------------------------------------------
+
+// The `sys` section. Not one of the sections a mistake can cut the
+// session with, so the controller writes it straight through: no staging
+// and no confirm. The log level takes effect at once; the device id and
+// the validation window are read at boot.
+function fillSys() {
+  const s = config.sys;
+  val('sys-device_id', s.device_id);
+  val('sys-log_level', s.log_level);
+  val('sys-t_validate_s', s.t_validate_s);
+  val('sys-timezone', s.timezone);
+  val('sys-coredump_report', s.coredump_report);
+  $('sys-device_id').placeholder = text(ident.device);
+}
+
+$('sys-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const r = await api('PUT', '/api/v1/config/sys', {
+    device_id: $('sys-device_id').value.trim(),
+    log_level: $('sys-log_level').value,
+    t_validate_s: num('sys-t_validate_s'),
+    coredump_report: $('sys-coredump_report').checked,
+    timezone: $('sys-timezone').value.trim(),
+  });
+  if (!r.ok) { return; }
+  banner('System settings saved. A changed device id or validation ' +
+    'window needs a reboot; the log level is live.', 'ok');
+  loadConfig();
+};
 
 $('cfg-export').onclick = async () => {
   const r = await api('GET', '/api/v1/config/export');
