@@ -117,6 +117,52 @@ production prints are with the contact.**
   (about 1 in 3-4 runs, alone): its `action_done` log-tail check races.
   Not fixed.
 
+## 2026-11-29 (late): setup page, crash record, single-file book
+
+Done, all on master (pushed up to fdab866; e57aa96 and this handoff
+are local until the next push):
+
+- Setup page (firmware/web) brought up to the current API (83a976a):
+  node table on power/host, per-node settings keyed by id, rules with
+  every source/verb, MQTT credentials, staged Modbus allow-list. The old
+  Nodes editor would have wrecked the nodes section on Save. Checked
+  against the sim with curl only (no browser here); look at it in a
+  browser on the bench. Book chapter: site/src/operation/setup-page.md.
+- Crash record, ADR 0007 (ee4c1b2, dfea8f8, e57aa96): panic hook into
+  RTC no-init, NVS record + counters, /api/v1/crash (+ack/clear),
+  status block, red banner, retained <base>/crash, Modbus IR 17-19 and
+  fault bit 10, console `crash`. Bench-tested with the crash-test image
+  (`cargo build --release --features crash-test`, console
+  `crash test-panic` / `crash test-wdt`): both recorded correctly. The
+  bench run found two bugs, fixed in e57aa96: USB/JTAG/reset-pin resets
+  are now boot_reason `external` (planned, no record; opening the
+  controller's USB console port resets the C6), and watchdog records
+  keep cause/mtval 0 instead of the 0xa5a5a5a5 fill. Uptime-before is
+  as fresh as the last 10 s heartbeat (null/0 for a crash right after
+  boot). Bench controller: normal image, record cleared, USB still
+  plugged in.
+- Book: plane cabling SVG, plane_update has no effect (cores flashed
+  over SWD), intended-off list wording (NVS, written on change only),
+  Home Assistant moved out of the book into firmware/docs/home-assistant.md
+  (the old rev C copy there was replaced).
+- tools/book_single_html.py: the whole book as one self-contained HTML
+  (site/book/granite-controller-book.html, gitignored), contents in a
+  fixed left column. A PDF from it is the open follow-up (headless
+  Chromium is in the local podman image mcr.microsoft.com/playwright).
+
+Open:
+
+- A node whose power LED is an SMD on the board (no PLED header) cannot
+  use PWR safely: `on` presses on a running host, `off` hard-cuts. Left
+  as is; keep its boot policy `leave`. Options: tap the LED pads,
+  front_panel false, or power-draw host detection (firmware change).
+- Plane core flash: the G070 image is ~54 KB, already over ADR 0002's
+  52 KB ACTIVE slot, so A/B link updates do not fit on the G070. Keep
+  G070 cores on SWD; link updates belong with the G0B1 core (256 KB).
+- Page gaps (API only): switch/switch2, sys section, login policy,
+  plane log.
+- Flaky sim test first_boot_then_power_a_node_on (pre-existing).
+
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
 Two systemd user units, both marked temporary in their unit files. Linger
