@@ -55,6 +55,14 @@ Security, Firmware and Maintenance. The Status page refreshes every
   voltage, temperature, boot count, uptime, image state and its unit
   boards.
 
+After an unplanned restart (a panic, a watchdog or a brown-out) a red
+banner sits at the top of the Status page until someone acknowledges
+it: the reason, the panic message or the task and address that
+crashed, the firmware, when it happened and how long the controller
+had been up, with a link to download the coredump and an
+**Acknowledge** button. See
+[Recovery](recovery.md#after-a-crash).
+
 When a staged configuration change waits for confirmation, a bar at
 the top says which sections and how many seconds are left, with a
 **Confirm** button.
@@ -123,6 +131,12 @@ for an image on probation, how long it has left to validate itself.
 **Roll back to the previous image** do what they say. See
 [Firmware updates](firmware-updates.md).
 
+**Unplanned restarts** shows the crash record: how many unplanned
+restarts there have been, how many since the last acknowledgement, and
+the last one in full. **Acknowledge** clears the Status banner; **Clear
+the counter** also zeroes the count and forgets the last record. The
+coredump download is here too.
+
 ### Maintenance
 
 - **Configuration**: **Export JSON** downloads the whole configuration
@@ -138,5 +152,4 @@ for an image on probation, how long it has left to validate itself.
 Everything on the page is also in the HTTP API, but not the other way
 round. These are API, console or MQTT only for now: the block switch
 sections (`switch`, `switch2`), the `sys` section (log level, time
-zone, coredump report), the login policy, a plane's own log and the
-coredump download (`GET /api/v1/coredump`).
+zone, coredump report), the login policy and a plane's own log.

@@ -78,7 +78,7 @@ sense_broken = false
 power in the model, which is what makes the actuator's hardware deadline
 observable. `sense_broken` is a broken LED wire: the node reads dark even
 while it is powered, which is the failure mode ADR 0001 warns about and
-the reason for the per-node `sense = "ignore"` setting. Marking every
+the reason for the per-node `led_sense: false` setting. Marking every
 node broken makes the whole U15 read fail instead, and then every node is
 `unknown` and the state-dependent actions are refused unless the command
 carries `"force": true`.

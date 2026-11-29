@@ -27,6 +27,9 @@ block per node you care about.
   when set, `sequence_running` and `intended_state_lost`; plus
   `probes[]`, `board_temp_c`, `vin_v`, `dry_in[]`, `link_up`,
   `mqtt_connected`, `uptime_s`.
+- `.../crash` (retained): `{"count":N,"unacked":N,"last":{...}|null}`,
+  the controller's record of unplanned restarts (see
+  [Recovery](recovery.md#after-a-crash)).
 - `.../cmd`: `{"v":1,"id":"<any>","action":"<verb>","target":<node id>}`;
   the ack lands on `.../ack/<id>` when the plane has finished.
 
@@ -141,6 +144,14 @@ mqtt:
       state_topic: "granite/default/granite-37adc7/status"
       value_template: "{{ value_json.fw }}"
       entity_category: diagnostic
+    - name: "Frame 1 unplanned restarts"
+      unique_id: granite_37adc7_crash_unacked
+      state_topic: "granite/default/granite-37adc7/crash"
+      value_template: "{{ value_json.unacked }}"
+      json_attributes_topic: "granite/default/granite-37adc7/crash"
+      json_attributes_template: "{{ value_json.last | default({}) | tojson }}"
+      state_class: measurement
+      entity_category: diagnostic
 
   binary_sensor:
     - name: "Frame 1 node 9 fault"
@@ -155,9 +166,22 @@ mqtt:
       state_topic: "granite/default/granite-37adc7/state"
       value_template: "{{ 'ON' if value_json.dry_in and value_json.dry_in[0] else 'OFF' }}"
       device_class: moisture
+    - name: "Frame 1 crashed"
+      unique_id: granite_37adc7_crash
+      state_topic: "granite/default/granite-37adc7/crash"
+      value_template: "{{ 'ON' if value_json.unacked | int > 0 else 'OFF' }}"
+      device_class: problem
+      entity_category: diagnostic
 ```
 
 ## Notes
+
+- "Frame 1 crashed" is on while an unplanned restart has not been
+  acknowledged: the same condition as the red banner on the setup page
+  and Modbus fault bit 10. Acknowledge it on the page, with
+  `POST /api/v1/crash/ack` or with `crash ack` on the console; the
+  attributes of "unplanned restarts" carry the last record (reason,
+  panic message, firmware, time).
 
 - The switch follows the **host** (`host`, from the power LED), because
   `off` shuts the host down and leaves the standby rail up when the
