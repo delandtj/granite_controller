@@ -1019,6 +1019,58 @@ fn a_watchdog_reboot_keeps_off_slots_and_a_power_loss_re_applies_them() {
     );
 }
 
+/// Bench, 2026-11-29: with the plane still flagging the power loss,
+/// every operator `power_off` was followed about a second later by a
+/// `power_off` of the controller's own (`job-12`, `job-15`, `job-16`
+/// behind `poff-58`, `poff-59`, `poff-60`), and the same thing after
+/// the power cycle itself turned three nodes into six jobs and three
+/// `intended_off_reapplied` events. The re-apply was answering the slot
+/// report composed while the cut it is driven by was still running.
+#[test]
+fn a_rail_off_job_is_not_answered_by_a_re_apply_of_its_own_cut() {
+    let mut harness = Harness::new(&scenario());
+    // The plane loses its power: the flag stays up until a reset that
+    // keeps VDD, so the re-apply is armed from here on. Nothing is in
+    // the intended-OFF set yet.
+    harness.fake(0x31).power_loss();
+    assert!(
+        harness.run_until(20_000, |h| h
+            .client
+            .plane(0x31)
+            .is_some_and(|p| p.intended_state_lost())),
+        "the plane never flagged the loss"
+    );
+    harness.run(2_000);
+    assert!(harness.client.intended_off().is_empty());
+    assert!(harness.status(9).contains(SlotStatus::ENABLED), "node 9 is up");
+    harness.clear();
+
+    // The operator cuts node 9's rail. That is one job and one cut: the
+    // node joins the set when the job ends, and the slot report that
+    // crossed the job's end is not a reason to cut it again.
+    harness.verb_ok(NodeCommand::PowerOff { node: 9 }, 5_000);
+    assert_eq!(harness.client.intended_off(), &[9]);
+    harness.run(5_000);
+    assert!(
+        !harness.saw(|e| matches!(e, ClientEvent::IntendedOffReapplied { .. })),
+        "the client re-applied an OFF it had just commanded itself"
+    );
+    assert_eq!(
+        harness.jobs.len(),
+        1,
+        "one cut, not two: {:?}",
+        harness
+            .jobs
+            .iter()
+            .map(|j| (j.id, j.command.verb()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !harness.status(9).contains(SlotStatus::ENABLED),
+        "and the rail is down"
+    );
+}
+
 /// A rail-on verb the plane accepted whose slot ends latched is not
 /// `done` (ADR 0004, "As built"): the plane answers `ok` to a 0x40
 /// enable that reached the expander, and a latched slot then sits dark.

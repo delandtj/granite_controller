@@ -59,7 +59,7 @@ use super::command::{
 };
 use super::config::DesiredConfig;
 use super::event::ClientEvent;
-use super::intent::{INTENT_SETTLE_MS, IntendedOff};
+use super::intent::{INTENT_SETTLE_MS, IntendedOff, REAPPLY_SETTLE_MS};
 use super::link::{PlaneErrors, Transactions};
 use super::log::{PlaneLogLine, PlaneLogState};
 use super::model::Plane;
@@ -277,10 +277,15 @@ struct PlaneState {
     config: Option<DesiredConfig>,
     /// A CONFIG_W set has gone out and INFO has not been re-read.
     config_written: bool,
-    /// Per slot, the SUMMARY timestamp at which the intended-OFF
-    /// re-apply last wrote: the next attempt waits for a fresher one,
-    /// so one lost state is answered once per slot report and not once
-    /// per STATUS read.
+    /// Per slot, the moment a SUMMARY has to be newer than before the
+    /// intended-OFF re-apply may look at that slot again.
+    ///
+    /// It is the SUMMARY timestamp at which the re-apply last wrote, so
+    /// one lost state is answered once per slot report and not once per
+    /// STATUS read; and it is pushed [`REAPPLY_SETTLE_MS`] past the end
+    /// of every job on the slot, so the re-apply never answers the slot
+    /// report of a cut that was already running (see
+    /// [`PlaneClient::hold_reapply`]).
     reapplied_after: [u64; SLOT_COUNT],
     pending_intent: Vec<PendingIntent>,
     /// The collision flag has been reported once.
@@ -759,8 +764,15 @@ impl PlaneClient {
 
     /// True when a node the controller wants off needs its OFF put
     /// back: the plane reports its rail enabled, a SUMMARY newer than
-    /// the last attempt says so, and no job of ours is already running
+    /// the last attempt *and* newer than the settle time of the last
+    /// job on the slot says so, and no job of ours is already running
     /// on it.
+    ///
+    /// The three together are what keeps one lost state from becoming a
+    /// queue of cuts: the slot report is the trigger, a job in flight
+    /// holds it off, and the settle time holds off the one slot report
+    /// that was composed while that job ran (see
+    /// [`PlaneClient::hold_reapply`]).
     fn reapply_due(&self, node: NodeId) -> bool {
         let Some((address, slot)) = node_location(node) else {
             return false;
@@ -1713,6 +1725,7 @@ impl PlaneClient {
         }
         let code = job.code;
         self.note_intent(&job.command, outcome, job.rail_cut, now_ms);
+        self.hold_reapply(&job.command, now_ms);
         self.events
             .push_back(ClientEvent::JobFinished { id, outcome, code });
         self.finished.push_back(FinishedJob {
@@ -1725,6 +1738,37 @@ impl PlaneClient {
             rail_cut: job.rail_cut,
             latched: job.latched,
         });
+    }
+
+    /// A job on a node has ended: the intended-OFF re-apply ignores
+    /// that slot until a SUMMARY taken [`REAPPLY_SETTLE_MS`] after it.
+    ///
+    /// Bench, 2026-11-29. The re-apply is driven by the slot report,
+    /// and a report composed while a rail-off job was running says the
+    /// rail is up - which it was. That report lands after the job's
+    /// result, so with nothing but [`PlaneClient::has_job_for`] to hold
+    /// it off the client answered its own cut with another one: after
+    /// the 48 V came back, three nodes took six `power_off` jobs and
+    /// three `intended_off_reapplied` events; and with the plane still
+    /// flagging the loss, every operator `power_off` was followed a
+    /// second later by a `power_off` of the controller's own. The slot
+    /// was already off both times.
+    ///
+    /// It holds for any job, not only a rail-off one: whatever the verb
+    /// asked for, the slot report that crosses its end says nothing
+    /// about the state it left behind, and a verb that wanted the rail
+    /// up has taken the node out of the set anyway.
+    fn hold_reapply(&mut self, command: &Command, now_ms: u64) {
+        let until = now_ms.saturating_add(REAPPLY_SETTLE_MS);
+        for node in command.nodes() {
+            let Some((address, slot)) = node_location(node) else {
+                continue;
+            };
+            if let Some(n) = granite_proto::plane_of_address(address) {
+                let at = &mut self.planes[n as usize].reapplied_after[slot as usize];
+                *at = (*at).max(until);
+            }
+        }
     }
 
     /// Give up on jobs that have run past their own deadline.

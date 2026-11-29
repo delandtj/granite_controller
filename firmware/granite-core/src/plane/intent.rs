@@ -40,6 +40,21 @@ use crate::NodeId;
 /// deciding whether an `off` ended with the rail cut \[ms\].
 pub const INTENT_SETTLE_MS: u64 = 3_000;
 
+/// How long after a job on a node ends the re-apply ignores that slot
+/// \[ms\].
+///
+/// The re-apply fires on a slot report that says the rail is up again
+/// ([`crate::plane::PlaneClient`]). A report composed while a rail-off
+/// job was running says exactly that, and arrives after the job's
+/// result: without a hold the client answers its own cut with a second
+/// one, which is what the bench saw on 2026-11-29 - six `power_off`
+/// jobs for three nodes after a power cycle, and an extra job a second
+/// behind every operator `power_off` while the plane flagged the loss.
+/// One plane cycle (50 ms) plus margin is enough: the slot's ENABLED
+/// bit is recomputed on the plane's own poll, so a report taken right
+/// after the cut can still be one cycle behind.
+pub const REAPPLY_SETTLE_MS: u64 = 500;
+
 /// The set of nodes the controller last commanded rail-off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IntendedOff {
