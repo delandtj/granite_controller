@@ -307,7 +307,8 @@ rail some seconds after you switch it on, look for
 out of the set for good. A power loss is also a plane boot, so the boot
 policies of that plane's nodes run as well - that is how a frame comes
 back by itself after the site power returns, even when the controller
-lost its own power with it.
+lost its own power with it - but they run **only** for the nodes that
+are not in this set: see below.
 
 **A unit board loses its 3V3** (chain joint). Its slots come up on
 the hardware default while it is gone; when it is back the plane
@@ -326,6 +327,24 @@ is held and the unit comes back with the bus. See
 **The controller goes away** (unplugged, link ribbon cut). The planes
 do nothing: every node stays as it is. The controller cannot act on a
 node without its plane.
+
+### Nodes that stay off
+
+A node you switched off by hand stays off. The set described above is
+the controller's memory of that, it lives in flash, and it beats
+everything that would bring the rail back on its own:
+
+- after a plane power loss the OFF is re-applied, so a slot the
+  hardware defaulted on goes back down;
+- the **boot policies do not run** for those nodes - `boot_policy = on`
+  does not undo your `power_off`, and `off` is skipped too because the
+  re-apply is already holding that rail down. The log says
+  `boot policy on skipped, node 58 intended off`, once per plane boot
+  (controller firmware from master after 2026-11-29).
+
+Any verb that asks for the rail - `on`, `on_all`, `power_on`, `cycle`,
+`clear_latch` - takes the node out of the memory, whatever that verb's
+outcome. So "make this node behave normally again" is one `on`.
 
 ## Safety properties
 

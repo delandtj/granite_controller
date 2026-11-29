@@ -86,7 +86,7 @@ all. An entry for an id outside 1..64 is dropped when saved.
 |---|---|---|---|
 | `node` | 1..64 | | The node id the entry is for. |
 | `name` | text | `node<N>` | Shown on the page and in the state payload. Empty means the default. |
-| `boot_policy` | `leave`, `on`, `off` | `leave` | What to send the node once after its plane boots (not after a controller restart). See below. |
+| `boot_policy` | `leave`, `on`, `off` | `leave` | What to send the node once after its plane boots (not after a controller restart, and not on a node you switched off by hand). See below. |
 | `led_sense` | bool | `true` | Whether the plane's reading of the host LED is trusted. With `false`, `on`, `cycle` and `on_all` do not wait the usual 15 s for the light: the plane waits only its own minimum settle time before it presses PWR. |
 | `front_panel` | bool | `true` | Whether PWR, RST and the power LED are cabled at all. With `false` the node is switched by its rail: `on` powers it up, `off`, `force_off` and `cycle` cut it (the ack says "rail cut, no shutdown"), `reset`, `press` and `force_button_off` are refused, `host` stays `unknown`, and `led_sense` is ignored. For a node whose BIOS powers it on after AC loss. |
 | `t_soft_off_s` | seconds, 1..3600 | 120 | How long `off` waits for the host to go dark after the short PWR press before it escalates. `0` means the default; anything above 3600 is clamped to 3600. |
@@ -154,9 +154,19 @@ Only the nodes the booting plane reports as present get their
 command; a slot without a module is skipped, not refused. A node whose
 plane is not there gets nothing until that plane boots.
 
+A node you have switched off by hand is skipped as well, whatever its
+policy says: the controller remembers every node it last commanded
+rail-off (`off` that had to cut, `force_off`, `power_off`) and that
+memory outlives a power loss, so a node you cut stays cut. The log says
+so once per boot: `boot policy on skipped, node 58 intended off`. Give
+the node `on` (or `power_on`) when you want it back - that is also what
+clears the memory. See
+[Nodes that stay off](../operation/nodes.md#nodes-that-stay-off).
+
 Boot policy `on` is what brings a frame back after a site power loss
 without anyone logging in. Boot policy `off` shuts a host down every
-time its plane boots, which is rarely what you want.
+time its plane boots, which is rarely what you want; on a node that is
+already in the "stays off" memory it does nothing at all.
 
 ## Plane firmware updates
 

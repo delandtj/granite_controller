@@ -286,7 +286,9 @@ up, every node the controller last commanded rail-off whose slot reports
 itself enabled again is commanded off, at most once per slot report.
 That is self-limiting, and a verb that wants the rail up takes the node
 out of the set, so an operator who powers a node on is never fought
-over.
+over. The boot policies of decision 2 are not such a verb: they skip
+every node in the set ("Boot policy and the intended-OFF set",
+2026-11-29).
 
 **Q: Two planes in one frame, and the frame numbers its nodes 1-16
 left to right. Plane 0 is the right-hand one.**
@@ -432,7 +434,9 @@ a node whose host is already dark leaves the rail up: `off` means "shut
 the host down", and `power_off` is the verb that means the rail. The
 policies run three seconds after a **plane** boot (see the fixes below;
 the first implementation ran them three seconds after the dispatcher
-started, which is not what this ADR asks for).
+started, which is not what this ADR asks for), and they skip the nodes
+in the intended-OFF set ("Boot policy and the intended-OFF set",
+2026-11-29).
 
 ### granite-fw: two marked placeholders
 Rev D hardware does not exist, so the board firmware compiles against
@@ -488,7 +492,8 @@ decision changed and `granite-proto` is still untouched.
    up reporting a lost intended state with an uptime under a minute -
    the site power loss that took the controller with it. A controller
    restart on its own commands nothing, which is what this ADR's expert
-   answer asks for.
+   answer asks for. Since 2026-11-29 the policies also skip the nodes
+   in the intended-OFF set ("Boot policy and the intended-OFF set").
 
 ### The unit latch moved into the plane firmware (2026-10-30)
 The unit hot-swap is an LM5069-2 now and the latch-off is the plane's
@@ -977,6 +982,59 @@ marked stale, plus the `ReadPlaneLog` effect. granite-sim
 (`node_model.rs`): a line the plane writes after the client's last read
 is in the *first* reply, and a plane that drops the transaction answers
 with the cache and `"stale": true`.
+
+### Boot policy and the intended-OFF set (2026-11-29)
+Decided by the user and implemented 2026-11-29, as described here. This
+amends "Boot policy" and fix 6 above, and settles the one case where
+decision 2 and the intended-OFF re-apply asked for opposite things.
+
+**What was wrong.** Bench, 2026-11-29: the 48 V went away and came back,
+taking the controller and the plane with it. Node 57 was on; 58, 59 and
+60 had been commanded off and were in the intended-OFF set; all four had
+`boot_policy = on`. The plane booted and defaulted its slots on, the
+re-apply cut 58, 59 and 60 as it should, and three seconds later the
+boot policies switched all four back on. Worse than the rail: `on` is a
+rail-on verb, so it took the three nodes *out* of the set, and the
+operator's decision was gone for good - the next power loss would not
+even have had anything to re-apply.
+
+**The rule.** The intended-OFF set wins. When a plane boot makes the
+policies due, a node that is in the set is left alone, whatever its
+policy says:
+
+- `on` is skipped. A node the operator last commanded rail-off stays
+  off across a reset, a glitch or a site power loss, which is what this
+  ADR has asked for since 2026-10-29 ("OFF slots go back OFF after any
+  reset or glitch").
+- `off` is skipped too. It would change nothing: the re-apply is
+  already keeping that rail down, and a second rail-off verb on a slot
+  that is already off is one more job and one more event for nothing.
+- `leave` was never in the list.
+
+The set is read at the moment the policies are applied, not when the
+boot was seen: `BootPolicyWatch::due` takes it as an argument on every
+call. So the order in which the controller reads the set back from NVS,
+the plane reports its slots and the three-second settle time runs out
+cannot change the answer.
+
+A skipped policy leaves a log line and nothing else - no job, no ack, no
+event, no wire change: `boot policy on skipped, node 58 intended off`.
+That is deliberately quiet; an operator who wants the node back says so
+with `on`, which takes it out of the set in the normal way.
+
+**What it costs.** A node whose rail the operator cut does not come
+back by itself after a site power loss, even with `boot_policy = on`.
+That is the point of the decision, and it is the operator's own last
+command; `on` (or `power_on`) brings it back and clears the intent in
+one step.
+
+**Tests.** granite-core (`boot.rs`): a node in the set is skipped and
+one beside it is commanded, `off` is skipped as well, and a node that
+joins the set during the settle time is skipped. granite-sim
+(`node_model.rs`): a full power loss of plane *and* controller with the
+set restored from NVS - the node nobody cut comes up, the node the
+operator cut goes back off and stays off, and no `boot-<node>` job is
+submitted for it.
 
 ### Still open
 - The web UI (`firmware/web`) is unchanged and still speaks the rev C

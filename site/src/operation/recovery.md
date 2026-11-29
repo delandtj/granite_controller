@@ -204,6 +204,15 @@ switch it on with `on`, `power_on`, `cycle` or `clear_latch`: any of
 them takes it out of the list, whatever its outcome. See
 [Controlling nodes](nodes.md#when-something-reboots).
 
+A power loss is also a plane boot, so the boot policies run with it -
+but not for the nodes on that list. A node with `boot_policy = on` that
+you had switched off by hand stays off, and the log says
+`boot policy on skipped, node 58 intended off` (controller firmware
+from master after 2026-11-29). Before that the policy won, which put
+such a node back on a minute after the power came back *and* dropped it
+from the list, so the next power loss did not even re-apply it. See
+[Nodes that stay off](nodes.md#nodes-that-stay-off).
+
 ## Latches
 
 A fault latch is never reset behind your back. Find the cause first,
