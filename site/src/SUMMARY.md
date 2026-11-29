@@ -25,6 +25,7 @@
 
 # Operation
 
+- [The setup page](operation/setup-page.md)
 - [Controlling nodes](operation/nodes.md)
 - [Status LED](operation/led.md)
 - [Home Assistant](operation/home-assistant.md)

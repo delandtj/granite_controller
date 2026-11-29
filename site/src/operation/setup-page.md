@@ -1,0 +1,141 @@
+# The setup page
+
+The controller serves its own web page. It needs no internet and loads
+nothing from outside: the page is built into the firmware image.
+
+## Where to find it
+
+| Address | What answers |
+|---|---|
+| `https://granite-xxxxxx.local/` or `https://<ip>/` (port 443) | The setup page and the [HTTP API](../reference/http-api.md). |
+| `http://granite-xxxxxx.local/id` (port 80) | The device id, MAC, firmware version and certificate fingerprint, without a login. |
+| Anything else on port 80 | A redirect (301) to the same path on HTTPS. |
+
+The certificate is self-signed and different on every board, so the
+browser warns the first time. Compare its fingerprint with the one
+`/id` shows before you accept it (see
+[First setup over the network](../commissioning/first-setup.md)).
+
+## Logging in
+
+A board with no admin password opens on the **First setup** panel:
+set a password of at least 8 characters, then write down the recovery
+token it shows once. After that the page opens on **Log in**. A login
+lasts 12 hours; **log out** is top right. Five wrong passwords lock the
+login for 60 s.
+
+The page itself uses only the HTTP API, with the session cookie. For
+scripts, create an API token on the Security page instead.
+
+## The pages
+
+The tabs along the top are Status, Network, MQTT, Nodes, Rules,
+Security, Firmware and Maintenance. The Status page refreshes every
+3 s while the browser tab is visible.
+
+### Status
+
+- **Nodes**: one row per present node: number, name, rail state
+  (`power`), what the host is doing (`host`), watts, slot temperature,
+  faults, and the last plane job with its result. The buttons send the
+  usual verbs: on, off, cycle and reset, with the rest (force_off,
+  force_button_off, force_power_off, press, power_on, power_off,
+  clear_latch) in a drop-down. A node configured without a front panel
+  gets no reset, press or force_button_off. The buttons are greyed out
+  while a job runs on the slot; the page then waits for the job's
+  result and shows it in a bar at the top. What each verb does is in
+  [Controlling nodes](nodes.md).
+- **Power on all (staggered)** sends `on_all`.
+- **Sensors**: probes, board temperature and input voltage.
+- **Network**, **MQTT** and **Firmware**: short summaries of what the
+  other tabs configure, including whether the broker is connected and
+  whether an image is on probation.
+- **Planes**: every plane that answers: address, type, firmware, bus
+  voltage, temperature, boot count, uptime, image state and its unit
+  boards.
+
+When a staged configuration change waits for confirmation, a bar at
+the top says which sections and how many seconds are left, with a
+**Confirm** button.
+
+### Network
+
+Address mode (DHCP or static), address, gateway, DNS, hostname, VLAN,
+SNTP server, the confirm window and the static dead-man. **Stage and
+apply** applies the change at once but keeps it only if you confirm it
+within the window, from the new address if it changed; otherwise the
+board goes back to the old settings. See
+[Network configuration](../commissioning/network.md).
+
+### MQTT
+
+Broker host and port, username, client id, site, topic root, QoS,
+keepalive, state republish period and the broker's CA. Staged and
+confirmed like the network settings. The **Broker credentials** form
+below it sets the password, or a client certificate and key, through a
+separate call, so they never appear in an export. See
+[MQTT](../commissioning/mqtt.md).
+
+### Nodes
+
+- **Per-node settings**: one row per present node, plus rows for
+  configured nodes that are not present (marked in the Present
+  column). Name, boot policy, LED sense, front panel, soft-off time and
+  escalation, as described in
+  [Nodes and boot policy](../commissioning/nodes.md). **Add an entry for
+  node** creates a row for a node that is not there yet; a row can be
+  dropped. **Reload from the controller** discards unsaved edits.
+- **Planes and sensors**: the plane firmware update policy (no effect
+  yet), probe read period, input voltage trim and window, and the two
+  power thresholds `host_detect_w` and `host_running_w`.
+- **Probes**: the 1-wire probes by ROM id, with a name each and their
+  current reading. **Scan the 1-wire bus** looks for new ones.
+
+**Save** writes the whole nodes section at once.
+
+### Rules
+
+One row per rule: on/off, id, name, source (with its node, plane or
+unit number and unit), comparison, threshold, hysteresis, hold time,
+what to do when the source is missing, the action, its target and the
+rearm condition. **Add rule** and **Save**. See
+[Rules and standalone behaviour](../commissioning/rules.md).
+
+### Security
+
+- **Admin password**: change it (the current one is required).
+- **API tokens**: create a named token, shown once; revoke old ones.
+- **Device certificate**: the current fingerprint, and an upload for
+  your own certificate and key. The new pair is only served after a
+  reboot.
+- **Fleet recovery key**: the public key for fleet recovery (see
+  [Recovery](recovery.md)).
+- **Modbus TCP allow-list**: port, unit id, connection limit and the
+  allowed peers. Staged, so confirm it like a network change. See
+  [Modbus TCP](../commissioning/modbus.md).
+
+### Firmware
+
+The two image slots with their state and version, the running one and,
+for an image on probation, how long it has left to validate itself.
+**Upload** takes a signed `.bin`; **Mark running image valid** and
+**Roll back to the previous image** do what they say. See
+[Firmware updates](firmware-updates.md).
+
+### Maintenance
+
+- **Configuration**: **Export JSON** downloads the whole configuration
+  without secrets; **Import JSON** loads one back.
+- **Log**: the last lines of the controller's log, with **Refresh**.
+- **Reboot the controller**: node power is not touched by a controller
+  restart.
+- **Factory reset**: erases configuration, password and tokens. Type
+  the device id to confirm.
+
+## What the page does not cover
+
+Everything on the page is also in the HTTP API, but not the other way
+round. These are API, console or MQTT only for now: the block switch
+sections (`switch`, `switch2`), the `sys` section (log level, time
+zone, coredump report), the login policy, a plane's own log and the
+coredump download (`GET /api/v1/coredump`).

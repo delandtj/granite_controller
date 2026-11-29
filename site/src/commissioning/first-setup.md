@@ -34,7 +34,8 @@ addressing reaches it through `granite-xxxxxx.local`.
 
 ## 2. Accept the certificate
 
-Open `https://granite-xxxxxx.local/` (or the IP). The certificate is
+Open `https://granite-xxxxxx.local/` (or the IP); the page is described in
+[The setup page](../operation/setup-page.md). The certificate is
 self-signed per device, so the browser warns. Compare the fingerprint
 with the one `/id` or the console printed, then accept it. You can
 upload your own certificate and key on the Security page later; the
