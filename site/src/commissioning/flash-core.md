@@ -7,7 +7,7 @@ over the link, so later images go the same way, with the core out of
 the fluid (see [Firmware updates](../operation/firmware-updates.md)).
 
 **Which image.** Every core needs plane-fd built from master after
-2026-11-26:
+2026-11-29:
 
 - it reads the INA228 current monitors of FD batch 2 units; an older
   image reads them with the wrong scaling (wrong volts, amps and watts,
@@ -17,7 +17,19 @@ the fluid (see [Firmware updates](../operation/firmware-updates.md)).
   every switch-on, so a slot switched off and on again does not come
   back latched;
 - it holds a slot off whose module ID reads open (no module, or a
-  module whose aux contact is lost).
+  module whose aux contact is lost), and cuts a running slot whose ID
+  stays outside the ID table's window (+/-200 counts) for about a
+  second;
+- it sends `slot_on` / `slot_off` once per real rail change, and reads
+  its own temperature (plane `temp_c`).
+
+**Replacing an older image on a plane with running nodes:** check every
+populated slot's `module_id_raw` in the controller's state first
+(controller firmware from master after 2026-11-29 publishes it; the
+older plane image already sends it). A PM-19V-250W-B reads about 2815
+(22k); anything more than 200 counts away would be cut by the new image
+within a second of it starting, running node included. Fix the module's
+seating first.
 
 A core sealed into a plane keeps its image, so flash this one before
 sealing.
@@ -94,7 +106,7 @@ breakout it is the same as the J6 ribbon.
    MCP2518FD, both FD batches) from an up-to-date master:
 
    ```sh
-   git pull                 # master after 2026-11-26, see above
+   git pull                 # master after 2026-11-29, see above
    cd firmware/plane-fd
    cargo run --release      # = probe-rs run --chip STM32G070CBTx
    ```

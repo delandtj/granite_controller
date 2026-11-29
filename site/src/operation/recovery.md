@@ -194,7 +194,7 @@ the node list. The controller keeps that list in its own flash, so
 this also works when both rebooted. A node you turned on since is not
 in the list and is left alone. The list also holds a node whose
 `force_off` cut its rail but ended `failed` (controller and plane
-firmware from master after 2026-11-26).
+firmware from master after 2026-11-29).
 
 The re-apply runs on every slot report for as long as the plane flags
 the loss, and the flag stays up until the plane is reset with its
@@ -268,7 +268,7 @@ A slot whose module ID reads open or unknown (`module_class`) is not
 switched on, and a running slot whose ID goes open for about a second
 is switched off: check the module's seating and its auxiliary contact
 before anything else. This needs controller and plane firmware from
-master after 2026-11-26.
+master after 2026-11-29.
 
 A unit's input hot-swap restarts on its own after a fault, about once
 every two seconds, for ever: the limiter has no latch of its own. The

@@ -81,14 +81,14 @@ that is much cheaper to find now.
 - [ ] Controller: running image is the `link-canfd` release you
       intend, `ota_0` holds it, nothing is `pending_verify`.
 - [ ] Planes: every core runs the plane firmware release you intend,
-      `plane-fd` built from master after 2026-11-26 at least (needed
+      `plane-fd` built from master after 2026-11-29 at least (needed
       for FD batch 2 units, see
       [Flash a plane core over SWD](flash-core.md)). Plane cores are
       flashed over SWD only and are not updated over the link, so after
       sealing a plane keeps the image it has until its core is lifted
       out.
 - [ ] Controller: on an FD batch 2 controller, `granite-fw` built from
-      master after 2026-11-26 (it reads the TMP75 board sensor).
+      master after 2026-11-29 (it reads the TMP75 board sensor).
 - [ ] Optional but strongly advised once per site: push a controller
       update over the air and watch it validate, then push a
       deliberately broken image and watch the board come back on the

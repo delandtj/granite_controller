@@ -193,7 +193,7 @@ accessory, two per row.
   plane firmware holds it off: an empty slot, or a module whose aux
   contact is lost, which the plane will not run because it cannot
   supervise it. This needs plane-fd built from master after
-  2026-11-26, the same image as the INA228 support; an older image
+  2026-11-29, the same image as the INA228 support; an older image
   reports the slot absent but leaves it on, with the standoff SO1 at
   bus voltage.
 
@@ -279,7 +279,7 @@ show; the cabling for two planes on one link is not drawn yet.
       (no front-panel cable on a node that will be set to
       `front_panel: false`).
 - [ ] Every core flashed with plane-fd built from master after
-      2026-11-26 ([Flash a plane core over SWD](flash-core.md)).
+      2026-11-29 ([Flash a plane core over SWD](flash-core.md)).
 
 Then close the branch breaker. On each core the green `3V3` and `12V`
 LEDs light, the `RUN` LED blinks, and the controller lists the plane at

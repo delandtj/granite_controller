@@ -9,7 +9,7 @@ done over the network.
 
 | Step | Where | Chapter |
 |---|---|---|
-| 1. Flash every plane core with the plane firmware (plane-fd built from master after 2026-11-26) | bench, SWD | [Flash a plane core over SWD](flash-core.md) |
+| 1. Flash every plane core with the plane firmware (plane-fd built from master after 2026-11-29) | bench, SWD | [Flash a plane core over SWD](flash-core.md) |
 | 2. Assemble the planes, set their addresses, make and fit the ribbons, terminate the link, connect power and nodes | frame, bus off | [Assembling and cabling planes](planes.md) |
 | 3. Flash the controller firmware, record MAC and recovery token | bench, USB | [Flash and first boot](first-boot.md) |
 | 4. Connect Ethernet and power, find the controller, set the admin password | bench or frame, network | [First setup](first-setup.md) |

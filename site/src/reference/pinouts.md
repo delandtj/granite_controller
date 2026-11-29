@@ -76,7 +76,7 @@ TX plus RX on the same node). Up to eight probes are tracked by ROM id.
 Local bus: 100 kHz, 4.7 kohm pull-ups, GPIO6 (SDA) / GPIO7 (SCL),
 shared with the on-board temperature sensor U5 at 0x48 (TMP1075 on FD
 batch 1, TMP75 on FD batch 2; a batch 2 controller needs granite-fw
-from master after 2026-11-26).
+from master after 2026-11-29).
 
 ### J10 - dry-contact inputs
 
@@ -307,7 +307,7 @@ above:
 | C1, C51 | Slot hot-swap timer | 220 nF: insertion 160 ms, fault 10.4 ms | 100 nF (C14663): insertion about 73 ms, fault about 4.7 ms typical |
 | R4, R54, R234 | UVLO divider, slot A, slot B, unit input | 10k: on 41.3 V, off 38.3 V | 11k (C25749): on 38.0 V, off 35.0 V |
 
-The INA228 needs plane-fd from master after 2026-11-26 on the core;
+The INA228 needs plane-fd from master after 2026-11-29 on the core;
 an older image reads it with the wrong scaling.
 
 ### J201 - 48 V input (XT60)

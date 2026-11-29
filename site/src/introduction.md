@@ -124,7 +124,7 @@ same, the behaviour differs in a few numbers:
 | Slot pass FET Q1 / Q51 | BSC070N10NS5 | CSD19532Q5B |
 | Current monitors U2 / U52 / U208 | INA237 | INA228 |
 | Controller board temperature sensor U5 | TMP1075 | TMP75 |
-| Minimum firmware | any | plane-fd built from master after 2026-11-26 on **every** core that drives a batch 2 unit; granite-fw from master after 2026-11-26 on a batch 2 controller |
+| Minimum firmware | any | plane-fd built from master after 2026-11-29 on **every** core that drives a batch 2 unit; granite-fw from master after 2026-11-29 on a batch 2 controller |
 
 The boards carry no batch marking and the firmware does not report the
 monitor type, so keep the batches apart when they arrive and tag them

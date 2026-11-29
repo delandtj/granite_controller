@@ -87,7 +87,7 @@ is not one it knows; the command ends `failed`. A running slot whose ID
 goes open (held for about a second, so a glitch does not count) is
 switched off. A module whose auxiliary contact came loose therefore
 cannot run without supervision. This needs controller and plane
-firmware from master after 2026-11-26; older firmware does not check
+firmware from master after 2026-11-29; older firmware does not check
 the ID before a switch-on.
 
 ## Verbs
@@ -293,7 +293,7 @@ with `power_off` or `force_power_off`, by `off` on a node with no front
 panel, or by an `off` / `force_off` that ended with the rail cut. A
 `force_off` that cut the rail is remembered even when the verb itself
 ended `failed` (this needs controller and plane firmware from master
-after 2026-11-26). While the flag is up, each of those nodes whose slot
+after 2026-11-29). While the flag is up, each of those nodes whose slot
 reports itself enabled again is commanded off, on every slot report,
 and an `intended_off_reapplied` event lists them. The flag stays up
 until the plane is reset with its supply kept (`plane_reboot` will do),
@@ -367,7 +367,7 @@ outcome. So "make this node behave normally again" is one `on`.
   built.
 - A slot whose module ID reads open or unknown is not switched on, and
   is switched off if its ID goes open while it runs (firmware from
-  master after 2026-11-26).
+  master after 2026-11-29).
 
 ## From scripts
 
