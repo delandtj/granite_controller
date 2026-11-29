@@ -45,9 +45,22 @@ EXTRA_CSS = """
 main { padding-top: 2.5em; }
 .book-cover { margin: 0 0 1em; }
 .book-cover .meta { color: var(--fg); opacity: 0.7; font-size: 0.9em; }
-nav.book-toc ol { list-style: none; padding-left: 0; }
-nav.book-toc li.part { font-weight: 600; margin-top: 0.8em; }
-nav.book-toc li.chapter { padding-left: 1.2em; }
+nav.book-toc ol { list-style: none; padding-left: 0; margin: 0; }
+nav.book-toc li { margin: 0.15em 0; }
+nav.book-toc li.part { font-weight: 600; margin-top: 0.9em; }
+nav.book-toc li.chapter { padding-left: 0.9em; }
+nav.book-toc a { text-decoration: none; }
+nav.book-toc h2 { margin-top: 0; }
+/* Fixed contents column on the left, like the site's sidebar. */
+@media screen and (min-width: 900px) {
+  nav.book-toc { position: fixed; top: 0; left: 0; bottom: 0; width: 270px;
+    overflow-y: auto; padding: 1.5em 1em 2em 1.5em; box-sizing: border-box;
+    font-size: 0.9em; border-right: 1px solid rgba(0,0,0,0.12);
+    background: var(--sidebar-bg, #f4f4f0); }
+  nav.book-toc, nav.book-toc a, nav.book-toc h2 { color: var(--sidebar-fg, inherit); }
+  nav.book-toc a:hover { color: var(--sidebar-active, inherit); }
+  .page-wrapper { margin-inline-start: 270px !important; }
+}
 @media print { nav.book-toc { break-after: page; } }
 """
 
@@ -147,7 +160,8 @@ def main() -> None:
                              capture_output=True, text=True).stdout.strip()
         cover = ('<div class="book-cover"><p class="meta">Single-file edition, built '
                  f'{datetime.date.today().isoformat()} from commit {html.escape(rev)}.</p></div>')
-        page = page.replace("<main>", "<main>\n" + cover + toc_html(h1_ids), 1)
+        page = page.replace("<main>", "<main>\n" + cover, 1)
+        page = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + toc_html(h1_ids), page, count=1)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
