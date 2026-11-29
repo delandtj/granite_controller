@@ -560,6 +560,10 @@ fn run(
         {
             TIME_SYNCED.store(true, Ordering::Relaxed);
             log::info!("clock synced from sntp");
+            // The crash record of this boot can now say *when* the
+            // board came back (ADR 0007 component 2). Does nothing
+            // when there is no record or it already has a time.
+            super::crash::patch_boot_unix();
         }
 
         // mDNS once there is an address to answer on.

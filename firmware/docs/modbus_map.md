@@ -44,6 +44,9 @@ One address per node 1-64 at 300..363: Node front panel, 1 = PWR / RST / LED are
 | 14 | `map_version` | Version of this register map | integer | r |
 | 15 | `planes_present` | Bit n = plane n answers | bitmap | r |
 | 16 | `nodes_present` | How many nodes are present | integer | r |
+| 17 | `crash_unacked` | Unplanned resets since the last acknowledgement | integer, saturates at 65535 | r |
+| 18 | `crash_count` | Unplanned resets since the counter was cleared | integer, saturates at 65535 | r |
+| 19 | `last_reset_reason` | Reason of the last unplanned reset | 0 none, 1 panic, 2 task_wdt, 3 int_wdt, 4 brownout, 5 unknown | r |
 
 12 registers per node 1-64, first block at 100, address = 100 + 12 x (node - 1) + offset:
 
@@ -112,6 +115,7 @@ One address per node 1-64 at 100..163: Node rail: read the state, write 1 = on, 
 | 7 | no plane answers |
 | 8 | a block switch is configured but not answering |
 | 9 | a block switch runs a firmware these parsers do not know, or its MAC is not the one its section names |
+| 10 | an unplanned restart nobody has acknowledged (ADR 0007) |
 
 ## Node faults (node block offset 10)
 

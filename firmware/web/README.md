@@ -27,8 +27,8 @@ and commit `dist/` with the change. `./build.sh --check` fails when
 `dist/` is stale, which is what CI should call.
 
 The script also enforces the 100 KB uncompressed budget from ADR 0001
-("the HTTP assets (gzip'd, under 100 KB)"). Current size: 67 KB raw,
-19 KB gzipped.
+("the HTTP assets (gzip'd, under 100 KB)"). Current size: 71 KB raw,
+21 KB gzipped.
 
 ## Running it against the simulator
 

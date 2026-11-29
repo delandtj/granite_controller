@@ -67,6 +67,11 @@ boot-hang-test = []
 # has to reset the board (src/main.rs). Bench-only. Off in a shipped
 # image.
 dispatcher-hang-test = []
+# The two console commands that break the board on purpose, so the
+# crash record of ADR 0007 can be checked on the bench: `crash
+# test-panic` and `crash test-wdt`. Compile-time only and off by
+# default; a shipped image has neither command in it.
+crash-test = []
 # Everything that only makes sense on a devboard, in one flag. It
 # includes link-bench: a devkit has no MCP2518FD, so the link gate would
 # roll every image back.

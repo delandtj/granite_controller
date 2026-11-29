@@ -191,11 +191,11 @@ pub fn mark_link() {
 
 /// Step 2a: the configured broker connected. Also the moment a rollback
 /// found at boot can be reported: see [`report_rollback`], and the same
-/// for a coredump (ADR 0001 component 27).
+/// for a crash (ADR 0001 component 27, ADR 0007 component 5).
 pub fn mark_broker() {
     ready::BROKER.store(true, Ordering::Relaxed);
     report_rollback();
-    super::coredump::report();
+    super::crash::report();
 }
 
 /// Step 2b: an authenticated HTTPS request was served.

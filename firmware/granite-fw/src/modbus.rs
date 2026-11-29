@@ -320,6 +320,10 @@ impl Shared {
     }
 
     /// The image over one snapshot.
+    ///
+    /// The crash registers (ADR 0007 component 6) come from the
+    /// platform layer rather than from the snapshot: the record is not
+    /// sensor data and it changes a handful of times in a board's life.
     fn image<'a>(&self, snapshot: &'a Observed) -> RegisterImage<'a> {
         RegisterImage::new(
             snapshot,
@@ -327,6 +331,7 @@ impl Shared {
             self.faults.load(Ordering::Relaxed),
             self.last_result(),
         )
+        .with_crash(crate::platform::crash::regs())
     }
 
     /// Send one command to the dispatcher and wait for its ack, and make

@@ -2,7 +2,8 @@
 //!
 //! Boot order, which is the part of this file that must not be rearranged:
 //!
-//!   1. link the patches the ESP-IDF build expects,
+//!   1. link the patches the ESP-IDF build expects, and install the
+//!      panic hook that keeps the message for the next boot (ADR 0007),
 //!   2. install the log ring in front of the ESP-IDF logger, so the first
 //!      lines of the boot are already in the ring and on the console,
 //!   3. **drive GPIO10 (U14/U15 reset) and GPIO4 (header expander reset)
@@ -113,6 +114,11 @@ static SENSE_CFG: Mutex<SenseCfg> = Mutex::new(SenseCfg {
 fn main() -> anyhow::Result<()> {
     // 1. Patches that the ESP-IDF build expects to find linked in.
     esp_idf_svc::sys::link_patches();
+    // The panic hook, before anything that could panic (ADR 0007
+    // component 1): it writes the message and the task into RTC no-init
+    // memory for the next boot to find, and chains to std's default, so
+    // the console still gets the line it always did.
+    platform::crash::install_panic_hook();
     platform::ota::rtc_watchdog_at_boot();
     // Bench test of the hardware probation deadline: an image on
     // probation hangs before the probation thread exists.
@@ -159,6 +165,10 @@ fn main() -> anyhow::Result<()> {
     // Modbus input register 13 (granite_core::modbus_map::fault_bits).
     // Whoever notices a fault sets its bit; the Modbus server only reads.
     let faults = Arc::new(AtomicU16::new(0));
+    // Fault bit 10 follows the crash record, which the platform layer
+    // writes on a task of its own, so it gets the word rather than
+    // being polled for it (ADR 0007 component 6).
+    platform::crash::set_fault_word(Arc::clone(&faults));
 
     // Kept alive: the ESP-IDF event loop outlives a failed Ethernet
     // bring-up and the network thread subscribes to it.
@@ -537,6 +547,12 @@ fn main() -> anyhow::Result<()> {
     // during a pull and no event).
     let mut low_seen = u32::MAX;
     loop {
+        // The live RTC frame (ADR 0007 component 2): the uptime and the
+        // running version, so the boot after a crash knows both even
+        // when no dump was written. Written first in the tick, before
+        // anything that could block: a brown-out takes the board at any
+        // moment and whatever is in the frame then is what survives.
+        platform::crash::heartbeat();
         if ticks == STACK_CENSUS_TICK {
             for line in platform::tasks::lines() {
                 log::info!("stacks: {line}");

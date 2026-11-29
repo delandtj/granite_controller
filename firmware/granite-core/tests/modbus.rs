@@ -357,7 +357,9 @@ fn everything_outside_the_map_is_an_exception() {
     assert_eq!(img.bit(RegKind::DiscreteInput, 0), None);
     assert_eq!(img.word(RegKind::HoldingRegister, 0), None);
     assert_eq!(img.bit(RegKind::Coil, 0), None);
-    assert_eq!(img.word(RegKind::InputRegister, 17), None);
+    // 17, 18 and 19 are the crash registers of ADR 0007; 20 is where
+    // the fixed block ends again.
+    assert_eq!(img.word(RegKind::InputRegister, 20), None);
     assert_eq!(img.word(RegKind::InputRegister, 99), None);
     assert_eq!(
         img.word(

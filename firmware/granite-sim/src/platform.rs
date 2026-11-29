@@ -69,6 +69,13 @@ pub struct SimPlatform {
     pub rollback_requested: bool,
     /// Set by `ota_mark_valid`.
     pub marked_valid: bool,
+    /// The crash record (ADR 0007), from the scenario's `[crash]`. On
+    /// the board this comes out of the `crash` NVS namespace; here it
+    /// only has to survive the run.
+    pub crash: granite_core::crash::CrashState,
+    /// Set whenever the record changed, which on the board is what
+    /// republishes the retained `<base>/crash` topic.
+    pub crash_published: u32,
 }
 
 /// Most log lines the ring keeps.
@@ -118,6 +125,8 @@ impl SimPlatform {
             events: Vec::new(),
             rollback_requested: false,
             marked_valid: false,
+            crash: scenario.crash.state(&scenario.fw),
+            crash_published: 0,
         }
     }
 
@@ -160,7 +169,23 @@ impl Platform for SimPlatform {
     }
 
     fn boot_reason(&self) -> BootReason {
+        // The record the scenario injected says what the last unplanned
+        // restart was; this boot of the simulator is a normal start.
         BootReason::PowerOn
+    }
+
+    fn crash(&self) -> granite_core::crash::CrashState {
+        self.crash.clone()
+    }
+
+    fn crash_ack(&mut self, clear: bool) {
+        if clear {
+            self.crash.clear();
+        } else {
+            self.crash.ack();
+        }
+        // The board writes NVS and republishes the retained topic here.
+        self.crash_published += 1;
     }
 
     fn free_heap(&self) -> u32 {

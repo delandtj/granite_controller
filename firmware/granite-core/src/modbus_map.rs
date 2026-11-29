@@ -25,8 +25,8 @@
 //!                    100+id-1  node rail on
 //!                    200+id-1  node host on
 //!                    300+id-1  node has a front panel
-//! Input registers    0-16      probes, board temp, VIN, uptime, fw,
-//!                              faults, map version, planes
+//! Input registers    0-19      probes, board temp, VIN, uptime, fw,
+//!                              faults, map version, planes, crash
 //!                    100+      per node, 12 registers (NODE_STRIDE)
 //!                    900+      per plane, 16 registers (PLANE_STRIDE)
 //! Holding registers  8         on_all trigger
@@ -85,6 +85,16 @@ pub const FAULTS_ADDR: u16 = 13;
 pub const PLANES_PRESENT_ADDR: u16 = 15;
 /// Input register of the present-node count.
 pub const NODE_COUNT_ADDR: u16 = 16;
+/// Input register of the unacknowledged unplanned resets (ADR 0007
+/// component 6). An addition to map version 2: nothing moved, so a
+/// client written against the map as it was reads what it always did.
+pub const CRASH_UNACKED_ADDR: u16 = 17;
+/// Input register of the unplanned resets in total, saturating at 65535.
+pub const CRASH_COUNT_ADDR: u16 = 18;
+/// Input register of the last reset reason: 0 none, 1 panic,
+/// 2 task watchdog, 3 interrupt watchdog, 4 brown-out, 5 unknown
+/// ([`crate::crash::CrashReason::code`]).
+pub const CRASH_REASON_ADDR: u16 = 19;
 
 /// First input register of the per-node blocks.
 pub const NODE_BASE: u16 = 100;
@@ -203,6 +213,23 @@ pub mod fault_bits {
     /// against, so it is monitored but never written (ADR 0006
     /// component 16), or its MAC is not the one its section names.
     pub const SWITCH_UNSUPPORTED: u16 = 1 << 9;
+    /// An unplanned restart nobody has acknowledged is on the record
+    /// (ADR 0007 component 6): set while `crash.unacked > 0`, cleared by
+    /// `POST /api/v1/crash/ack`, the console's `crash ack` or a clear.
+    pub const CRASH_UNACKED: u16 = 1 << 10;
+}
+
+/// The fault bit of input register [`FAULTS_ADDR`] for a crash record:
+/// bit 10 while a crash is unacknowledged.
+///
+/// Like [`plane_faults`], the decision lives here so it is host-tested
+/// and the firmware only applies it.
+pub const fn crash_faults(state: &crate::crash::CrashState) -> u16 {
+    if state.alarm() {
+        fault_bits::CRASH_UNACKED
+    } else {
+        0
+    }
 }
 
 /// The fault bits [`plane_faults`] decides, so a caller can clear the
@@ -502,6 +529,24 @@ pub const MAP: &[RegEntry] = &[
         "nodes_present",
         "How many nodes are present",
         "integer",
+    ),
+    ir(
+        CRASH_UNACKED_ADDR,
+        "crash_unacked",
+        "Unplanned resets since the last acknowledgement",
+        "integer, saturates at 65535",
+    ),
+    ir(
+        CRASH_COUNT_ADDR,
+        "crash_count",
+        "Unplanned resets since the counter was cleared",
+        "integer, saturates at 65535",
+    ),
+    ir(
+        CRASH_REASON_ADDR,
+        "last_reset_reason",
+        "Reason of the last unplanned reset",
+        "0 none, 1 panic, 2 task_wdt, 3 int_wdt, 4 brownout, 5 unknown",
     ),
     hr(
         ON_ALL_ADDR,
@@ -865,6 +910,10 @@ pub struct Image<'a> {
     pub faults: u16,
     /// What the last command word produced.
     pub last_result: ResultCode,
+    /// The crash registers (ADR 0007 component 6). Zero until
+    /// [`Image::with_crash`] fills them in, which is what a build
+    /// without a crash record reads.
+    pub crash: crate::crash::CrashRegs,
 }
 
 impl<'a> Image<'a> {
@@ -880,7 +929,19 @@ impl<'a> Image<'a> {
             fw,
             faults,
             last_result,
+            crash: crate::crash::CrashRegs {
+                unacked: 0,
+                count: 0,
+                reason: 0,
+            },
         }
+    }
+
+    /// Builder: what registers 17, 18 and 19 report
+    /// ([`crate::crash::CrashState::regs`]).
+    pub const fn with_crash(mut self, crash: crate::crash::CrashRegs) -> Self {
+        self.crash = crash;
+        self
     }
 
     /// One bit, `None` when the address is not in the map.
@@ -954,6 +1015,9 @@ impl<'a> Image<'a> {
                 Some(bits)
             }
             NODE_COUNT_ADDR => Some(o.nodes.iter().filter(|n| n.present).count() as u16),
+            CRASH_UNACKED_ADDR => Some(self.crash.unacked),
+            CRASH_COUNT_ADDR => Some(self.crash.count),
+            CRASH_REASON_ADDR => Some(self.crash.reason),
             _ => self.block_word(addr),
         }
     }
@@ -1315,6 +1379,10 @@ address = {} + {} x ({} - {}) + offset:\n\n",
             fault_bits::SWITCH_UNSUPPORTED,
             "a block switch runs a firmware these parsers do not know, or its MAC is not the one its section names",
         ),
+        (
+            fault_bits::CRASH_UNACKED,
+            "an unplanned restart nobody has acknowledged (ADR 0007)",
+        ),
     ] {
         s.push_str(&format!("| {} | {} |\n", bit.trailing_zeros(), meaning));
     }
@@ -1454,7 +1522,76 @@ mod tests {
         );
         assert_eq!(image.bit(RegKind::Coil, NODE_COIL_BASE), Some(false));
         assert_eq!(image.bit(RegKind::DiscreteInput, 0), None);
-        assert_eq!(image.word(RegKind::InputRegister, 17), None);
+        // The crash registers read zero with no record, and 20 is the
+        // first address past the fixed block again.
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_UNACKED_ADDR),
+            Some(0)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_REASON_ADDR),
+            Some(0)
+        );
+        assert_eq!(image.word(RegKind::InputRegister, 20), None);
+    }
+
+    /// ADR 0007 component 6: three registers and fault bit 10, added
+    /// without moving anything.
+    #[test]
+    fn the_crash_registers_and_fault_bit_10() {
+        use crate::crash::{CrashRecord, CrashReason, CrashState};
+
+        let observed = Observed::new();
+        let mut state = CrashState::default();
+        assert_eq!(crash_faults(&state), 0);
+        state.record(CrashRecord::new(CrashReason::BrownOut));
+        state.record(CrashRecord::new(CrashReason::Panic));
+        assert_eq!(crash_faults(&state), fault_bits::CRASH_UNACKED);
+        assert_eq!(fault_bits::CRASH_UNACKED.trailing_zeros(), 10);
+
+        let image = Image::new(
+            &observed,
+            FwVersion::default(),
+            crash_faults(&state),
+            ResultCode::Idle,
+        )
+        .with_crash(state.regs());
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_UNACKED_ADDR),
+            Some(2)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_COUNT_ADDR),
+            Some(2)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_REASON_ADDR),
+            Some(1)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, FAULTS_ADDR),
+            Some(fault_bits::CRASH_UNACKED)
+        );
+
+        // An acknowledgement drops the bit and register 17, and leaves
+        // the total and the reason where they were.
+        state.ack();
+        assert_eq!(crash_faults(&state), 0);
+        let image = image.with_crash(state.regs());
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_UNACKED_ADDR),
+            Some(0)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_COUNT_ADDR),
+            Some(2)
+        );
+        assert_eq!(
+            image.word(RegKind::InputRegister, CRASH_REASON_ADDR),
+            Some(1)
+        );
+        // The map version does not move for an addition (ADR 0007).
+        assert_eq!(MAP_VERSION, 2);
     }
 
     /// ADR 0004, "Nodes without a front panel": the flag is readable,

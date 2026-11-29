@@ -151,6 +151,100 @@ impl Default for PlaneSlotScenario {
     }
 }
 
+/// A crash record the simulated controller boots with (ADR 0007).
+///
+/// The board fills this in at boot from the reset reason, the coredump
+/// summary and the panic hook's RTC frame; on the host there is nothing
+/// to crash, so a scenario states the record instead and the page, the
+/// API, the retained topic and the registers can be checked against it:
+///
+/// ```toml
+/// [crash]
+/// reason = "panic"          # omitted: no record at all
+/// panic = "called `Option::unwrap()` on a `None` value at src/x.rs:9:1"
+/// task = "dispatch"
+/// pc = 0x42001234
+/// uptime_s = 3600
+/// count = 3
+/// unacked = 2
+/// dump = true
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CrashScenario {
+    /// Why it restarted. `None` (the field left out) means the
+    /// controller has no crash record, which is the normal case.
+    pub reason: Option<granite_core::crash::CrashReason>,
+    /// The panic hook's message.
+    pub panic: Option<String>,
+    /// Crashed task.
+    pub task: Option<String>,
+    /// Program counter at the exception.
+    pub pc: u32,
+    /// Return address.
+    pub ra: u32,
+    /// Exception cause.
+    pub cause: u32,
+    /// Faulting address.
+    pub mtval: u32,
+    /// Crashed image hash, 16 hex digits.
+    pub image_sha: String,
+    /// Firmware version that crashed. Empty means the running one.
+    pub fw: String,
+    /// Uptime before the crash. 0 means "the RTC frame was lost", which
+    /// the record reports as null.
+    pub uptime_s: u32,
+    /// Wall time of the reboot. 0 means SNTP never synced.
+    pub boot_unix: u64,
+    /// Boot counter value of the boot that recorded it.
+    pub boot_count: u32,
+    /// A coredump for this crash is in flash.
+    pub dump: bool,
+    /// Unplanned resets in total. 0 with a reason set counts as one.
+    pub count: u32,
+    /// Unacknowledged unplanned resets. 0 with a reason set means "as
+    /// many as `count`": a record nobody has seen yet.
+    pub unacked: u32,
+}
+
+impl CrashScenario {
+    /// The record the simulated platform serves, for a controller
+    /// running `fw`.
+    pub fn state(&self, fw: &str) -> granite_core::crash::CrashState {
+        use granite_core::crash::{CrashRecord, CrashState};
+
+        let Some(reason) = self.reason else {
+            return CrashState::default();
+        };
+        let mut record = CrashRecord::new(reason);
+        record.panic = self.panic.clone();
+        record.task = self.task.clone();
+        record.pc = self.pc;
+        record.ra = self.ra;
+        record.cause = self.cause;
+        record.mtval = self.mtval;
+        record.image_sha = self.image_sha.clone();
+        record.fw = if self.fw.is_empty() {
+            String::from(fw)
+        } else {
+            self.fw.clone()
+        };
+        record.uptime_s = (self.uptime_s > 0).then_some(self.uptime_s);
+        record.boot_unix = (self.boot_unix > 0).then_some(self.boot_unix);
+        record.boot_count = self.boot_count;
+        record.dump = self.dump;
+        let mut state = CrashState::default();
+        state.record(record);
+        state.count = self.count.max(1);
+        state.unacked = if self.unacked == 0 {
+            state.count
+        } else {
+            self.unacked.min(state.count)
+        };
+        state
+    }
+}
+
 /// What a scheduled plane fault does.
 ///
 /// Each one is a thing that happens to the hardware or to the link, not
@@ -399,6 +493,8 @@ pub struct Scenario {
     pub link: LinkTransport,
     /// The CAN FD link's knobs, when `link = "can"`.
     pub can: CanScenario,
+    /// A crash record the controller boots with (ADR 0007).
+    pub crash: CrashScenario,
     /// Probes on the bus.
     pub probes: Vec<ProbeScenario>,
     /// Planes on the link, `[[plane]]` in the file.
@@ -416,6 +512,7 @@ impl Default for Scenario {
             hardware: HardwareScenario::default(),
             link: LinkTransport::default(),
             can: CanScenario::default(),
+            crash: CrashScenario::default(),
             probes: vec![ProbeScenario::default()],
             // One plane with every unit on the chain and a module in
             // every slot: nodes 1-8 on plane 0, which is what a single

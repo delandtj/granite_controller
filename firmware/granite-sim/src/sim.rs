@@ -491,6 +491,18 @@ impl Sim {
             "warn",
             "no admin password set; the API only accepts /id, /recover and the password route",
         );
+        // A scenario's `[crash]` stands in for what the board reads out
+        // of RTC memory and the coredump partition at boot (ADR 0007):
+        // the record is already there, and the boot says so the way the
+        // firmware does.
+        if let Some(last) = sim.platform.crash.last.clone() {
+            sim.platform
+                .log_line("error", format!("crash record: {}", last.summary()));
+            sim.platform.push_event(EventKind::Sys {
+                what: String::from(last.event_what()),
+                detail: Some(last.summary()),
+            });
+        }
         sim.tick();
         sim
     }

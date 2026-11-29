@@ -15,6 +15,7 @@
 pub mod api_impl;
 pub mod console;
 pub mod coredump;
+pub mod crash;
 pub mod identity;
 pub mod link_kind;
 pub mod logring;
@@ -659,12 +660,15 @@ pub fn init(
         ));
     }
 
-    // A dump of the boot before this one, if this boot follows a panic
-    // or a watchdog (ADR 0001 component 27). Read here, published on
-    // the first broker session.
-    coredump::init(
+    // What the boot before this one left behind, if it ended in a
+    // panic, a watchdog or a brown-out (ADR 0007): the RTC frames are
+    // read here, the record is written and published from a task of its
+    // own, and the `sys` event goes out on the first broker session.
+    crash::init(
         boot_reason(),
+        FW_VERSION,
         config.sys.coredump_report,
+        store.partition(),
         Some(events.sender()),
     );
 

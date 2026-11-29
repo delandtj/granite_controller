@@ -82,6 +82,18 @@
   </nav>
 
   <section id="tab-status" class="tab">
+    <!-- ADR 0007: a red banner while an unplanned restart is
+         unacknowledged. -->
+    <div id="crash-banner" class="banner err wrap" hidden>
+      <div>
+        <strong id="crash-head"></strong>
+        <div id="crash-detail" class="mono"></div>
+      </div>
+      <div class="row">
+        <a id="crash-dump" href="/api/v1/coredump" download="coredump.elf" hidden>Coredump</a>
+        <button id="crash-ack">Acknowledge</button>
+      </div>
+    </div>
     <div class="card">
       <h2>Nodes</h2>
       <table id="node-table">
@@ -395,6 +407,21 @@
       <div class="row">
         <button id="fw-mark-valid">Mark running image valid</button>
         <button id="fw-rollback" class="danger">Roll back to the previous image</button>
+      </div>
+    </div>
+    <!-- ADR 0007: the crash record and its counter. -->
+    <div class="card">
+      <h2>Unplanned restarts</h2>
+      <table id="crash-table"><tbody></tbody></table>
+      <p class="dim">A controller that crashes reboots by itself and carries
+        on, so this is the record it leaves: why it restarted, which image was
+        running, when, and how long it had been up. The counter keeps rising
+        until it is cleared, which is how a board that crashes every few hours
+        is told from one that crashed once.</p>
+      <div class="row">
+        <button id="crash-ack2">Acknowledge</button>
+        <button id="crash-clear" class="danger">Clear the counter</button>
+        <a id="crash-dump2" href="/api/v1/coredump" download="coredump.elf" hidden>Download the coredump</a>
       </div>
     </div>
   </section>

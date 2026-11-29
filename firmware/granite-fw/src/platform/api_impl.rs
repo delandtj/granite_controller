@@ -61,6 +61,14 @@ impl ApiPlatform for PlatformApi {
         super::boot_reason()
     }
 
+    fn crash(&self) -> granite_core::crash::CrashState {
+        super::crash::state()
+    }
+
+    fn crash_ack(&mut self, clear: bool) {
+        super::crash::ack(clear);
+    }
+
     fn free_heap(&self) -> u32 {
         super::mem::free()
     }

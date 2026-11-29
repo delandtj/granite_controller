@@ -63,6 +63,9 @@ commands:
   factory-reset CONFIRM erase config and secrets, keep factory, reboot
   ota-mark-valid        confirm the running image
   reboot                restart through the planned-reboot path
+  crash                 the crash record: why the last unplanned restart
+  crash ack             mark it seen (clears the page banner, fault 10)
+  crash clear           zero the counter and drop the record
   log [n]               last n lines of the log ring (default 40)
   stacks                per-task stack headroom, worst first
   link                  plane link: kind, frames, errors, bus state
@@ -72,6 +75,15 @@ commands:
   i2c write <a> <b>...  write bytes (a register write is <r> <value>...)
                         numbers are hex with 0x or decimal
   help                  this list";
+
+/// The two commands that break the board on purpose. Only in a
+/// `crash-test` build (ADR 0007 "Verification"), never in a shipped
+/// image.
+#[cfg(feature = "crash-test")]
+const CRASH_TEST_HELP: &str = "\
+crash-test build, also:
+  crash test-panic      panic on purpose
+  crash test-wdt        spin a task until the task watchdog resets";
 
 /// Start the console thread.
 pub fn start(platform: Arc<Platform>) {
@@ -243,7 +255,11 @@ fn handle(platform: &Platform, input: &str) {
     let rest = input[cmd.len()..].trim();
 
     match cmd {
-        "help" | "?" => say(HELP),
+        "help" | "?" => {
+            say(HELP);
+            #[cfg(feature = "crash-test")]
+            say(CRASH_TEST_HELP);
+        }
         "id" => cmd_id(platform),
         "status" => cmd_status(platform),
         "net" => cmd_net(platform),
@@ -260,6 +276,7 @@ fn handle(platform: &Platform, input: &str) {
             thread::sleep(Duration::from_millis(200));
             super::planned_reboot("console");
         }
+        "crash" => cmd_crash(rest),
         "log" => {
             let n: usize = rest.parse().unwrap_or(40);
             for line in super::logring::tail(n) {
@@ -281,6 +298,49 @@ fn handle(platform: &Platform, input: &str) {
         }
         "i2c" => cmd_i2c(rest),
         other => say(&format!("err: unknown command `{other}`; try `help`")),
+    }
+}
+
+/// `crash`, `crash ack`, `crash clear` (ADR 0007 component 7), and with
+/// the `crash-test` feature the two commands that break the board on
+/// purpose.
+fn cmd_crash(rest: &str) {
+    let mut words = rest.split_whitespace();
+    let what = words.next().unwrap_or("");
+    let state = match what {
+        "" | "show" => super::crash::state(),
+        "ack" => super::crash::ack(false),
+        "clear" => super::crash::ack(true),
+        #[cfg(feature = "crash-test")]
+        "test-panic" => super::crash::test_panic(),
+        #[cfg(feature = "crash-test")]
+        "test-wdt" => super::crash::test_watchdog(),
+        other => {
+            say(&format!(
+                "err: unknown `crash {other}`; try `crash`, `crash ack` or `crash clear`"
+            ));
+            return;
+        }
+    };
+    say(&format!("count     {}", state.count));
+    say(&format!("unacked   {}", state.unacked));
+    say(&format!("boot      {}", super::crash::boot_count()));
+    match state.last {
+        None => say("last      none; this controller has no crash on the record"),
+        Some(last) => {
+            say(&format!("reason    {}", last.reason));
+            if let Some(panic) = last.panic.as_deref() {
+                say(&format!("panic     {panic}"));
+            }
+            say(&format!("last      {}", last.summary()));
+            match last.boot_unix {
+                Some(unix) => say(&format!("when      unix {unix}")),
+                None => say("when      unknown; sntp had not synced"),
+            }
+            if last.dump {
+                say("dump      in flash: GET /api/v1/coredump");
+            }
+        }
     }
 }
 

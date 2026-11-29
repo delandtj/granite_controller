@@ -1,0 +1,37 @@
+# A controller that came back from a panic (ADR 0007): the record the
+# board would have found at boot is already there, so the status banner,
+# GET /api/v1/crash, the retained `<base>/crash` payload, the console
+# command and input registers 17-19 can all be looked at without
+# crashing anything.
+#
+#   cargo run -p granite-sim -- serve --scenario granite-sim/scenarios/crashed.toml
+#
+# Set `reason` to task_watchdog, int_watchdog, brown_out or unknown for
+# the other cases; leave the whole section out for a controller with no
+# record. A brown-out has no dump and no panic message, which is how
+# "power" is told from "bug".
+device_id = "granite-510007"
+mac = "02:00:00:51:00:07"
+
+[crash]
+reason = "panic"
+panic = "called `Option::unwrap()` on a `None` value at src/switch/mod.rs:812:30 [switch]"
+task = "switch"
+pc = 0x42001234
+ra = 0x42005678
+cause = 7
+mtval = 4
+image_sha = "0123456789abcdef"
+# The image that crashed; an OTA since then means it is not the running
+# one.
+fw = "0.0.9"
+uptime_s = 3600
+boot_unix = 1764400000
+boot_count = 12
+dump = true
+count = 3
+unacked = 2
+
+[hardware]
+vin_mv = 19000
+board_temp_c = 33.0

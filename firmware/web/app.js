@@ -173,8 +173,57 @@ async function refreshStatus() {
   renderNet();
   renderMqtt();
   renderFwSummary();
+  renderCrash();
   renderStaged();
 }
+
+// --- the crash record (ADR 0007) -------------------------------------
+
+// Unix seconds as something readable, UTC: the board has no timezone.
+function stamp(unix) {
+  if (!unix) { return null; }
+  return new Date(unix * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+}
+
+// The one-line "why" of a record, used by the banner and the table.
+function crashWhy(last) {
+  if (last.panic) { return last.panic; }
+  const bits = [];
+  if (last.task) { bits.push('task ' + last.task); }
+  if (last.pc) { bits.push('pc 0x' + last.pc.toString(16)); }
+  return bits.length ? bits.join(', ') : 'no detail: no dump and no panic message';
+}
+
+function renderCrash() {
+  const c = status.crash;
+  const on = !!(c && c.unacked > 0 && c.last);
+  show($('crash-banner'), on);
+  if (!on) { return; }
+  const last = c.last;
+  $('crash-head').textContent =
+    `Unplanned restart: ${last.reason}` +
+    (c.unacked > 1 ? ` (${c.unacked} unacknowledged of ${c.count})` : '');
+  const when = stamp(last.boot_unix) || 'time unknown (no sntp sync in that boot)';
+  const up = last.uptime_s === null || last.uptime_s === undefined
+    ? 'uptime before it unknown' : `up ${last.uptime_s} s before it`;
+  $('crash-detail').textContent =
+    `${crashWhy(last)} - fw ${text(last.fw)}, ${when}, ${up}, boot ${last.boot_count}`;
+  show($('crash-dump'), !!last.dump);
+}
+
+async function crashAck(clear) {
+  const r = await api('POST', '/api/v1/crash/ack', clear ? { clear: true } : {});
+  if (!r.ok) { return; }
+  banner(clear ? 'The crash counter is cleared.' : 'Crash record acknowledged.', 'ok');
+  await refreshStatus();
+  if (!$('tab-firmware').hidden) { loadFirmware(); }
+}
+
+$('crash-ack').onclick = () => crashAck(false);
+$('crash-ack2').onclick = () => crashAck(false);
+$('crash-clear').onclick = () => {
+  if (confirm('Zero the counter and drop the record of the last crash?')) { crashAck(true); }
+};
 
 // The node verbs of the API (the node half of CommandKind::PLANE_VERBS).
 // The four everyday ones are buttons in the row; the rest sit behind a
@@ -1084,6 +1133,39 @@ async function loadFirmware() {
   show($('fw-pending'), !!fw.pending_verify);
   $('fw-rollback').disabled = !fw.rollback_available;
   $('fw-mark-valid').disabled = !fw.pending_verify;
+  loadCrash();
+}
+
+// The crash record on the Firmware page: the whole record and the
+// counter, with the two buttons (ADR 0007 component 4).
+async function loadCrash() {
+  const r = await api('GET', '/api/v1/crash');
+  if (!r.ok) { return; }
+  const c = r.data;
+  const t = $('crash-table').querySelector('tbody');
+  t.textContent = '';
+  row(t, 'unplanned restarts', c.count);
+  row(t, 'unacknowledged', c.unacked, c.unacked > 0 ? 'state-fault' : 'state-off');
+  const last = c.last;
+  if (!last) {
+    row(t, 'last', 'none on the record');
+  } else {
+    row(t, 'reason', last.reason, 'state-fault');
+    row(t, 'why', crashWhy(last));
+    row(t, 'task', text(last.task));
+    row(t, 'pc / ra', '0x' + last.pc.toString(16) + ' / 0x' + last.ra.toString(16));
+    row(t, 'cause / mtval', last.cause + ' / 0x' + last.mtval.toString(16));
+    row(t, 'firmware', text(last.fw));
+    row(t, 'image', text(last.image_sha));
+    row(t, 'when', stamp(last.boot_unix) || 'unknown (no sntp sync in that boot)');
+    row(t, 'uptime before', last.uptime_s === null || last.uptime_s === undefined
+      ? 'unknown (the RTC memory did not survive)' : last.uptime_s + ' s');
+    row(t, 'boot count', last.boot_count);
+    row(t, 'coredump', last.dump ? 'in flash' : 'none');
+  }
+  $('crash-ack2').disabled = c.unacked === 0;
+  $('crash-clear').disabled = c.count === 0 && !last;
+  show($('crash-dump2'), !!(last && last.dump));
 }
 
 $('upload-form').onsubmit = (e) => {

@@ -62,6 +62,7 @@ struct FakePlatform {
     log: Vec<String>,
     rolled_back: bool,
     marked_valid: bool,
+    crash: granite_core::crash::CrashState,
 }
 
 impl Platform for FakePlatform {
@@ -73,6 +74,16 @@ impl Platform for FakePlatform {
     }
     fn boot_reason(&self) -> BootReason {
         BootReason::PowerOn
+    }
+    fn crash(&self) -> granite_core::crash::CrashState {
+        self.crash.clone()
+    }
+    fn crash_ack(&mut self, clear: bool) {
+        if clear {
+            self.crash.clear();
+        } else {
+            self.crash.ack();
+        }
     }
     fn free_heap(&self) -> u32 {
         123_456
@@ -513,6 +524,11 @@ fn routes_match_the_table() {
         api::Access::Authed,
         "the raw dump is admin-only"
     );
+    // The crash record (ADR 0007 component 3), admin-only like the dump.
+    assert_eq!(api::route_of("/api/v1/crash"), Some(Route::Crash));
+    assert_eq!(api::route_of("/api/v1/crash/ack"), Some(Route::CrashAck));
+    assert_eq!(api::access_of(&Route::Crash), api::Access::Authed);
+    assert_eq!(api::access_of(&Route::CrashAck), api::Access::Authed);
     assert_eq!(
         api::route_of("/api/v1/security/mqtt-credentials"),
         Some(Route::MqttCredentials)
@@ -1287,6 +1303,7 @@ fn status_and_state_have_the_documented_shape() {
         "fw",
         "cert_sha256",
         "boot_reason",
+        "crash",
         "uptime_s",
         "free_heap",
         "state",
@@ -1560,4 +1577,100 @@ fn the_new_verbs_reach_the_dispatcher() {
         assert_eq!(body_json(&r)["result"], "accepted", "{path}");
         assert!(body_json(&r)["job"].is_number(), "{path}");
     }
+}
+
+// ---------------------------------------------------------------------
+// The crash record (ADR 0007 component 3)
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_crash_record_is_served_acknowledged_and_cleared() {
+    use granite_core::crash::{CrashRecord, CrashReason};
+
+    let mut rig = Rig::new();
+    let session = rig.setup();
+
+    // No crash: the block is there and `last` is null, so a page never
+    // has to tell "no record" from "old firmware".
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/crash").with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(r.status, 200);
+    let v = body_json(&r);
+    assert_eq!(v["count"], 0);
+    assert_eq!(v["unacked"], 0);
+    assert!(v["last"].is_null());
+
+    // One panic with a dump.
+    let mut record = CrashRecord::new(CrashReason::Panic);
+    record.panic = Some(String::from("boom at src/main.rs:4:2 [dispatch]"));
+    record.task = Some(String::from("dispatch"));
+    record.pc = 0x4200_1234;
+    record.image_sha = String::from("0123456789abcdef");
+    record.fw = String::from("0.1.0-test");
+    record.uptime_s = Some(3_600);
+    record.boot_count = 9;
+    record.dump = true;
+    rig.platform.crash.record(record);
+
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/crash").with_auth(Auth::Session(session.clone())),
+    );
+    let v = body_json(&r);
+    assert_eq!(v["count"], 1);
+    assert_eq!(v["unacked"], 1);
+    assert_eq!(v["last"]["reason"], "panic");
+    assert_eq!(v["last"]["task"], "dispatch");
+    assert_eq!(v["last"]["uptime_s"], 3_600);
+    assert_eq!(v["last"]["dump"], true);
+    assert!(v["last"]["boot_unix"].is_null());
+
+    // `status` carries the same block.
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/status").with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(body_json(&r)["crash"]["last"]["reason"], "panic");
+
+    // The acknowledgement clears `unacked` and keeps the record.
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/crash/ack")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(b"{}"),
+    );
+    assert_eq!(r.status, 200);
+    let v = body_json(&r);
+    assert_eq!(v["unacked"], 0);
+    assert_eq!(v["count"], 1);
+    assert_eq!(v["cleared"], false);
+    assert_eq!(v["last"]["reason"], "panic");
+    assert!(
+        rig.platform.events.iter().any(|e| matches!(
+            e,
+            EventKind::Security { what, .. } if what == "crash_acked"
+        )),
+        "an acknowledgement is security-logged"
+    );
+
+    // A clear drops the record and the total.
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/crash/ack")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(br#"{"clear":true}"#),
+    );
+    let v = body_json(&r);
+    assert_eq!(v["count"], 0);
+    assert_eq!(v["cleared"], true);
+    assert!(v["last"].is_null());
+    assert!(rig.platform.events.iter().any(|e| matches!(
+        e,
+        EventKind::Security { what, .. } if what == "crash_cleared"
+    )));
+
+    // Unauthenticated gets nothing, and GET is not an acknowledgement.
+    let r = rig.go(ApiRequest::new(Method::Get, "/api/v1/crash"));
+    assert_eq!(r.status, 401);
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/crash/ack").with_auth(Auth::Session(session)),
+    );
+    assert_eq!(r.status, 405);
 }

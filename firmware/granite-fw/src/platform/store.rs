@@ -9,6 +9,12 @@
 //! | `secrets` | password hash, API tokens, MQTT credentials | never | erased |
 //! | `factory` | recovery token, fleet recovery public key, device key and cert | never | kept |
 //!
+//! Two more namespaces belong to modules rather than to this store and
+//! are opened through [`Store::partition`]: `ota` (the rollback report,
+//! [`super::ota`]) and `crash` (the crash record of ADR 0007,
+//! [`super::crash`]). Neither is in the table above and neither is
+//! erased by a factory reset: they are the board's own history.
+//!
 //! The device key and certificate live in `factory` so the HTTPS
 //! fingerprint survives a factory reset and stays pinnable (ADR
 //! component 10, "device cert if kept"). Boards written by an older

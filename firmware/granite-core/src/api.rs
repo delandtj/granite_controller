@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 
 use crate::Target;
 use crate::config::{ApiToken, Config, Secrets, Section};
+use crate::crash::CrashState;
 use crate::hal::BootReason;
 use crate::msg::{Args, Command, CommandKind, EventKind, PROTOCOL_VERSION, Reply, State};
 use crate::observed::Observed;
@@ -521,6 +522,15 @@ pub trait Platform {
 
     /// Why this boot happened.
     fn boot_reason(&self) -> BootReason;
+
+    /// The crash record (ADR 0007): the two counters and the last
+    /// unplanned restart, as the platform keeps it in NVS.
+    fn crash(&self) -> CrashState;
+
+    /// Acknowledge the crash record: `unacked` goes to zero. With
+    /// `clear` the total and the record go too. The platform persists
+    /// the result and republishes the retained MQTT topic.
+    fn crash_ack(&mut self, clear: bool);
 
     /// Free heap in bytes, for the maintenance page.
     fn free_heap(&self) -> u32;
@@ -1108,6 +1118,11 @@ pub enum Route {
     /// component 27). Served by the firmware, which streams it out of
     /// flash; the core only owns the route and its access level.
     Coredump,
+    /// `GET /api/v1/crash`: the crash record (ADR 0007 component 3).
+    Crash,
+    /// `POST /api/v1/crash/ack`: acknowledge it, `{"clear": true}` to
+    /// zero the counter and drop the record.
+    CrashAck,
     /// Anything else: a static asset by canonical path.
     Asset(String),
 }
@@ -1203,6 +1218,8 @@ pub fn route_of(path: &str) -> Option<Route> {
         ["security", "mqtt-credentials"] => Route::MqttCredentials,
         ["log", "tail"] => Route::LogTail,
         ["coredump"] => Route::Coredump,
+        ["crash"] => Route::Crash,
+        ["crash", "ack"] => Route::CrashAck,
         _ => return None,
     };
     Some(route)
@@ -1370,6 +1387,8 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
         (Route::Coredump, Get | Head) => {
             ApiResponse::error(503, "no coredump partition on this build")
         }
+        (Route::Crash, Get | Head) => ApiResponse::ok(crash_block(ctx)),
+        (Route::CrashAck, Post) => crash_ack(req, ctx),
         (Route::Asset(path), Get | Head) => asset(path),
         _ => method_not_allowed(),
     }
@@ -1609,6 +1628,7 @@ fn status(ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "fw": ctx.platform.fw_version(),
         "cert_sha256": ctx.identity.cert_sha256(),
         "boot_reason": ctx.platform.boot_reason().as_str(),
+        "crash": ctx.platform.crash().to_value(),
         "uptime_s": ctx.platform.uptime_s(),
         "free_heap": ctx.platform.free_heap(),
         "state": state_value,
@@ -1618,6 +1638,50 @@ fn status(ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "staged": staged,
         "modbus": ctx.config.sec.modbus,
     }))
+}
+
+/// The crash block of `GET /api/v1/crash`, which is also the `crash`
+/// key of `status` and the payload of the retained `<base>/crash` topic
+/// (ADR 0007 components 3 and 5).
+fn crash_block(ctx: &mut ApiCtx<'_>) -> Value {
+    let mut value = ctx.platform.crash().to_value();
+    if let Some(map) = value.as_object_mut() {
+        map.insert(String::from("ok"), Value::Bool(true));
+    }
+    value
+}
+
+/// `POST /api/v1/crash/ack`: an operator saw the record.
+///
+/// `unacked` goes to zero, which is what drops the page banner and
+/// Modbus fault bit 10. `{"clear": true}` also zeroes `count` and drops
+/// the record itself. Both are security-logged: a crash that stops
+/// being reported is something the log has to explain.
+fn crash_ack(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
+    let body = match req.json() {
+        Ok(v) => v,
+        Err(e) => return ApiResponse::error(400, e),
+    };
+    let clear = body
+        .get("clear")
+        .and_then(Value::as_bool)
+        .unwrap_or_default();
+    let before = ctx.platform.crash();
+    ctx.platform.crash_ack(clear);
+    ctx.platform.event(EventKind::Security {
+        what: String::from(if clear { "crash_cleared" } else { "crash_acked" }),
+        detail: Some(format!(
+            "{} unacknowledged of {} unplanned resets",
+            before.unacked, before.count
+        )),
+        peer: Some(req.peer.clone()),
+    });
+    let mut value = ctx.platform.crash().to_value();
+    if let Some(map) = value.as_object_mut() {
+        map.insert(String::from("ok"), Value::Bool(true));
+        map.insert(String::from("cleared"), Value::Bool(clear));
+    }
+    ApiResponse::ok(value)
 }
 
 /// `GET /api/v1/nodes`: names, policies and live state together, which

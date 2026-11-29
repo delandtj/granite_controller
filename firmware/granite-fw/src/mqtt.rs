@@ -10,6 +10,7 @@
 //! |---|---|---|---|
 //! | `.../status` | out | yes | on connect and every [`STATUS_PERIOD`] |
 //! | `.../state` | out | yes | on change, coalesced [`STATE_COALESCE`], and every `mqtt.t_state_s` |
+//! | `.../crash` | out | yes | on connect and after every change of the crash record (ADR 0007) |
 //! | `.../event` | out | no | every [`Event`] from the event bus |
 //! | `.../log` | out | no | every log record at or above `sys.log_level` |
 //! | `.../cmd` | in | - | parsed into a [`Command`] and handed to the dispatcher |
@@ -653,6 +654,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     let keepalive = Duration::from_secs(u64::from(cfg.mqtt.keepalive_s.max(5)));
 
     let status_topic = topics.status();
+    let crash_topic = topics.crash();
     let lwt = LwtConfiguration {
         topic: &status_topic,
         payload: LWT_PAYLOAD.as_bytes(),
@@ -702,6 +704,9 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     let mut next_status = 0u64;
     let mut next_state = 0u64;
     let mut next_config = now_ms() + CONFIG_REFRESH.as_millis() as u64;
+    // The retained crash record goes out on every session and after
+    // every change (ADR 0007 component 5).
+    let mut crash_due = true;
     let mut dirty_since: Option<u64> = None;
     let mut last_state: Option<State> = None;
     let mut outcome = Outcome::Stopped;
@@ -754,9 +759,11 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
                             while let Some(event) = held.pop_front() {
                                 publish_json(&mut client, &topics.event(), qos, false, &event);
                             }
-                            // Retained status and state, straight away.
+                            // Retained status, state and crash record,
+                            // straight away.
                             next_status = 0;
                             next_state = 0;
+                            crash_due = true;
                             last_state = None;
                         }
                         Wire::Disconnected | Wire::Error => {
@@ -873,6 +880,22 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
             next_status = now + STATUS_PERIOD.as_millis() as u64;
             let payload = status_json(&(ctx.host)(), &ctx.fw_version);
             publish(&mut client, &status_topic, qos, true, &payload);
+        }
+
+        // 5b. The retained crash record (ADR 0007 component 5): on
+        //     connect, and whenever it changed (a new crash, an
+        //     acknowledgement, a clear, the SNTP patch). `take_dirty`
+        //     is only read while a session is up, so a change made
+        //     offline is published by the connect above.
+        if session && (crash_due || crate::platform::crash::take_dirty()) {
+            crash_due = false;
+            publish(
+                &mut client,
+                &crash_topic,
+                qos,
+                true,
+                crate::platform::crash::payload().as_bytes(),
+            );
         }
 
         // 6. Retained state: on change, coalesced, and every t_state.

@@ -24,6 +24,9 @@
 //!   follows the plane's result can find the command id again.
 //! - [`rules`]: up to 16 standalone rules evaluated against the snapshot.
 //! - [`config`]: one `Config`, serialised per section, secrets separate.
+//! - [`crash`]: the crash record of ADR 0007: why the last unplanned
+//!   restart happened, what was running, when, and whether anybody has
+//!   acknowledged it.
 //! - [`msg`]: the command/reply/event vocabulary shared by MQTT, HTTP and
 //!   Modbus.
 //! - [`modbus_map`]: the register table as data, both mapping directions
@@ -47,6 +50,7 @@ extern crate alloc;
 pub mod api;
 pub mod boot;
 pub mod config;
+pub mod crash;
 pub mod dispatch;
 pub mod hal;
 pub mod heap;

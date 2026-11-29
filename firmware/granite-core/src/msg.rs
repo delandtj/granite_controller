@@ -1405,6 +1405,14 @@ impl Topics {
         format!("{}/event", self.base)
     }
 
+    /// Retained crash record (ADR 0007 component 5): the same JSON as
+    /// `GET /api/v1/crash`, republished on every broker connect and
+    /// after every change, so a subscriber that arrives late still
+    /// learns that the controller restarted on its own.
+    pub fn crash(&self) -> String {
+        format!("{}/crash", self.base)
+    }
+
     /// Log lines.
     pub fn log(&self) -> String {
         format!("{}/log", self.base)

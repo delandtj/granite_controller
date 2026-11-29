@@ -130,6 +130,11 @@ td .row select { width: auto; min-width: 7rem; }
   align-items: center;
 }
 .banner.err { background: var(--bad); color: #fff; }
+/* The crash banner (ADR 0007): two lines of detail and two actions, so
+   it wraps instead of squeezing the message out. */
+.banner.wrap { flex-wrap: wrap; justify-content: space-between; margin-bottom: 1rem; }
+.banner a { color: inherit; }
+.mono { font-family: ui-monospace, monospace; font-size: 0.9em; word-break: break-word; }
 .banner.ok { background: var(--ok); color: #0b0e12; }
 .banner button { background: #0b0e12; color: #fff; }
 .token {
