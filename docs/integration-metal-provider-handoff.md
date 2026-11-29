@@ -1,0 +1,139 @@
+# Controller integration with my_provider_compute_metal: start here
+
+Restart point for the next big documentation job, written 2026-11-29.
+Self-contained; bench history is docs/handoff.md.
+
+## The job
+
+Write the integration contract for software that drives Granite
+controllers: their HTTP API, web interface, installation, MQTT topics,
+the block switch, and how all of it maps onto the metal provider in
+https://forge.ourworld.tf/geomind_code/my_provider_compute_metal (branch
+`development`). The provider is the first such client; the contract must
+not be written only for it.
+
+## What the provider is (read 2026-11-29)
+
+- Hero repo (`lab build`), Rust crates, docs as hero books
+  (`docs/my_provider_compute_metal_manual`, `..._spec`, `booklet.toml`,
+  numbered markdown, mermaid).
+- Services: `my_provider_compute_metal` on the Hero box on the router's
+  USB stick (segment, PDUs, machines, images, network boot, power, scan),
+  a minimal variant as a RouterOS container, an administrator on the
+  owner's laptop, a user client. It drives RouterOS itself
+  (`my_routeros_lib`, `flows/provider_setup.hflow`).
+- Power hardware is a PDU kind with a client crate each:
+  `my_netio_pdu_lib` (HTTP), `my_racktivity_pdu_lib` (SNMPv3), each with
+  a `_test` crate, behind one driver
+  (`crates/my_provider_compute_metal_minimal_server/src/metal/pdu.rs`).
+  The provider needs only `port_on`, `port_off`, `port_cycle` and
+  liveness. Two rules there:
+  - cycle is done **in the device** (the outlet comes back by itself),
+    so an outlet that feeds the router can never stay dark;
+  - credentials are **one profile per PDU kind**, not per unit.
+- Model: a plan lists PDUs (name, MAC, address, port, `kind`) and
+  machines (name, MAC, address, PDU and outlet). LAN is flat behind the
+  MikroTik (`docs/.../11_lan_overlay.md`: mycelium prefix, router
+  advertisements, SLAAC).
+
+## Decided (user, 2026-11-29)
+
+1. **The controller owns the block switch.** The provider never writes
+   it and sees a flat data LAN; flatness is the router's concern, not
+   the controller's.
+2. **VLAN layout of a block and the router (RB5009):**
+   - Block switch (Sodola SL902), set by the controller's `desired`
+     config (firmware/docs/switch.md, ADR 0006): node ports = access
+     ports in the provider's data VLAN (untagged, so network boot works
+     as on a flat LAN); the controller's own port in VLAN 1; the uplink
+     a trunk, VLAN 1 native (untagged) plus the data VLAN tagged. The
+     Sodola has no management VLAN setting (its CPU answers in VLAN 1
+     only); the controller already refuses VLAN 1 on node ports and
+     reports exposure (`switch_mgmt_exposed`).
+   - RB5009 (RouterOS 7, bridge VLAN filtering), per block-switch port:
+     PVID = the site's management VLAN (e.g. 10), so the Sodola's VLAN 1
+     arrives as VLAN 10 and VLAN 1 never leaves the block as VLAN 1; the
+     data VLAN (e.g. 100) tagged, bridged onto the provider's LAN. VLAN
+     10 gets its own interface / subnet and a firewall: management hosts
+     reach switches and controllers, provider machines do not.
+   - Verified as possible against the controller's design
+     (switch.md section 6 already leaves the PVID mapping to the ToR);
+     not yet built on a real RB5009.
+
+## Watch out for (to put in the contract / install guide)
+
+- **Switch IP collisions**: every block's VLAN 1 lands in one
+  management VLAN; factory-fresh Sodolas share one default IP, so each
+  needs a unique address (DHCP or set per block) before it is uplinked.
+- **Lock-out**: the provider runs on the router's Hero box; changing the
+  RB5009's bridge VLANs is the classic way to cut yourself off. Use
+  RouterOS Safe Mode.
+- **Uplinks**: RB5009 has 7 x 1G, 1 x 2.5G, 1 x SFP+. Six block switches
+  fit, but with little spare and 1G per block. Decide whether a pod
+  needs an aggregation switch.
+- **Who configures the RB5009**: proposal: a step in the provider's
+  setup flow (it already drives RouterOS), repeatable per site; the
+  alternative is a one-off by the installer.
+
+## Open: the MQTT broker (needs a proper home)
+
+Controllers publish state, events, logs and switch counters to an MQTT
+broker over TLS (firmware/docs/mqtt.md); the bench uses a temporary
+mosquitto on the workstation (docs/handoff.md, "Bench services"). This
+is also the feed for the planned anomaly detection (power, controller
+logs, switch counters). On a site:
+
+- The RB5009 can be the Hero box (provider on its USB stick), but it is
+  a poor home for a broker: small ARM box, storage on a USB stick,
+  sitting on the router that the management VLAN design protects, and
+  the broker must be reachable from VLAN 10 while the provider lives on
+  the data LAN.
+- Decide: where the broker runs (a container on the RB5009, a separate
+  site box on VLAN 10, or a central broker over mycelium), who runs its
+  CA and the controllers' credentials, how the provider and the anomaly
+  detection consume it, and what happens to commands queued in the
+  persistent session while a broker is down.
+
+## Still to decide before writing
+
+1. **Where `my_granite_pdu_lib` lives**: in the provider repo next to
+   the other PDU crates (proposal), or in this repo.
+2. **What `port_off` means**: graceful `off` (escalates to a cut),
+   `force_off`, or `power_off` (rail now); possibly per machine.
+3. **HTTP only, or MQTT too, for the provider**: proposal HTTP API v1
+   for commands (request / reply, no broker needed, like Netio), MQTT
+   for events, telemetry and logs - tied to the broker question above.
+
+## Proposed shape of the contract
+
+- Lives in this repo, versioned with the firmware: a new "Integrating"
+  part of the site book (site/), for software that drives controllers.
+  The provider's manual gets a short page that links to it plus the
+  crate docs. site/ stays the installer / operator book;
+  firmware/docs/mqtt.md and switch.md stay the wire references, linked,
+  not repeated.
+- Per topic:
+  - which interface for what (HTTP v1 commands, MQTT telemetry / events
+    / logs, Modbus as an alternative);
+  - verb mapping: `port_on` -> `power_on` (or `on` to press a host),
+    `port_off` -> decision 2, `port_cycle` -> `cycle` (done by the
+    controller and plane, which meets the in-device rule);
+  - who owns state: provider outlets vs the controller's boot policy and
+    intended-off memory (the controller does what it was last told;
+    how a client reads that back);
+  - discovery: a fingerprint readable without login (device id, model,
+    firmware, node count) for the provider's MAC scan; machine MAC ->
+    switch port -> Granite node via the switch's MAC table, so a scan
+    can pair machines and outlets without a hand-written plan;
+  - auth: HTTPS API token, one profile for all controllers; fleet-key
+    provisioning;
+  - addressing: a Granite node id is the outlet; machines never see
+    planes or slots;
+  - errors and timing: acks, `?wait=1`, refusals, retries, idempotence;
+  - the switch as read-only telemetry for clients (link, speed,
+    counters), and what a client must never touch (VLAN 1, the uplink,
+    the controller's port);
+  - installation: RB5009 VLAN setup, the broker, controller first setup.
+- A test double: granite-sim already simulates controller and planes; a
+  small binary serving the real HTTP API on top of it lets the PDU crate
+  be tested without hardware, like the provider's Fixture PDU.

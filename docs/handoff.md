@@ -6,6 +6,13 @@ Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 instead: it is self-contained (what to upload, substitutions, checks,
 stock tool, what to flash before the boards are used).**
 
+**Next big job: the integration contract for software that drives
+controllers (API, web, install, MQTT, block switch) and how
+my_provider_compute_metal maps onto it. Read
+docs/integration-metal-provider-handoff.md: decisions so far (controller
+owns the switch, RB5009 VLAN mapping), the MQTT broker question, what is
+still to decide.**
+
 **Designing the PM rev C module (second pod's 48 modules)? Read
 docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
 
@@ -54,6 +61,22 @@ production prints are with the contact.**
   contact twice: reseat and hold it flat (a TC2030-CLIP would help).
 - [ ] Check on the next 48 V cycle: 58-60 stay off, no duplicate
   slot_on / slot_off or extra power_off jobs.
+
+## 2026-11-29 (afternoon): mains cycle verified, log level
+
+- 48 V mains cycle with the new images: one intended_off_reapplied, one
+  power_off job and one slot_off per node (58-60), boot policy turned on
+  only node 57; 58-60 stayed off. Module IDs 2803-2821.
+- Skipped boot policy is now a `warn` log line (f4c5669), so it shows at
+  the default `sys.log_level` (`warn`: user prefers it over `info`, whose
+  10 s heartbeats are not actionable). A saved `log_level` now applies
+  at once (e0ddfc8; docs/mqtt.md already said "live"). Both on the bench
+  controller by OTA, `valid`; bench back at `warn`.
+- node57 stress (Ryzen 5 7640HS): CPU + memory ~65 W from the bus, with
+  the GPU (glmark2) avg 68 / peak 76 W; package capped at ~45 W; module
+  held 19 V through a 2 V input sag (bench XT60 leads ~0.9 ohm); audible
+  singing under the bursty GPU load, load-induced. Controller logs,
+  power and switch counters are meant for later anomaly detection.
 
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
