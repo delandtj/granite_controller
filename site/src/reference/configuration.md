@@ -71,7 +71,7 @@ Topic base: `<topic_root>/<site>/<device_id>`.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `nodes` | NodeSettings[] | `[]` | Per-node settings, keyed by node id (1..64). A node without an entry uses the defaults; entries are kept while a node is not present. |
-| `plane_update` | `manual` or `auto` | `manual` | Plane firmware update policy. |
+| `plane_update` | `manual` or `auto` | `manual` | Plane firmware update policy over the link. No effect yet: cores are flashed over SWD on the bench. |
 | `probes` | `{rom, name}`[] | `[]` | Up to 8; `rom` is 16 hex digits. |
 | `t_probe_s` | seconds | 10 | Probe read period. `0` means 10. |
 | `vin_trim` | float | 1.0 | Multiplier on the measured controller input voltage. |

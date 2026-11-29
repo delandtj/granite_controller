@@ -211,16 +211,16 @@ already in the "stays off" memory it does nothing at all.
 
 ## Plane firmware updates
 
-`plane_update` decides what happens when a plane runs a firmware
-version other than the one the controller carries:
-
-| Value | Meaning |
-|---|---|
-| `manual` (default) | Nothing happens until an update is asked for. |
-| `auto` | Meant to update, after the controller's own image is confirmed, every plane whose version differs, one at a time, never while a sequence runs on it. In the current firmware the setting is stored and reported but nothing acts on it yet, so `auto` behaves like `manual`. |
-
-`GET /api/v1/planes` shows the policy as `update_policy`. The update
-itself is described in [Firmware updates](../operation/firmware-updates.md).
+Leave `plane_update` at `manual`. A plane core gets its firmware on the
+bench, over SWD, before it goes into the plane (see
+[Flash a plane core over SWD](flash-core.md)), and later images go the
+same way. The cores built so far (STM32G070) take no update over the
+link, and the controller cannot update a plane yet: it carries no
+plane image and has no command that starts a plane update. Until that
+changes the setting has no effect: it is stored and shown in
+`GET /api/v1/planes` as `update_policy`, and `auto` behaves exactly
+like `manual`. What the two values are meant to do once link updates
+exist is in [Firmware updates](../operation/firmware-updates.md#plane-firmware-updates).
 
 ## Probes
 
