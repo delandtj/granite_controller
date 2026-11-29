@@ -46,7 +46,8 @@ Security, Firmware and Maintenance. The Status page refreshes every
   result and shows it in a bar at the top. What each verb does is in
   [Controlling nodes](nodes.md).
 - **Power on all (staggered)** sends `on_all`.
-- **Sensors**: probes, board temperature and input voltage.
+- **Sensors**: probes, board temperature, input voltage, the dry
+  contacts (open or closed) and uptime.
 - **Network**, **MQTT** and **Firmware**: short summaries of what the
   other tabs configure, including whether the broker is connected and
   whether an image is on probation.
