@@ -40,7 +40,14 @@
 
 #![no_std]
 #![no_main]
-#![forbid(unsafe_code)]
+// `deny` rather than `forbid`, for exactly one reason: the temperature
+// sensor's factory calibration words are read-only halfwords in system
+// memory with no PAC register on the G0 (stm32-metapac has VREFINTCAL at
+// 0x1FFF75AA and nothing for TS_CAL1 / TS_CAL2), so reading them is a
+// volatile load from a literal address. `core_pins::TempCal::read` is
+// the only `#[allow(unsafe_code)]` in this crate; everything else goes
+// through embassy.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 // Exactly one link per image (ADR 0005 decision 9). The link chooses

@@ -84,31 +84,32 @@ after the first build" and derives 52 KB from the G070's 128 KB):
 | Section | `link-mcp` | `link-fdcan` |
 |---|---|---|
 | `.vector_table` | 184 | 188 |
-| `.text` | 42 828 | 45 820 |
-| `.rodata` | 7 020 | 7 080 |
+| `.text` | 46 196 | 49 164 |
+| `.rodata` | 8 288 | 8 308 |
 | `.data` | 80 | 168 |
-| **flash total** | **50 112 (48.9 KB)** | **53 256 (52.0 KB)** |
-| against ACTIVE | 3 136 spare | **8 over** |
-| RAM (`.data` + `.bss` + `.uninit`) | 7 880 of 36 KB | 9 272 of 144 KB |
+| **flash total** | **54 748 (53.5 KB)** | **57 828 (56.5 KB)** |
+| against ACTIVE | **1 500 over** | **4 580 over** |
+| RAM (`.data` + `.bss` + `.uninit`) | 8 344 of 36 KB | 9 736 of 144 KB |
 
-(2026-11-11, after the split from plane-fw: the I2C link's panic and
-log strings left `.rodata`, about 650 bytes per build.) Two things to
-know about that table:
+(2026-11-29, with the MCU temperature sensor. It cost 756 bytes of
+flash on `link-mcp` and 768 on `link-fdcan`: two more
+`Adc::blocking_read` monomorphisations - one per internal channel - of
+embassy's G0 sequence setup, plus 48 bytes of `.bss`. The figures before
+it were 53 992 and 57 060.) Two things to know about that table:
 
-- **`link-mcp` fits the slot** with 3.1 KB to spare, but it is past the
-  ~48 KB line at which ADR 0002's "Code size" risk says to drop from the
-  A/B swap to a copy-only update. That is a decision for the bootloader
-  work (there is no plane-boot yet), not something this crate can settle.
-- **`link-fdcan` does not fit** the 52 KB slot: it is 8 bytes over
-  (640 before the split; any growth puts it back there).
-  Nothing is broken today - both images are flashed whole over SWD at
-  0x08000000 - but the slot plan has to say something about this part
-  before plane-boot lands. The G0B1CC has 256 KB, of which the ADR 0002
-  plan uses 128 KB, so the natural answer is a per-part slot plan (and
-  an ADR 0002 update) rather than trimming bytes out of the only build
-  that has room to spare around it. The +3 KB over `link-mcp` is
-  embassy's FDCAN driver and its message RAM handling, against the
-  MCP2518FD facade over SPI.
+- **Neither build fits the 52 KB ACTIVE slot** any more: `link-mcp` is
+  1.5 KB over and `link-fdcan` 4.5 KB over, and `link-mcp` was already
+  past the ~48 KB line at which ADR 0002's "Code size" risk says to drop
+  from the A/B swap to a copy-only update. Nothing is broken today -
+  both images are flashed whole over SWD at 0x08000000 - but the slot
+  plan has to settle this before plane-boot lands, and that is bootloader
+  work (there is no plane-boot yet), not something this crate can
+  settle.
+- The G0B1CC has 256 KB, of which the ADR 0002 plan uses 128 KB, so the
+  natural answer is a per-part slot plan (and an ADR 0002 update) rather
+  than trimming bytes out of a build. The +3 KB of `link-fdcan` over
+  `link-mcp` is embassy's FDCAN driver and its message RAM handling,
+  against the MCP2518FD facade over SPI.
 
 `opt-level = "z"`, fat LTO, one codegen unit; debug info stays in the
 ELF (it is not loaded) because probe-rs and defmt-decoder need it.
@@ -231,10 +232,22 @@ gained nothing.
   also why the `link-fdcan` feature tells embassy `single-bank` - the
   crate refuses to build for a configurable part without being told, and
   the choice cannot be wrong for a store that never leaves bank 1.
-- **MCU temperature** (STATUS 0x11) reports nothing: the G0 sensor
-  needs the two factory calibration words and a division per sample,
-  and no plane decision depends on it (the unit hot-swap latch judges
-  the *core input voltage*, which is read).
+- **MCU temperature** (STATUS 0x11, `src/core_pins.rs`): the G0's own
+  VSENSE on ADC1 channel 12, with VREFINT (channel 13) next to it, both
+  sampled for 160.5 ADC cycles = 10 us on the 16 MHz HSI the ADC runs
+  off, which clears the datasheet's 5 us minimum for the sensor. TSEN
+  and VREFEN are turned on once in `Pins::new`, which pays the sensor's
+  start-up time at boot instead of per sample. The conversion is the
+  reference manual's own, in integers and decidegrees, against the
+  three factory halfwords (TS_CAL1 0x1FFF75A8 at 30 C, TS_CAL2
+  0x1FFF75CA at 130 C, VREFINT_CAL 0x1FFF75AA, all measured at
+  VDDA = 3.0 V): VREFINT scales the sample back to the 3.0 V the
+  calibration was taken at, so the board's 3.3 V rail is measured and
+  not assumed. **A part whose calibration words are not programmed has
+  no reading**: the record is then left out of the STATUS block
+  entirely, so the controller publishes `null` rather than 0 C. No
+  plane decision depends on it (the unit hot-swap latch judges the
+  *core input voltage*, which is read separately).
 - **The IWDG starts after `Plane::boot`**, not before it. A
   four-channel discovery scan with NAK timeouts can outlast 500 ms, and
   what bounds a held button during boot is the hardware press deadline:
