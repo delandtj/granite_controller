@@ -37,8 +37,23 @@ Notes on the fault word (input register 13):
   the controller was not written against (it is then watched but never
   written) or its MAC is not the one its section names. Both are shared
   by `switch` and `switch2`: set while either has the condition; the
-  `switch` event says which. The generated table below stops at bit 7
-  and does not list them yet.
+  `switch` event says which.
+- Bit 10 is set while the controller holds an unplanned restart nobody
+  has acknowledged, and dropped by `POST /api/v1/crash/ack`, the
+  console's `crash ack` or a clear. It is the one fault bit that
+  reports the controller's own health rather than the frame's, so a PLC
+  that watches it learns about a crash loop without reading any JSON.
+
+Input registers 17, 18 and 19 are that record in numbers:
+17 unacknowledged unplanned restarts, 18 the total since the counter was
+cleared (both saturating at 65535), 19 the reason of the last one -
+0 none, 1 panic, 2 task watchdog, 3 interrupt watchdog, 4 brown-out,
+5 unknown. A rising 18 with a steady 19 is the same image failing the
+same way. The detail behind it (the panic message, the task, the
+version that crashed) is in `GET /api/v1/crash` and on the retained
+`crash` MQTT topic; Modbus carries the count and the reason only. The
+three registers were added to version 2 without moving anything, so the
+map version is unchanged.
 
 The plane flags (offset 0 of a plane block) are: bit 0 the plane
 answers, bit 1 a sequence runs on one of its slots, bit 2 it holds

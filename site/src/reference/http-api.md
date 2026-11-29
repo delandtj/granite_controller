@@ -71,6 +71,8 @@ request bodies are limited to 64 KiB except the firmware upload.
 | PUT | `/api/v1/security/mqtt-credentials` | yes | Any of `username`, `password`, `client_cert_pem`, `client_key_pem`; an empty string clears; 204 |
 | GET | `/api/v1/log/tail?lines=N` | yes | text/plain, 1..500 lines, default 100 |
 | GET | `/api/v1/coredump` | yes | The raw coredump partition as `application/octet-stream` (`coredump.elf`), streamed from flash; 404 when there is no valid dump |
+| GET | `/api/v1/crash` | yes | The crash record: `{ok, count, unacked, last}`, `last` null when there is none |
+| POST | `/api/v1/crash/ack` | yes | Acknowledge it: `unacked` to 0. `{"clear":true}` also zeroes `count` and drops `last`. Replies with the record and `cleared`; both are security-logged |
 | GET | anything else | none | Static asset of the setup page |
 
 An unknown path under `/api` returns 404; a wrong method on a known
@@ -168,6 +170,22 @@ topic.
 | `ota` | as `/api/v1/firmware` |
 | `staged` | `sections[]`, `seconds_left` |
 | `modbus` | the `sec.modbus` object |
+| `crash` | `count`, `unacked`, `last` (null when there is no record): the same block as `GET /api/v1/crash` |
+
+The crash record, field by field:
+
+| Field | Meaning |
+|---|---|
+| `count`, `unacked` | Unplanned restarts in total, and those nobody has acknowledged |
+| `last.reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out`, `unknown` (the names `boot_reason` uses). A planned restart writes no record |
+| `last.panic` | The panic message and `file:line:col`, with the task name; only for `reason: "panic"` |
+| `last.task`, `last.pc`, `last.ra`, `last.cause`, `last.mtval` | From the coredump summary; absent (`null`, `0`) when no dump was written |
+| `last.image_sha` | First 16 hex of the crashed image's ELF SHA-256: the `key_id` of `/api/v1/firmware` for that image |
+| `last.fw` | Version of the image that crashed, which after an OTA is not the running one |
+| `last.uptime_s` | Uptime before the crash; `null` when the RTC memory did not survive (power loss) |
+| `last.boot_unix` | Wall time of the reboot, filled in at the first NTP sync of that boot; `null` when it never synced |
+| `last.boot_count` | Boot counter value of the boot that recorded it |
+| `last.dump` | Whether `/api/v1/coredump` has a dump for this crash |
 
 ## Walkthrough
 

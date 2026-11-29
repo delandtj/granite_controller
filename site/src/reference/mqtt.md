@@ -13,6 +13,7 @@ changed with the plane model. The firmware's own operator guide,
 |---|---|---|---|
 | `<base>/status` | out | yes | `{"v":1,"online":true,"fw":"0.1.0","ip":"..","uptime_s":N,"boot_reason":"..","ota":"<slot state>","heap":{"free":N,"low":N,"largest":N}}`; the last will writes `{"v":1,"online":false}` |
 | `<base>/state` | out | yes | Full snapshot, on change (coalesced 200 ms) and every `t_state_s` |
+| `<base>/crash` | out | yes | The crash record: `{"count":N,"unacked":N,"last":{..}\|null}`, republished on every broker session and after every change |
 | `<base>/event` | out | no | One event object per message |
 | `<base>/log` | out | no | One record per log line at or above `sys.log_level`: `{"v":1,"ts":N,"level":"..","target":"..","msg":".."}`; the planes' own log lines included, see below |
 | `<base>/cmd` | in | | A command object |
@@ -37,6 +38,18 @@ described in the firmware guide `firmware/docs/switch.md` (sections 8,
 
 `boot_reason` is one of `power_on`, `software`, `task_watchdog`,
 `int_watchdog`, `brown_out`, `panic`, `unknown`.
+
+`<base>/crash` is the record a controller keeps of its own unplanned
+restarts, the same JSON as `GET /api/v1/crash` (its fields are in the
+HTTP reference). It is retained because the point of it is to be found
+later: a subscriber that connects an hour after the reboot still learns
+that the controller panicked, what the message was, which image was
+running and how long it had been up. `last` is `null` on a controller
+that has no record, and the record only changes when something happens
+to it: a new crash, an acknowledgement, a clear, or the first clock
+sync of that boot filling in `last.boot_unix`. Acknowledging is not an
+MQTT command - it is `POST /api/v1/crash/ack` or the console's
+`crash ack`.
 
 `heap` is in bytes: `free` now, `low` the least free since boot, and
 `largest` the biggest block a single allocation could still get. The
@@ -268,7 +281,7 @@ Common fields `v`, `ts` (milliseconds since boot), `kind`.
 | `ota` | `phase` (`started`, `downloading`, `verified`, `failed`, `pending_verify`, `valid`, `rolled_back`), `progress`, `detail` |
 | `security` | `what` (`login`, `login_failed`, `login_lockout`, `password_set`, `password_changed`, `token_created`, `token_deleted`, `fleet_key_set`, `device_cert_set`, `mqtt_credentials_set`, `recover_accepted`, `recover_failed`), `detail`, `peer` |
 | `config` | `section`, `change` (`set`, `fallback`, `imported`, `staged`, `confirmed`, `reverted`, `factory_reset`), `detail` |
-| `sys` | `what` (`heap_low`, `heap_ok`, `coredump`), `detail`; see below |
+| `sys` | `what` (`heap_low`, `heap_ok`, `coredump`, `crash`), `detail`; see below |
 | `fault` | `fault`, `node`, `id`; defined, but not emitted by the current firmware |
 
 The `sys` event is about the controller itself:
@@ -277,7 +290,8 @@ The `sys` event is about the controller itself:
 |---|---|
 | `heap_low` | Free heap went under 32 KB, or the largest free block under 16 KB. Once per crossing; the `detail` says which figure tripped and gives both. Report only: nothing is turned off. |
 | `heap_ok` | Both figures are back over their threshold plus a quarter of it. |
-| `coredump` | This boot follows a panic or a watchdog and a coredump is in flash. The `detail` has the task that crashed, its program counter and return address, the RISC-V `mcause` and `mtval`, and the first 16 hex digits of the SHA-256 of the image that crashed. Published once, on the first broker session after the crash; needs `sys.coredump_report` (the default). The dump stays in flash and is downloadable with `GET /api/v1/coredump`. |
+| `coredump` | This boot follows an unplanned restart and a coredump is in flash. The `detail` is the crash record in one line: the reason, the panic message when there was one, the task that crashed, its program counter and return address, the RISC-V `mcause` and `mtval`, the firmware version and image hash that crashed, the uptime before it and the boot counter. Published once, on the first broker session after the crash; needs `sys.coredump_report` (the default). The dump stays in flash and is downloadable with `GET /api/v1/coredump`. |
+| `crash` | The same, for an unplanned restart that left no dump: a brown-out, or a watchdog that did not get one written. Same `detail`, minus the fields a dump would have filled. A brown-out record is how "power" is told from "bug". |
 
 A `heap_low` while an update is running is expected: the image is using
 the margin on purpose. One that stays after the update is not.

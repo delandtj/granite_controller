@@ -11,6 +11,8 @@ Payload shapes the templates below read (firmware/granite-core/src/msg.rs):
 
 - `.../status` (retained): `{"v":1,"online":true,"fw":"0.1.0","ip":"..","uptime_s":N,"boot_reason":".."}`;
   the will message sets `"online":false`.
+- `.../crash` (retained): `{"count":N,"unacked":N,"last":{...}|null}` -
+  the crash record of ADR 0007, `docs/mqtt.md` section 9.4.
 - `.../state` (retained, on change and every 60 s): `nodes[0..7].state`
   is `unknown|off|on|busy`, `nodes[i].led`, `probes[i].temp_c` (null
   when the probe is missing), `board_temp_c`, `vin_v`, `dry_in[0..3]`
@@ -79,6 +81,15 @@ mqtt:
       state_topic: "granite/default/granite-37adc7/status"
       value_template: "{{ value_json.fw }}"
       entity_category: diagnostic
+    # The crash record (ADR 0007), from the retained `crash` topic.
+    - name: "Frame 1 unplanned restarts"
+      unique_id: granite_37adc7_crash_unacked
+      state_topic: "granite/default/granite-37adc7/crash"
+      value_template: "{{ value_json.unacked }}"
+      json_attributes_topic: "granite/default/granite-37adc7/crash"
+      json_attributes_template: "{{ value_json.last | default({}) | tojson }}"
+      state_class: measurement
+      entity_category: diagnostic
 
   binary_sensor:
     - name: "Frame 1 leak float"
@@ -91,6 +102,14 @@ mqtt:
       state_topic: "granite/default/granite-37adc7/state"
       value_template: "{{ 'ON' if value_json.nodes[0].led else 'OFF' }}"
       device_class: power
+      entity_category: diagnostic
+    # Problem while a crash is unacknowledged: the same condition as the
+    # red banner on the setup page and Modbus fault bit 10.
+    - name: "Frame 1 crashed"
+      unique_id: granite_37adc7_crash
+      state_topic: "granite/default/granite-37adc7/crash"
+      value_template: "{{ 'ON' if value_json.unacked | int > 0 else 'OFF' }}"
+      device_class: problem
       entity_category: diagnostic
 ```
 
@@ -109,4 +128,10 @@ Notes:
 - MQTT discovery (the controller announcing its entities under
   `homeassistant/...`) is not implemented; the wfi028t controller has it
   (fw/src/mqtt/entity.rs) and the same pattern would fit here if the
-  YAML above becomes a nuisance across many frames.
+  YAML above becomes a nuisance across many frames. ADR 0007 asks for a
+  discovery sensor and a problem binary sensor for the crash record;
+  until discovery exists at all they are the two entities above, which
+  are the same entities a discovery payload would announce.
+- Acknowledging a crash is not an MQTT command: use the setup page, the
+  console, or `POST /api/v1/crash/ack`. The sensor above drops to 0 when
+  the controller republishes the record.

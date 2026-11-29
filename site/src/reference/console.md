@@ -18,6 +18,9 @@ commands:
   factory-reset CONFIRM erase config and secrets, keep factory, reboot
   ota-mark-valid        confirm the running image
   reboot                restart through the planned-reboot path
+  crash                 the crash record: why the last unplanned restart
+  crash ack             mark it seen (clears the page banner, fault 10)
+  crash clear           zero the counter and drop the record
   log [n]               last n lines of the log ring (default 40)
   stacks                per-task stack headroom, worst first
   link                  plane link: kind, frames, errors, bus state
@@ -40,6 +43,8 @@ commands:
 | `factory-reset CONFIRM` | Erases config and secrets, keeps the `factory` namespace (recovery token, fleet key, device key and certificate), reboots. Without the literal `CONFIRM` it refuses. |
 | `ota-mark-valid` | Ends probation of the running image |
 | `reboot` | Planned reboot of the controller; the planes keep their nodes as they are, and no boot policy runs - those belong to a plane boot (see [Nodes and boot policy](../commissioning/nodes.md)) |
+| `crash` | The crash record (see [After a crash](../operation/recovery.md)): `count`, `unacked`, this boot's counter, then the last record - reason, the panic message, the one-line summary, when it came back, and whether a coredump is in flash. `last none` on a controller that has never crashed |
+| `crash ack` / `crash clear` | `ack` zeroes `unacked`, which drops the setup page's red banner and Modbus fault bit 10 and keeps the history; `clear` zeroes the counter and drops the record. Both print the record as it now stands, and both are in the security log |
 | `log [n]` | Last `n` lines of the 16 KB log ring, then `-- N lines kept` |
 | `stacks` | Per-task stack headroom, the task closest to its limit first |
 | `link` | The image's plane link kind (`canfd` on controller-fd) and whether its marker is sound; on a CAN FD image the transport's counters: frames in and out, blocked sends, timeouts, EVENTs, reassembly drops by reason, TEC / REC error counters and the bus-off count |
@@ -47,6 +52,13 @@ commands:
 
 `?` is an alias for `help`. Lines are limited to 512 characters;
 backspace and Ctrl-C work.
+
+A bench image built with the `crash-test` feature
+(`cargo build --release --features crash-test` in
+`firmware/granite-fw`) has two more: `crash test-panic` panics on
+purpose and `crash test-wdt` spins a task until the task watchdog
+resets the board, which is how the crash record is checked end to end.
+No shipped image has either command compiled in.
 
 The log ring is also what the Maintenance page and
 `GET /api/v1/log/tail` show, and it captures the first boot lines

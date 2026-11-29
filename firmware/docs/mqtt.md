@@ -65,6 +65,7 @@ All under `<topic_root>/<site>/<device id>` (defaults `granite`,
 | `.../status` | out | yes | on connect, then every 60 s | `{"v":1,"online":true,"fw","ip","uptime_s","boot_reason","ota"}` (section 9.1) |
 | `.../status` (LWT) | out | yes | the broker loses the controller, or the controller drops the session on purpose | `{"v":1,"online":false}` |
 | `.../state` | out | yes | on connect, on change (coalesced 200 ms), and every `mqtt.t_state_s` (60 s) | full snapshot (section 9.2) |
+| `.../crash` | out | yes | on connect, and after every change of the crash record (a new crash, an acknowledgement, a clear, the SNTP patch) | `{"count","unacked","last"}` (section 9.4) |
 | `.../event` | out | no | as things happen | one event (section 9.3) |
 | `.../log` | out | no | each log line at or above `sys.log_level`, the planes' own log lines included (`target` = `planeN`, section 6.8) | `{"v":1,"ts","level","target","msg"}` |
 | `.../cmd` | in | - | you publish | a command (section 4) |
@@ -75,8 +76,9 @@ All under `<topic_root>/<site>/<device id>` (defaults `granite`,
 Everything is published at `mqtt.qos` (default 1), and `.../cmd` is
 subscribed at the same QoS.
 
-- `status` and `state` are retained, so a new subscriber gets the
-  current picture at once. `online:false` on `status` means the
+- `status`, `state` and `crash` are retained, so a new subscriber gets
+  the current picture at once - including a crash that happened before
+  it subscribed. `online:false` on `status` means the
   controller is gone (LWT) or left on purpose (reboot, broker change).
 - `state` is not republished for noise: `ts` and `uptime_s` are
   ignored, and `vin_v` has to move 0.05 V before it counts.
@@ -100,6 +102,12 @@ The current state, once:
 
 ```sh
 mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/state" | jq .
+```
+
+Did it restart on its own while nobody was looking?
+
+```sh
+mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/crash" | jq .
 ```
 
 ## 4. Sending commands
@@ -753,7 +761,7 @@ value (so `missing` decides).
 | `device_id` | `""` | Empty = `granite-<mac6>`. Read at boot only: takes effect after a `reboot`, and then changes the topic prefix, the default client id and the `factory_reset` confirm string. |
 | `log_level` | `"warn"` | `error`, `warn`, `info`, `debug`, `trace`: what goes to `.../log`. Live. |
 | `t_validate_s` | `600` | OTA probation window. `0` = 600. |
-| `coredump_report` | `true` | Not used by the firmware yet. |
+| `coredump_report` | `true` | Publish the `sys` crash event on the first broker session after an unplanned restart. `false` keeps the record and `.../crash`; only the event is suppressed. |
 | `timezone` | `"UTC"` | Not used by the firmware yet; wire timestamps are monotonic ms. |
 
 ### 8.7 `switch` and `switch2` (staged)
@@ -856,7 +864,7 @@ shown as `null` are present with a null value; fields marked
 | `ota` | `phase`, `progress` (percent or null), `detail` | Section 6.3. |
 | `config` | `section` (null for "every staged section"), `change`, `detail` | `set`, `staged`, `confirmed`, `reverted` (detail `reverted on request` / `not confirmed in time`), `fallback` (a stored section was unreadable at boot and fell back to defaults; detail says why), `imported` (HTTPS import). |
 | `security` | `what`, `detail`, `peer` | HTTPS logins, failed logins, lockouts, password / token / key changes. Not caused by MQTT. |
-| `sys` | `what`; optional `detail` | The controller itself (ADR 0001 component 27): `heap_low` and `heap_ok` on a threshold crossing (32 KB free, 16 KB largest block, hysteresis a quarter of that, sampled every 10 s), and `coredump` once on the first session after a panic or watchdog boot. |
+| `sys` | `what`; optional `detail` | The controller itself (ADR 0001 component 27, ADR 0007): `heap_low` and `heap_ok` on a threshold crossing (32 KB free, 16 KB largest block, hysteresis a quarter of that, sampled every 10 s), and once on the first session after an unplanned restart `coredump` (a dump is in flash) or `crash` (there is none: a brown-out, or a watchdog that wrote no dump). The `detail` is the crash record in one line: reason, panic message, task, pc / ra / cause / mtval, firmware, image hash, uptime before the crash, boot counter. |
 | `fault` | `fault`, `node`, `id` | Defined in the vocabulary; the current firmware does not emit it. |
 
 `plane` event `what` values: from the controller `plane_found` (detail
@@ -888,8 +896,55 @@ Examples (from the payload tests in `granite-core/tests/msg_json.rs`):
 {"v":1,"ts":1700,"kind":"ota","phase":"downloading","progress":42,"detail":null}
 {"v":1,"ts":1800,"kind":"config","section":"nodes","change":"fallback","detail":"parse error"}
 {"v":1,"ts":1900,"kind":"sys","what":"heap_low","detail":"free heap is low: free 30112 bytes, largest free block 24576 bytes"}
-{"v":1,"ts":2100,"kind":"sys","what":"coredump","detail":"task switch, pc 0x42009a1c, ra 0x42009a04, cause 7, mtval 0x00000000, image 1a2b3c4d5e6f7a8b"}
+{"v":1,"ts":2100,"kind":"sys","what":"coredump","detail":"panic: called `Option::unwrap()` on a `None` value at src/switch/mod.rs:812:30 [switch], task switch, pc 0x42009a1c, ra 0x42009a04, cause 7, mtval 0x00000000, fw 0.1.0, image 1a2b3c4d5e6f7a8b, up 4211 s before, boot 12, dump in flash"}
+{"v":1,"ts":2200,"kind":"sys","what":"crash","detail":"brown_out, fw 0.1.0, uptime unknown, boot 13"}
 ```
+
+### 9.4 `crash`
+
+The retained crash record (ADR 0007), the same JSON as
+`GET /api/v1/crash`:
+
+```json
+{
+  "count": 3,
+  "unacked": 2,
+  "last": {
+    "reason": "panic",
+    "panic": "called `Option::unwrap()` on a `None` value at src/switch/mod.rs:812:30 [switch]",
+    "task": "switch",
+    "pc": 1107300892, "ra": 1107300868, "cause": 7, "mtval": 0,
+    "image_sha": "1a2b3c4d5e6f7a8b",
+    "fw": "0.1.0",
+    "uptime_s": 4211,
+    "boot_unix": 1764400000,
+    "boot_count": 12,
+    "dump": true
+  }
+}
+```
+
+- `count` counts every unplanned restart since the counter was cleared,
+  `unacked` every one since somebody acknowledged. `last` is `null`
+  when there is no record (a new board, or after a clear).
+- `reason` is one of `panic`, `task_watchdog`, `int_watchdog`,
+  `brown_out`, `unknown` - the same names `status.boot_reason` uses. A
+  planned restart (`power_on`, `software`: a reboot, an OTA, a factory
+  reset) writes no record at all.
+- `panic` is only ever set for `reason: "panic"`; `task` and the four
+  registers come from the coredump, so they are absent (`null`, `0`)
+  when none was written.
+- `fw` is the version of the image that **crashed**, which after an OTA
+  is not the one now running. `uptime_s` is how long it had been up;
+  `null` means the RTC memory did not survive (a power cycle or a deep
+  brown-out).
+- `boot_unix` is the wall time of the reboot, filled in the first time
+  SNTP syncs in that boot and `null` when it never did.
+- `dump: true` means `GET /api/v1/coredump` has the ELF, until the next
+  crash overwrites it.
+- Acknowledge over MQTT: there is no `cmd` verb for it (ADR 0007 keeps
+  the acknowledgement on HTTPS and the console, where the operator is
+  authenticated as an admin).
 
 ## 10. Recipes
 
@@ -1062,7 +1117,7 @@ credentials, device certificate, fleet key) are HTTPS-only. Details:
   `state.planes`, the `plane` events and `plane_log` are verified
   against the simulator and host tests only.
 - Dry contact inputs: no pin map on rev D, `dry_in` stays `null`.
-- `net.vlan`: ignored. `sys.coredump_report`, `sys.timezone`: unused.
+- `net.vlan`: ignored. `sys.timezone`: unused.
 - `fault` events: never emitted.
 - Per-command signatures (`sig` in the envelope) are reserved and
   ignored: the broker's TLS and credentials are the authentication.

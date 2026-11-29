@@ -1107,6 +1107,12 @@ page loop) is gone; what replaces it:
   digits, so the sdkconfig now sets it to 16 - the number the ADR asks
   for. Reported once per crash: a dump is only read when *this* boot
   follows the crash, so rebooting the board does not repeat the report.
+  Extended by **ADR 0007**: the summary is now one field group of a
+  crash record kept in NVS, next to the panic message a panic hook
+  saves in RTC memory, and the event (`coredump` with a dump, `crash`
+  without one) carries that record's one-line summary. The event is
+  still the same one on the same hook, and `sys.coredump_report` still
+  gates it.
   `GET /api/v1/coredump` (admin session or API token, like every other
   authenticated route) streams the partition out of flash in 2 KB
   chunks; the route lives in the core table (`api::Route::Coredump`)

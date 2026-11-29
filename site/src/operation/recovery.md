@@ -121,15 +121,65 @@ fleet key set, recovery accepted or rejected) goes to the log ring,
 to the MQTT `event` topic when connected, and to the `log` topic at
 or above the configured level.
 
-## After a crash: reading the coredump
+## After a crash
 
-A panic or a watchdog reset writes a coredump into the `coredump`
-partition before the board restarts. The image that comes up reports it
-without being asked: on its first broker session it publishes one
-`sys`/`coredump` event with the task that crashed, its program counter
-and return address, the cause, and the first 16 hex digits of the
-SHA-256 of the image that crashed (`sys.coredump_report`, on by
-default). That is usually enough to say what died.
+A controller that crashes reboots by itself and carries on, so the
+first question is whether it happened at all. The board keeps a **crash
+record** across reboots and shows it everywhere it can, so nobody has
+to have been watching at the time:
+
+- the setup page: a red banner on the Status page while a restart is
+  unacknowledged, and the whole record on the Firmware page;
+- `GET /api/v1/crash`, and the same block as `crash` inside
+  `GET /api/v1/status`;
+- the retained MQTT topic `<base>/crash`, republished on every broker
+  session, plus one `sys` event (`coredump` when a dump was written,
+  `crash` when there is none);
+- Modbus input registers 17 (unacknowledged), 18 (total) and 19 (the
+  reason), and fault bit 10 while anything is unacknowledged;
+- the console: `crash`.
+
+What the record says:
+
+| Field | Reads |
+|---|---|
+| `reason` | `panic`, `task_watchdog`, `int_watchdog`, `brown_out` or `unknown`. A reboot, an OTA or a factory reset is planned and writes nothing. |
+| `panic` | The panic message and the line it came from, for a panic. This is the field that names the bug, and it used to reach the USB console only. |
+| `task`, `pc`, `ra`, `cause`, `mtval` | From the coredump, when one was written. |
+| `fw`, `image_sha` | The version and image hash that crashed - after an OTA, not the one now running. |
+| `uptime_s` | How long it had been up. `null` when the board lost power (the record lives in RTC memory until the next boot writes it to flash). |
+| `boot_unix` | When it came back, once the clock has synced. `null` when NTP never did. |
+| `count`, `unacked` | How often this has happened, and how much of that nobody has seen. A board that crashes every few hours is told from one that crashed once by watching `count` climb. |
+
+A brown-out is the useful negative: a record with no dump and no panic
+message is power, not software.
+
+Acknowledge it once you have the detail - that is what drops the
+banner, the Home Assistant problem sensor and fault bit 10, and it
+keeps the history:
+
+```sh
+curl -sk -H "Authorization: Bearer $T" -X POST -d '{}' \
+  https://granite-37adc7.local/api/v1/crash/ack
+# and, once the counter has served its purpose:
+curl -sk -H "Authorization: Bearer $T" -X POST -d '{"clear":true}' \
+  https://granite-37adc7.local/api/v1/crash/ack
+```
+
+`{"clear":true}` zeroes `count` and drops the record itself; a plain
+acknowledgement keeps both. Either way the acknowledgement is in the
+security log. A factory reset does **not** clear the record - how often
+a board has crashed belongs to the board, not to its configuration - so
+clear it deliberately when a controller changes hands.
+
+### Reading the coredump
+
+A panic or a watchdog reset also writes a coredump into the `coredump`
+partition before the board restarts, and `sys.coredump_report` (on by
+default) is what publishes the `sys` event about it on the first broker
+session. Reason, task, program counter, return address, cause and image
+hash are in the record and in that event, which is usually enough to
+say what died.
 
 For a backtrace, fetch the dump itself - no USB, no lifting the
 controller out:
@@ -141,11 +191,12 @@ espcoredump.py info_corefile --core coredump.elf --core-format elf \
   firmware/granite-fw/target/riscv32imac-esp-espidf/release/granite-fw
 ```
 
-The image hash in the event is what tells you which build to point
-`espcoredump.py` at; it is the `key_id` of `GET /api/v1/firmware` of
-that image. The dump stays in flash until the next crash overwrites it,
-so it can be fetched long after the reboot, and `GET /api/v1/coredump`
-answers 404 when there is none.
+The image hash in the record (`last.image_sha`) is what tells you which
+build to point `espcoredump.py` at; it is the `key_id` of
+`GET /api/v1/firmware` of that image. The dump stays in flash until the
+next crash overwrites it, so it can be fetched long after the reboot,
+and `GET /api/v1/coredump` answers 404 when there is none - while
+`last.dump` in the record says whether to expect one.
 
 ## A plane that does not answer
 
