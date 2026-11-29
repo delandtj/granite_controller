@@ -11,7 +11,6 @@ let ident = {};         // last /id payload
 let status = null;      // last /api/v1/status payload
 let config = null;      // last /api/v1/config document
 let poll = null;        // status poll timer
-let confirmTimer = null;
 
 // --- transport --------------------------------------------------------
 
@@ -84,8 +83,10 @@ async function toApp() {
   show($('setup'), false); show($('login'), false); show($('app'), true);
   show($('logout'), true);
   clearBanner();
-  await loadConfig();
+  // State first: the Nodes page lists the nodes that are present next to
+  // the configured entries, so the editor needs the snapshot.
   await refreshStatus();
+  await loadConfig();
   startPoll();
 }
 
@@ -167,6 +168,7 @@ async function refreshStatus() {
   if (!r.ok) { return; }
   status = r.data;
   renderNodes();
+  renderPlanes();
   renderSensors();
   renderNet();
   renderMqtt();
@@ -174,66 +176,161 @@ async function refreshStatus() {
   renderStaged();
 }
 
-const ACTIONS = [
-  ['on', 'on'], ['off', 'off'], ['force_off', 'force off'],
-  ['reset', 'reset'], ['cycle', 'cycle'],
+// The node verbs of the API (the node half of CommandKind::PLANE_VERBS).
+// The four everyday ones are buttons in the row; the rest sit behind a
+// select, because eleven buttons per row is not a table any more. The
+// third field says the verb needs a front panel: the controller refuses
+// `reset`, `press` and `force_button_off` on a node without one.
+const NODE_BUTTONS = [
+  ['on', 'on', false],
+  ['off', 'off', false],
+  ['cycle', 'cycle', false],
+  ['reset', 'reset', true],
+];
+const NODE_VERBS = [
+  ['force_off', 'force off (hold PWR, then cut the rail)', false],
+  ['force_button_off', 'force button off (hold PWR, keep the rail)', true],
+  ['force_power_off', 'force power off (cut the rail now)', false],
+  ['press', 'press PWR (300 ms)', true],
+  ['power_on', 'power on (rail only)', false],
+  ['power_off', 'power off (rail only)', false],
+  ['clear_latch', 'clear latch', false],
 ];
 
+const POWER_CLASS = {
+  on: 'state-on', off: 'state-off', starting: 'state-starting',
+  fault: 'state-fault', absent: 'state-absent', unknown: 'state-unknown',
+};
+const HOST_CLASS = {
+  on: 'state-on', off: 'state-off', sleep: 'state-sleep',
+  unknown: 'state-unknown',
+};
+
+function cell(tr, value, cls) {
+  const td = document.createElement('td');
+  td.textContent = text(value);
+  if (cls) { td.className = cls; }
+  tr.appendChild(td);
+  return td;
+}
+
+function emptyRow(table, columns, message) {
+  const body = table.querySelector('tbody');
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = columns;
+  td.className = 'dim';
+  td.textContent = message;
+  tr.appendChild(td);
+  body.appendChild(tr);
+}
+
+// What the plane said about the last verb this node was given. A verb is
+// accepted and finishes later, so `last_job` without `finished_ms` is a
+// job that is still running.
+function jobText(job) {
+  if (!job) { return '-'; }
+  if (job.finished_ms === undefined || job.finished_ms === null) {
+    return job.verb + ': running';
+  }
+  return job.verb + ': ' + (job.result || 'done');
+}
+
+function badOutcome(result) {
+  return /^(failed|absent|timed_out|link_lost|refused|slot latched)/.test(result);
+}
+
 function renderNodes() {
-  const body = $('node-table').querySelector('tbody');
+  const table = $('node-table');
+  const body = table.querySelector('tbody');
   body.textContent = '';
-  for (const n of status.state.nodes) {
+  const nodes = (status.state && status.state.nodes) || [];
+  if (!nodes.length) {
+    emptyRow(table, 9, 'No node is present: no plane answers, or no slot ' +
+      'holds a module. Settings for absent nodes are kept on the Nodes page.');
+    return;
+  }
+  for (const n of nodes) {
     const tr = document.createElement('tr');
-    const cells = [n.node, n.name];
-    for (const c of cells) {
-      const td = document.createElement('td');
-      td.textContent = text(c);
-      tr.appendChild(td);
-    }
-    const st = document.createElement('td');
-    st.textContent = n.busy_action ? n.state + ' (' + n.busy_action + ')' : n.state;
-    st.className = 'state-' + n.state;
-    tr.appendChild(st);
-    const led = document.createElement('td');
-    led.textContent = n.led === null || n.led === undefined ? '?' : (n.led ? 'lit' : 'dark');
-    tr.appendChild(led);
-    const last = document.createElement('td');
-    last.textContent = n.last_action
-      ? n.last_action.action + ' ' + (n.last_action.result || '')
-      : '-';
-    tr.appendChild(last);
-    const act = document.createElement('td');
-    for (const [action, label] of ACTIONS) {
-      const b = document.createElement('button');
-      b.className = 'small';
-      b.textContent = label;
-      b.onclick = () => nodeAction(n.node, action);
-      act.appendChild(b);
-    }
-    tr.appendChild(act);
+    cell(tr, n.node);
+    cell(tr, n.name);
+    cell(tr, n.busy ? n.power + ' (busy)' : n.power,
+      n.busy ? 'state-busy' : POWER_CLASS[n.power] || '');
+    cell(tr, n.host, HOST_CLASS[n.host] || '');
+    cell(tr, n.w);
+    cell(tr, n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C');
+    const faults = (n.faults || []).slice();
+    if (n.id_fault) { faults.push('module_id'); }
+    cell(tr, faults.length ? faults.join(', ') : '-',
+      faults.length ? 'state-fault' : 'dim');
+    cell(tr, jobText(n.last_job), n.last_job && n.last_job.result
+      && badOutcome(n.last_job.result) ? 'state-fault' : '');
+    tr.appendChild(actionCell(n));
     body.appendChild(tr);
   }
 }
 
-// A node action is queued, so the reply is `accepted` and the outcome
-// lands in state.nodes[i].last_action once the actuator is done (an `off`
-// can take t_soft_off_ms, two minutes by default). Poll that instead of
-// pretending the ack was the result. Scripts can ask for the outcome in
-// the reply itself with ?wait=1 (30 s cap).
+function actionCell(n) {
+  const td = document.createElement('td');
+  const row = document.createElement('div');
+  row.className = 'row';
+  for (const [verb, label, panel] of NODE_BUTTONS) {
+    if (panel && !n.front_panel) { continue; }
+    const b = document.createElement('button');
+    b.className = 'small';
+    b.textContent = label;
+    b.disabled = !!n.busy;
+    b.onclick = () => nodeAction(n.node, verb);
+    row.appendChild(b);
+  }
+  const sel = document.createElement('select');
+  const head = document.createElement('option');
+  head.value = '';
+  head.textContent = 'more...';
+  sel.appendChild(head);
+  for (const [verb, label, panel] of NODE_VERBS) {
+    if (panel && !n.front_panel) { continue; }
+    const o = document.createElement('option');
+    o.value = verb;
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  sel.disabled = !!n.busy;
+  sel.onchange = () => {
+    const verb = sel.value;
+    sel.value = '';
+    if (!verb) { return; }
+    if (!window.confirm(`Run ${verb} on node ${n.node} (${n.name})?`)) { return; }
+    nodeAction(n.node, verb);
+  };
+  row.appendChild(sel);
+  td.appendChild(row);
+  return td;
+}
+
+// A node verb becomes a plane job, so the reply is `accepted` with the
+// job id and the outcome lands in state.nodes[i].last_job once the plane
+// reports (an `off` can take t_soft_off_s, two minutes by default). Poll
+// that instead of pretending the ack was the result. `?wait=1` would
+// hold the reply, but the controller runs one HTTP server task and would
+// answer nothing else while it waits, so it is for scripts, not a page.
 const ACTION_POLL_MS = 1000;
 const ACTION_POLL_MAX_MS = 150000;
 
 async function nodeAction(node, action) {
   const r = await api('POST', `/api/v1/nodes/${node}/${action}`, {});
   if (!r.ok) { return; }
-  const id = r.data && r.data.id;
-  const result = r.data && r.data.result;
-  if (result !== 'accepted' || !id) {
-    banner(`node ${node}: ${action} -> ${result || 'ok'}`, 'ok');
+  const d = r.data || {};
+  // Anything that did not become a job is already finished: `done` for a
+  // verb with nothing to do, `cleared` for a rail-on verb that only took
+  // an absent node out of the intended-off set.
+  if (d.result !== 'accepted' || !d.id) {
+    banner(`node ${node}: ${action} -> ${d.result || 'ok'}`, 'ok');
     refreshStatus();
     return;
   }
-  banner(`node ${node}: ${action} queued (${id}), waiting for the outcome`, 'ok');
+  banner(`node ${node}: ${action} accepted as job ${text(d.job)}, ` +
+    'waiting for the plane', '');
   refreshStatus();
   const until = Date.now() + ACTION_POLL_MAX_MS;
   while (Date.now() < until) {
@@ -241,12 +338,12 @@ async function nodeAction(node, action) {
     const s = await api('GET', '/api/v1/state', null, { quiet: true });
     if (!s.ok) { return; }
     const n = (s.data.nodes || []).find((x) => x.node === node);
-    const last = n && n.last_action;
-    if (!last || last.id !== id) { continue; }
-    if (last.finished_ms === undefined || last.finished_ms === null) { continue; }
-    const outcome = last.result || 'done';
+    const job = n && n.last_job;
+    if (!job || job.id !== d.id) { continue; }
+    if (job.finished_ms === undefined || job.finished_ms === null) { continue; }
+    const outcome = job.result || 'done';
     banner(`node ${node}: ${action} -> ${outcome}`,
-      outcome.startsWith('failed') || outcome.startsWith('refused') ? 'err' : 'ok');
+      badOutcome(outcome) ? 'err' : 'ok');
     refreshStatus();
     return;
   }
@@ -255,8 +352,52 @@ async function nodeAction(node, action) {
 
 $('on-all').onclick = async () => {
   const r = await api('POST', '/api/v1/nodes/all/on_all', {});
-  if (r.ok) { banner('staggered power-on queued', 'ok'); refreshStatus(); }
+  if (!r.ok) { return; }
+  const d = r.data || {};
+  banner(d.result === 'accepted'
+    ? `staggered power-on accepted as job ${text(d.job)}`
+    : `staggered power-on -> ${d.result || 'ok'}`, 'ok');
+  refreshStatus();
 };
+
+function renderPlanes() {
+  const table = $('plane-table');
+  const body = table.querySelector('tbody');
+  body.textContent = '';
+  const planes = (status.state && status.state.planes) || [];
+  if (!planes.length) {
+    emptyRow(table, 10, 'No plane answers. Check the address straps, the ' +
+      'link ribbons and the termination on the last unit board.');
+    $('plane-note').textContent = '';
+    return;
+  }
+  let lost = 0;
+  for (const p of planes) {
+    const tr = document.createElement('tr');
+    cell(tr, p.plane);
+    cell(tr, '0x' + Number(p.address).toString(16));
+    cell(tr, p.type);
+    cell(tr, p.firmware);
+    cell(tr, p.bus_v === null || p.bus_v === undefined ? '-' : p.bus_v.toFixed(1) + ' V');
+    cell(tr, p.temp_c === null || p.temp_c === undefined ? '-' : p.temp_c + ' C');
+    cell(tr, p.boot_count);
+    cell(tr, p.uptime_s + ' s');
+    const flags = [p.image_state];
+    if (p.sequence_running) { flags.push('sequence running'); }
+    if (p.intended_state_lost) { flags.push('intent lost'); lost += 1; }
+    cell(tr, flags.join(', '), p.intended_state_lost ? 'state-busy' : '');
+    const units = (p.units || []).filter((u) => u.present)
+      .map((u) => u.unit + (u.latched_off ? ' (latched off)' : ''));
+    cell(tr, units.length ? units.join(', ') : 'none',
+      units.length ? '' : 'state-fault');
+    body.appendChild(tr);
+  }
+  $('plane-note').textContent = lost
+    ? 'A plane that says its intended state is lost came up without the ' +
+      'record of which slots were off; the controller re-applies the nodes ' +
+      'it last commanded off.'
+    : '';
+}
 
 function renderSensors() {
   const t = $('sensor-table').querySelector('tbody');
@@ -318,10 +459,7 @@ function renderFwSummary() {
 }
 
 function renderStaged() {
-  if (!status.staged) {
-    if (confirmTimer) { clearInterval(confirmTimer); confirmTimer = null; clearBanner(); }
-    return;
-  }
+  if (!status.staged) { return; }
   const left = status.staged.seconds_left;
   banner(
     `A configuration change (${status.staged.sections.join(', ')}) reverts in ` +
@@ -401,6 +539,7 @@ function fillMqtt() {
   $('mqtt-topics').textContent =
     `Topics: ${base}/{status,state,event,log}, commands on ${base}/cmd, ` +
     `acks on ${base}/ack/<id>.`;
+  $('mqttcred-username').placeholder = m.username || '(none)';
 }
 
 $('mqtt-form').onsubmit = async (e) => {
@@ -430,8 +569,56 @@ $('mqtt-form').onsubmit = async (e) => {
   }
 };
 
+// PUT /api/v1/security/mqtt-credentials: the broker password and the
+// client key are secrets, kept apart from the configuration and never
+// read back, so a field that is left empty means "leave it as it is" and
+// an empty string clears what is stored. The username is public and also
+// lives in the `mqtt` section.
+$('mqttcred-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {};
+  const user = $('mqttcred-username').value.trim();
+  if (user) { body.username = user; }
+  if ($('mqttcred-clear-password').checked) { body.password = ''; }
+  else if ($('mqttcred-password').value) { body.password = $('mqttcred-password').value; }
+  if ($('mqttcred-clear-pair').checked) {
+    body.client_cert_pem = '';
+    body.client_key_pem = '';
+  } else {
+    const cert = $('mqttcred-cert').value.trim();
+    const key = $('mqttcred-key').value.trim();
+    if (cert) { body.client_cert_pem = cert; }
+    if (key) { body.client_key_pem = key; }
+  }
+  if (!Object.keys(body).length) {
+    banner('Nothing to change: fill a field, or tick a clear box.', 'err');
+    return;
+  }
+  const r = await api('PUT', '/api/v1/security/mqtt-credentials', body);
+  if (!r.ok) { return; }
+  for (const id of ['mqttcred-username', 'mqttcred-password', 'mqttcred-cert',
+    'mqttcred-key']) { $(id).value = ''; }
+  $('mqttcred-clear-password').checked = false;
+  $('mqttcred-clear-pair').checked = false;
+  banner('Broker credentials saved. The broker worker uses them on its ' +
+    'next connection attempt.', 'ok');
+  loadConfig();
+};
+
 const POLICIES = ['leave', 'on', 'off'];
-const SENSE = ['enabled', 'ignore'];
+const ESCALATIONS = ['none', 'hold', 'hold_then_cut'];
+
+// What a node with no entry in the `nodes` list behaves like
+// (NodeSettings::default). An entry is written for every row of the
+// table, so these are also the values a freshly added row carries.
+const NODE_DEFAULTS = {
+  name: '',
+  boot_policy: 'leave',
+  led_sense: true,
+  front_panel: true,
+  t_soft_off_s: 120,
+  escalation: 'hold_then_cut',
+};
 
 function select(options, value) {
   const s = document.createElement('select');
@@ -443,43 +630,110 @@ function select(options, value) {
   return s;
 }
 
+// One row of the per-node editor. The node id is the key of the entry
+// and is not editable: it comes from the plane's address and the slot.
+function nodeCfgRow(settings, present) {
+  const tr = document.createElement('tr');
+  tr.dataset.node = settings.node;
+  cell(tr, settings.node);
+  cell(tr, present ? 'yes' : 'no', present ? 'state-on' : 'dim');
+
+  const name = document.createElement('td');
+  const nameIn = document.createElement('input');
+  nameIn.className = 'n-name';
+  nameIn.value = settings.name || '';
+  nameIn.placeholder = 'node' + settings.node;
+  name.appendChild(nameIn);
+  tr.appendChild(name);
+
+  const pol = document.createElement('td');
+  const polSel = select(POLICIES, settings.boot_policy);
+  polSel.className = 'n-policy';
+  pol.appendChild(polSel);
+  tr.appendChild(pol);
+
+  for (const [cls, on] of [['n-led', settings.led_sense],
+    ['n-panel', settings.front_panel]]) {
+    const td = document.createElement('td');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = cls;
+    box.checked = !!on;
+    td.appendChild(box);
+    tr.appendChild(td);
+  }
+
+  const soft = document.createElement('td');
+  const softIn = document.createElement('input');
+  softIn.type = 'number'; softIn.min = 0; softIn.max = 3600;
+  softIn.className = 'n-soft';
+  softIn.value = settings.t_soft_off_s;
+  soft.appendChild(softIn);
+  tr.appendChild(soft);
+
+  const esc = document.createElement('td');
+  const escSel = select(ESCALATIONS, settings.escalation);
+  escSel.className = 'n-esc';
+  esc.appendChild(escSel);
+  tr.appendChild(esc);
+
+  const tools = document.createElement('td');
+  const del = document.createElement('button');
+  del.className = 'small danger';
+  del.textContent = 'x';
+  del.title = 'drop this entry; the node falls back to the defaults';
+  del.onclick = () => tr.remove();
+  tools.appendChild(del);
+  tr.appendChild(tools);
+  return tr;
+}
+
 function fillNodes() {
-  const body = $('nodecfg-table').querySelector('tbody');
+  const table = $('nodecfg-table');
+  const body = table.querySelector('tbody');
   body.textContent = '';
-  config.nodes.nodes.forEach((n, i) => {
-    const tr = document.createElement('tr');
-    const id = document.createElement('td'); id.textContent = i + 1;
-    const name = document.createElement('td');
-    const input = document.createElement('input'); input.value = n.name;
-    input.dataset.node = i; input.className = 'node-name';
-    name.appendChild(input);
-    const pol = document.createElement('td');
-    const polSel = select(POLICIES, n.boot_policy);
-    polSel.className = 'node-policy'; pol.appendChild(polSel);
-    const sen = document.createElement('td');
-    const senSel = select(SENSE, n.sense);
-    senSel.className = 'node-sense'; sen.appendChild(senSel);
-    tr.append(id, name, pol, sen);
-    body.appendChild(tr);
-  });
-  val('nodes-order', config.nodes.order.join(', '));
+  const entries = new Map();
+  for (const n of config.nodes.nodes || []) { entries.set(n.node, n); }
+  const present = new Set();
+  if (status && status.state) {
+    for (const n of status.state.nodes) { present.add(n.node); }
+  }
+  const ids = [...new Set([...entries.keys(), ...present])].sort((a, b) => a - b);
+  for (const id of ids) {
+    const settings = Object.assign({ node: id }, NODE_DEFAULTS, entries.get(id) || {});
+    body.appendChild(nodeCfgRow(settings, present.has(id)));
+  }
+  if (!ids.length) {
+    emptyRow(table, 9, 'No node is present and nothing is configured. Add ' +
+      'an entry below, or wait for a plane to answer.');
+  }
+  val('nodes-plane_update', config.nodes.plane_update);
   val('nodes-t_probe_s', config.nodes.t_probe_s);
   val('nodes-vin_trim', config.nodes.vin_trim);
   val('nodes-vin_min_mv', config.nodes.vin_min_mv);
   val('nodes-vin_max_mv', config.nodes.vin_max_mv);
   val('nodes-host_detect_w', config.nodes.host_detect_w);
-  const t = $('timings');
-  t.textContent = '';
-  for (const [k, v] of Object.entries(config.nodes.timings)) {
-    const label = document.createElement('label');
-    label.textContent = k;
-    const input = document.createElement('input');
-    input.type = 'number'; input.value = v; input.dataset.timing = k;
-    label.appendChild(input);
-    t.appendChild(label);
-  }
+  val('nodes-host_running_w', config.nodes.host_running_w);
   renderProbes();
 }
+
+$('nodecfg-add').onclick = () => {
+  const id = Number($('nodecfg-add-id').value);
+  if (!(id >= 1 && id <= 64)) { banner('A node id is 1..64.', 'err'); return; }
+  const body = $('nodecfg-table').querySelector('tbody');
+  if (body.querySelector(`tr[data-node="${id}"]`)) {
+    banner(`Node ${id} already has an entry.`, 'err');
+    return;
+  }
+  const row = nodeCfgRow(Object.assign({ node: id }, NODE_DEFAULTS), false);
+  const after = [...body.querySelectorAll('tr[data-node]')]
+    .find((tr) => Number(tr.dataset.node) > id);
+  body.insertBefore(row, after || null);
+  $('nodecfg-add-id').value = '';
+  clearBanner();
+};
+
+$('nodes-reload').onclick = () => { loadConfig(); };
 
 function renderProbes() {
   const body = $('probe-table').querySelector('tbody');
@@ -511,28 +765,35 @@ $('probe-scan').onclick = async () => {
   if (r.ok) { banner('Scan queued.', 'ok'); setTimeout(refreshStatus, 2000); }
 };
 
+// PUT /api/v1/config/nodes takes the whole `nodes` section and replaces
+// it, so every field goes out: a key left out would fall back to its
+// default rather than keeping what is stored.
 $('nodes-save').onclick = async () => {
-  const names = [...document.querySelectorAll('.node-name')].map((i) => i.value);
-  const policies = [...document.querySelectorAll('.node-policy')].map((i) => i.value);
-  const senses = [...document.querySelectorAll('.node-sense')].map((i) => i.value);
-  const timings = {};
-  for (const i of document.querySelectorAll('[data-timing]')) {
-    timings[i.dataset.timing] = Number(i.value);
-  }
+  const rows = [...$('nodecfg-table').querySelectorAll('tbody tr[data-node]')];
+  const nodes = rows.map((tr) => {
+    const g = (cls) => tr.querySelector('.' + cls);
+    return {
+      node: Number(tr.dataset.node),
+      name: g('n-name').value.trim(),
+      boot_policy: g('n-policy').value,
+      led_sense: g('n-led').checked,
+      front_panel: g('n-panel').checked,
+      t_soft_off_s: Number(g('n-soft').value) || 0,
+      escalation: g('n-esc').value,
+    };
+  });
   const roms = [...document.querySelectorAll('.probe-rom')].map((i) => i.value.trim());
   const pnames = [...document.querySelectorAll('.probe-name')].map((i) => i.value.trim());
   const section = {
-    nodes: names.map((name, i) => ({
-      name, boot_policy: policies[i], sense: senses[i],
-    })),
-    order: list('nodes-order').map(Number),
-    timings,
+    nodes,
+    plane_update: $('nodes-plane_update').value,
     probes: roms.map((rom, i) => ({ rom, name: pnames[i] })).filter((p) => p.rom),
     t_probe_s: num('nodes-t_probe_s'),
     vin_trim: Number($('nodes-vin_trim').value),
     vin_min_mv: num('nodes-vin_min_mv'),
     vin_max_mv: num('nodes-vin_max_mv'),
     host_detect_w: Number($('nodes-host_detect_w').value),
+    host_running_w: Number($('nodes-host_running_w').value),
   };
   const r = await api('PUT', '/api/v1/config/nodes', section);
   if (r.ok) { banner('Nodes saved.', 'ok'); loadConfig(); }
@@ -540,48 +801,109 @@ $('nodes-save').onclick = async () => {
 
 // --- rules ------------------------------------------------------------
 
-const SOURCES = ['probe', 'probe_max', 'board_temp', 'vin', 'dry_in', 'node_on',
-  'mqtt_connected', 'link_up', 'uptime_s'];
+// Every rule source, with the id it needs ('' none, 'n' a probe, dry
+// input or node, 'p' a plane, 'pu' a plane and a unit) and the unit its
+// threshold is in. Both come from granite_core::rules::Source.
+const SOURCES = [
+  ['probe', 'n', 'centi-degrees C'],
+  ['probe_max', '', 'centi-degrees C'],
+  ['board_temp', '', 'centi-degrees C'],
+  ['vin', '', 'mV'],
+  ['dry_in', 'n', '0/1'],
+  ['node_on', 'n', '0/1'],
+  ['node_host_on', 'n', '0/1'],
+  ['node_power', 'n', '0 unknown, 1 off, 2 on, 3 starting, 4 fault, 5 absent'],
+  ['node_host', 'n', '0 unknown, 1 off, 2 on, 3 sleep'],
+  ['node_volts', 'n', 'mV'],
+  ['node_amps', 'n', 'mA'],
+  ['node_watts', 'n', '0.1 W'],
+  ['node_temp', 'n', 'centi-degrees C'],
+  ['plane_bus_volts', 'p', 'mV'],
+  ['unit_amps', 'pu', 'mA'],
+  ['unit_watts', 'pu', '0.1 W'],
+  ['mqtt_connected', '', '0/1'],
+  ['link_up', '', '0/1'],
+  ['uptime_s', '', 's'],
+];
+const SOURCE_NAMES = SOURCES.map((s) => s[0]);
+const SOURCE_ID = {};
+const SOURCE_UNIT = {};
+for (const [name, kind, unit] of SOURCES) {
+  SOURCE_ID[name] = kind;
+  SOURCE_UNIT[name] = unit;
+}
 const OPS = ['>', '<', '==', 'changed'];
-const RULE_ACTIONS = ['event', 'on', 'off', 'force_off', 'reset', 'cycle', 'on_all'];
+// `event` plus the fourteen plane verbs: a rule may run any of them
+// (CommandKind::PLANE_VERBS). `unit_reset` wants a planeN.unitU target
+// and `plane_reboot` a planeN one.
+const RULE_ACTIONS = ['event', 'on', 'off', 'force_off', 'force_button_off',
+  'force_power_off', 'reset', 'cycle', 'press', 'on_all', 'power_on',
+  'power_off', 'clear_latch', 'unit_reset', 'plane_reboot'];
 const REARM = ['auto', 'manual'];
+const MISSING = ['ignore', 'trip'];
+
+// Enable the id boxes the selected source uses and show its unit.
+function syncRuleSource(tr) {
+  const source = tr.querySelector('.r-source').value;
+  const kind = SOURCE_ID[source] || '';
+  const np = tr.querySelector('.r-np');
+  const u = tr.querySelector('.r-u');
+  np.disabled = kind === '';
+  np.title = kind === 'p' ? 'plane 0..7' : 'probe, dry input or node id';
+  u.disabled = kind !== 'pu';
+  tr.querySelector('.r-unit').textContent = SOURCE_UNIT[source] || '';
+}
 
 function ruleRow(rule) {
   const tr = document.createElement('tr');
-  const cell = (el) => { const td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); return el; };
+  // One cell per control, in the order of the table head.
+  const put = (el) => { const td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); return el; };
   const enabled = document.createElement('input');
   enabled.type = 'checkbox'; enabled.checked = rule.enabled; enabled.className = 'r-enabled';
-  cell(enabled);
+  put(enabled);
   const id = document.createElement('input');
   id.type = 'number'; id.min = 1; id.max = 255; id.value = rule.id; id.className = 'r-id';
-  cell(id);
+  put(id);
   const name = document.createElement('input');
   name.value = rule.name || ''; name.className = 'r-name';
-  cell(name);
-  const src = select(SOURCES, rule.source); src.className = 'r-source'; cell(src);
-  const n = document.createElement('input');
-  n.type = 'number'; n.min = 1; n.max = 8; n.value = rule.n || ''; n.className = 'r-n';
-  cell(n);
-  const op = select(OPS, rule.op); op.className = 'r-op'; cell(op);
+  put(name);
+  const src = select(SOURCE_NAMES, rule.source); src.className = 'r-source'; put(src);
+  const unit = document.createElement('span');
+  unit.className = 'r-unit dim';
+  put(unit);
+  const np = document.createElement('input');
+  np.type = 'number'; np.min = 0; np.max = 64; np.className = 'r-np';
+  np.value = rule.n !== undefined && rule.n !== null ? rule.n
+    : (rule.p !== undefined && rule.p !== null ? rule.p : '');
+  put(np);
+  const u = document.createElement('input');
+  u.type = 'number'; u.min = 0; u.max = 3; u.className = 'r-u';
+  u.value = rule.u !== undefined && rule.u !== null ? rule.u : '';
+  put(u);
+  const op = select(OPS, rule.op); op.className = 'r-op'; put(op);
   for (const [k, cls] of [['threshold', 'r-threshold'], ['hysteresis', 'r-hysteresis'],
     ['hold_s', 'r-hold']]) {
     const i = document.createElement('input');
     i.type = 'number'; i.value = rule[k] || 0; i.className = cls;
-    cell(i);
+    put(i);
   }
+  const missing = select(MISSING, rule.missing || 'ignore');
+  missing.className = 'r-missing'; put(missing);
   const action = select(RULE_ACTIONS,
     rule.action === 'act' ? rule.kind : rule.action);
-  action.className = 'r-action'; cell(action);
+  action.className = 'r-action'; put(action);
   const target = document.createElement('input');
   target.value = rule.target === null || rule.target === undefined ? 'all' : rule.target;
   target.className = 'r-target';
-  cell(target);
-  const rearm = select(REARM, rule.rearm); rearm.className = 'r-rearm'; cell(rearm);
+  put(target);
+  const rearm = select(REARM, rule.rearm); rearm.className = 'r-rearm'; put(rearm);
+  src.onchange = () => syncRuleSource(tr);
   const tools = document.createElement('td');
   const ack = document.createElement('button');
   ack.className = 'small'; ack.textContent = 'ack';
+  ack.title = 'let a manual rule that has fired arm again';
   ack.onclick = async () => {
-    const r = await api('POST', `/api/v1/rules/${rule.id}/ack`, {});
+    const r = await api('POST', `/api/v1/rules/${Number(id.value)}/ack`, {});
     if (r.ok) { banner('Rule acknowledged.', 'ok'); }
   };
   const del = document.createElement('button');
@@ -589,6 +911,7 @@ function ruleRow(rule) {
   del.onclick = () => tr.remove();
   tools.append(ack, del);
   tr.appendChild(tools);
+  syncRuleSource(tr);
   return tr;
 }
 
@@ -605,6 +928,7 @@ $('rule-add').onclick = () => {
   $('rule-table').querySelector('tbody').appendChild(ruleRow({
     id, enabled: false, name: '', source: 'probe_max', op: '>', threshold: 7000,
     hysteresis: 500, hold_s: 30, action: 'event', target: 'all', rearm: 'auto',
+    missing: 'ignore',
   }));
 };
 
@@ -622,12 +946,16 @@ $('rules-save').onclick = async () => {
       threshold: Number(g('r-threshold').value),
       hysteresis: Number(g('r-hysteresis').value),
       hold_s: Number(g('r-hold').value),
+      missing: g('r-missing').value,
       target: g('r-target').value.trim() || 'all',
       rearm: g('r-rearm').value,
     };
-    if (source === 'probe' || source === 'dry_in' || source === 'node_on') {
-      rule.n = Number(g('r-n').value || 1);
-    }
+    // The source carries its own id field: `n` for a probe, a dry input
+    // or a node, `p` for a plane, `p` and `u` for a unit board.
+    const kind = SOURCE_ID[source] || '';
+    if (kind === 'n') { rule.n = Number(g('r-np').value) || 1; }
+    if (kind === 'p' || kind === 'pu') { rule.p = Number(g('r-np').value) || 0; }
+    if (kind === 'pu') { rule.u = Number(g('r-u').value) || 0; }
     if (action === 'event') { rule.action = 'event'; }
     else { rule.action = 'act'; rule.kind = action; }
     return rule;
@@ -709,6 +1037,9 @@ $('fleet-form').onsubmit = async (e) => {
   if (r.ok) { banner('Fleet recovery key set.', 'ok'); }
 };
 
+// The allow-list is part of the `sec` section, which is one of the
+// sections a mistake can cut the session with, so the controller stages
+// it and waits for a confirmation like a network change.
 $('modbus-form').onsubmit = async (e) => {
   e.preventDefault();
   const r = await api('PUT', '/api/v1/security/modbus-allowlist', {
@@ -718,7 +1049,15 @@ $('modbus-form').onsubmit = async (e) => {
     max_conn: num('modbus-max_conn'),
     allow: list('modbus-allow'),
   });
-  if (r.ok) { banner('Modbus settings saved.', 'ok'); loadConfig(); }
+  if (!r.ok) { return; }
+  if (r.data && r.data.staged) {
+    banner('Modbus settings staged and applied. Confirm within ' +
+      `${r.data.confirm_s} s or the stored ones come back.`, '',
+    { label: 'Confirm', run: confirmStaged });
+  } else {
+    banner('Modbus settings saved.', 'ok');
+  }
+  loadConfig();
 };
 
 // --- firmware ---------------------------------------------------------
@@ -736,7 +1075,12 @@ async function loadFirmware() {
     }
     body.appendChild(tr);
   }
+  $('fw-running').textContent = text(fw.running);
+  $('fw-state').textContent = text(fw.state);
   $('fw-key').textContent = text(fw.key_id);
+  $('fw-validate').textContent =
+    fw.validate_left_s === null || fw.validate_left_s === undefined
+      ? '' : ` for another ${fw.validate_left_s} s`;
   show($('fw-pending'), !!fw.pending_verify);
   $('fw-rollback').disabled = !fw.rollback_available;
   $('fw-mark-valid').disabled = !fw.pending_verify;

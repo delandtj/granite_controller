@@ -27,14 +27,20 @@ and commit `dist/` with the change. `./build.sh --check` fails when
 `dist/` is stale, which is what CI should call.
 
 The script also enforces the 100 KB uncompressed budget from ADR 0001
-("the HTTP assets (gzip'd, under 100 KB)"). Current size: 45 KB raw,
-12.6 KB gzipped.
+("the HTTP assets (gzip'd, under 100 KB)"). Current size: 67 KB raw,
+19 KB gzipped.
 
 ## Running it against the simulator
 
 ```
-cargo run -p granite-sim -- serve --port 8443
+cd firmware
+cargo run -p granite-sim -- serve --port 8443 --assets web
 ```
 
 `granite-sim` serves these same files, so the page can be developed
-without a board. See `granite-sim/README.md`.
+without a board. `--assets <dir>` serves them from disk, so an edit
+needs no `build.sh` and no rebuild; without it the simulator serves the
+gzipped copies that were in `dist/` when it was compiled. The path is
+relative to the working directory, so it is `web` from `firmware/` and
+`../web` from `firmware/granite-sim/`. See `granite-sim/README.md` for
+the first-setup curl sequence.

@@ -85,10 +85,18 @@
     <div class="card">
       <h2>Nodes</h2>
       <table id="node-table">
-        <thead><tr><th>#</th><th>Name</th><th>State</th><th>LED</th>
-          <th>Last action</th><th>Actions</th></tr></thead>
+        <thead><tr><th>#</th><th>Name</th><th>Power</th><th>Host</th><th>W</th>
+          <th>Temp</th><th>Faults</th><th>Last job</th><th>Actions</th></tr></thead>
         <tbody></tbody>
       </table>
+      <p class="dim">
+        A node that is not listed is a slot with no module, or one behind a
+        unit board that is not on the chain. A verb is accepted and the
+        plane reports the outcome later, which is the <code>Last job</code>
+        column. <code>reset</code> and the button verbs are left out for a
+        node whose <code>front_panel</code> is false: the controller refuses
+        them.
+      </p>
       <button id="on-all">Power on all (staggered)</button>
     </div>
     <div class="grid">
@@ -96,6 +104,16 @@
       <div class="card"><h2>Network</h2><table id="net-table"><tbody></tbody></table></div>
       <div class="card"><h2>MQTT</h2><table id="mqtt-table"><tbody></tbody></table></div>
       <div class="card"><h2>Firmware</h2><table id="fw-table"><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Planes</h2>
+      <table id="plane-table">
+        <thead><tr><th>#</th><th>Address</th><th>Type</th><th>Firmware</th>
+          <th>Bus</th><th>Temp</th><th>Boots</th><th>Uptime</th><th>Image</th>
+          <th>Units</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="dim" id="plane-note"></p>
     </div>
   </section>
 
@@ -150,18 +168,78 @@
         back when the window passes. Nothing here reboots the controller.</p>
       <p class="dim" id="mqtt-topics"></p>
     </div>
+    <div class="card">
+      <h2>Broker credentials</h2>
+      <p class="dim">
+        The password and the client key are secrets: they are stored apart
+        from the configuration, never exported and never read back, so these
+        boxes are always empty. A field left empty changes nothing; tick
+        "clear" to erase what is stored. The username is public material and
+        lives in the form above as well. Saved straight through, without a
+        confirm step; the broker worker picks them up on its next connection
+        attempt.
+      </p>
+      <form id="mqttcred-form" autocomplete="off">
+        <label>Username <input id="mqttcred-username"></label>
+        <label>Password <input id="mqttcred-password" type="password"></label>
+        <label class="check"><input id="mqttcred-clear-password" type="checkbox">
+          clear the stored password</label>
+        <label>Client certificate (PEM)<textarea id="mqttcred-cert" rows="4"></textarea></label>
+        <label>Client key (PEM)<textarea id="mqttcred-key" rows="4"></textarea></label>
+        <label class="check"><input id="mqttcred-clear-pair" type="checkbox">
+          clear the stored client certificate and key</label>
+        <button type="submit">Save credentials</button>
+      </form>
+    </div>
   </section>
 
   <section id="tab-nodes" class="tab" hidden>
     <div class="card">
-      <h2>Nodes</h2>
+      <h2>Per-node settings</h2>
+      <p class="dim">
+        One entry per node id. A node with no entry uses the defaults, and
+        entries are kept while a node is not present, so a plane that is
+        unplugged comes back to the names and policies it had. Saving
+        replaces the whole list: drop an entry with <code>x</code> and that
+        node falls back to the defaults. The node id is fixed by the plane's
+        address and the slot
+        (<code>8 x (address - 0x30) + slot + 1</code>); it cannot be
+        changed here.
+      </p>
       <table id="nodecfg-table">
-        <thead><tr><th>#</th><th>Name</th><th>Boot policy</th><th>Sense</th></tr></thead>
+        <thead><tr><th>#</th><th>Present</th><th>Name</th><th>Boot policy</th>
+          <th>LED sense</th><th>Front panel</th><th>Soft off (s)</th>
+          <th>Escalation</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
-      <label>Order (comma separated node ids) <input id="nodes-order"></label>
-      <h3>Timings (ms unless noted)</h3>
-      <div id="timings" class="grid-form"></div>
+      <div class="row">
+        <label class="check">Add an entry for node
+          <input id="nodecfg-add-id" type="number" min="1" max="64"></label>
+        <button id="nodecfg-add">Add</button>
+        <button id="nodes-reload">Reload from the controller</button>
+      </div>
+      <p class="dim">
+        <code>boot_policy</code> is sent once per <em>plane</em> boot, never
+        because the controller itself restarted. <code>led_sense</code> off
+        means <code>on</code>, <code>cycle</code> and <code>on_all</code> do
+        not wait for the host LED. <code>front_panel</code> off means no PWR,
+        RST or LED is cabled: <code>on</code> is the rail,
+        <code>off</code>, <code>force_off</code> and <code>cycle</code> cut
+        it, and <code>reset</code>, <code>press</code> and
+        <code>force_button_off</code> are refused. <code>Soft off</code> is
+        how long <code>off</code> waits for the host (1..3600 s, 0 means
+        120) before it escalates as far as <code>escalation</code> allows.
+      </p>
+    </div>
+    <div class="card">
+      <h2>Planes and sensors</h2>
+      <label>Plane firmware updates
+        <select id="nodes-plane_update">
+          <option value="manual">manual (offered, never applied by itself)</option>
+          <option value="auto">auto (every plane whose version differs)</option>
+        </select></label>
+      <p class="dim">No effect yet: plane cores are flashed over SWD during
+        setup.</p>
       <label>Probe read period (s) <input id="nodes-t_probe_s" type="number" min="1"></label>
       <label>VIN trim factor <input id="nodes-vin_trim" type="number" step="0.001"></label>
       <label>VIN window low (mV, 0 = unchecked)
@@ -176,6 +254,15 @@
         draws at least this much (a module with nothing behind it idles at
         about 2 W); below it the host is <code>unknown</code>. A lit or
         blinking LED is proof of a node whatever the slot draws.
+      </p>
+      <label>Host running threshold (W, 0 = the LED has the last word)
+        <input id="nodes-host_running_w" type="number" min="0" max="250" step="0.1"></label>
+      <p class="dim">
+        With the <code>hold_then_cut</code> escalation, an <code>off</code>
+        whose LED went dark while the rail stayed up still cuts the rail
+        when the slot draws more than this: a host behind a dead LED wire is
+        still running. It belongs above a host's standby draw plus the
+        module's own idle loss and below the lightest running host.
       </p>
       <p class="dim">
         A bus voltage outside the window sets the <code>vin</code> fault bit
@@ -199,13 +286,24 @@
       <h2>Rules</h2>
       <p class="dim">
         Evaluated once a second against the sensor snapshot, with or without
-        a broker. Thresholds are in the source unit: centi-degrees C,
-        millivolts, 0/1 for booleans, seconds for uptime.
+        a broker. Thresholds are in the source's own unit: centi-degrees C
+        for temperatures, mV for voltages, mA for currents, 0.1 W for power,
+        0/1 for booleans, a state code for <code>node_power</code> and
+        <code>node_host</code>, seconds for uptime. The unit of the selected
+        source is shown next to it. <code>n</code> is the probe, dry input or
+        node the source names, <code>p</code> the plane and <code>u</code>
+        the unit board; a source that needs none ignores them.
+        <code>Missing</code> says what a source with no value means:
+        <code>ignore</code> waits for a reading, <code>trip</code> counts it
+        as true. A <code>manual</code> rule stays fired until it is
+        acknowledged.
       </p>
       <table id="rule-table">
-        <thead><tr><th>On</th><th>Id</th><th>Name</th><th>Source</th><th>n</th>
+        <thead><tr><th>On</th><th>Id</th><th>Name</th><th>Source</th>
+          <th>Unit</th><th>n / p</th><th>u</th>
           <th>Op</th><th>Threshold</th><th>Hyst.</th><th>Hold s</th>
-          <th>Action</th><th>Target</th><th>Rearm</th><th></th></tr></thead>
+          <th>Missing</th><th>Action</th><th>Target</th><th>Rearm</th>
+          <th></th></tr></thead>
         <tbody></tbody>
       </table>
       <button id="rule-add">Add rule</button>
@@ -224,7 +322,11 @@
     </div>
     <div class="card">
       <h2>API tokens</h2>
-      <table id="token-table"><thead><tr><th>Name</th><th>Created</th><th></th></tr></thead><tbody></tbody></table>
+      <p class="dim">A token is 32 random bytes, shown once and stored
+        hashed. It is preferred over the session cookie when a request sends
+        both.</p>
+      <table id="token-table"><thead><tr><th>Name</th>
+        <th>Created (uptime s)</th><th></th></tr></thead><tbody></tbody></table>
       <form id="token-form"><label>New token name <input id="token-name"></label>
         <button type="submit">Create</button></form>
       <pre id="token-new" class="token" hidden></pre>
@@ -254,7 +356,10 @@
     <div class="card">
       <h2>Modbus TCP allow-list</h2>
       <p class="dim">Modbus has no authentication. The server refuses to
-        start without at least one allowed peer.</p>
+        start without at least one allowed peer. These settings are part of
+        the <code>sec</code> section, so they are staged and applied like a
+        network change: confirm them before the window passes or the stored
+        ones come back.</p>
       <form id="modbus-form">
         <label class="check"><input id="modbus-enabled" type="checkbox"> enabled</label>
         <label>Port <input id="modbus-port" type="number" min="1" max="65535"></label>
@@ -274,10 +379,13 @@
         <thead><tr><th>Partition</th><th>State</th><th>Version</th><th>Size</th></tr></thead>
         <tbody></tbody>
       </table>
-      <p class="dim">Signing key id: <code id="fw-key">-</code></p>
+      <p class="dim">Running: <code id="fw-running">-</code>,
+        state <code id="fw-state">-</code>. Signing key id:
+        <code id="fw-key">-</code>.</p>
       <div id="fw-pending" class="warn" hidden>
-        This image is on probation. It marks itself valid once it has link,
-        an address and a broker or an authenticated request.
+        This image is on probation<span id="fw-validate"></span>. It marks
+        itself valid once it has link, an address and a broker or an
+        authenticated request.
       </div>
       <form id="upload-form">
         <label>Signed image (.bin) <input id="upload-file" type="file" accept=".bin"></label>

@@ -47,7 +47,9 @@ anonymous mosquitto on 1883 and prints every `granite/#` message.
 | Auto-confirm on connect | off | When set, a session with the staged broker confirms the `mqtt` section by itself. A `net` or `sec` change staged at the same time still needs its own confirm. |
 
 The password or client certificate and key go through a separate
-credentials call so they never appear in an export:
+credentials call so they never appear in an export. The setup page has
+a "Broker credentials" form under the MQTT settings that makes the same
+call; by hand it is:
 
 ```sh
 curl -sk -H "Authorization: Bearer $T" -X PUT \

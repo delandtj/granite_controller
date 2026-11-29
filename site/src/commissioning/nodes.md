@@ -87,10 +87,10 @@ after that plane's next power loss.
 ## Verify every plane and node first
 
 Cable the planes, power the frame, and read `GET /api/v1/planes` and
-`GET /api/v1/state`. (The setup page has not caught up with the plane
-model yet: in the current firmware its node table still shows the rev C
-columns, so use the API, or `mosquitto_sub` on the `state` topic, for
-this check.) For each plane check:
+`GET /api/v1/state`. The setup page shows the same thing: its Status
+page lists every present node with its power, host, watts, temperature
+and faults, and the planes that answer underneath. For each plane
+check:
 
 | What you see | Meaning |
 |---|---|
