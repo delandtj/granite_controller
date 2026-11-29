@@ -52,8 +52,7 @@ built for it:
   converter and any MCU, UVLO ~38 V, OVLO 66-68 V with the plane slot
   tripping first at 64.6 V, 100 V parts on the bus, no wet electrolytics,
   no fuses, no NTC, default on without an MCU).
-- ID resistor: B is 22k (B doc decision 6). Decide whether C gets its
-  own ID value (pm-interface ID table) or reads as B.
+- ID resistor: B is 22k (B doc decision 6). C's ID is decision 4 below.
 
 ## To decide first (user)
 
@@ -92,7 +91,22 @@ built for it:
    fluid). Rev C may keep it or switch to diode emulation (R12 0R) if
    the load-release overshoot is proven against OV_KILL; the bench
    procedure is in docs/handoff.md (2026-11-25, "Parked: bench rework").
-4. **Anything else in the B doc's section 7 (open risks)** to fold in
+4. **Module ID and naming.** Today's table (docs/pm-interface.md): open
+   = no module, 0 = fault, 2.2k / 4.7k / 47k reserved, 10k PM-19V-200W
+   rev 0.1, 22k PM-19V-250W (rev A and -B alike). Rev A (two-phase
+   LTC7810) is likely to be retired (user, 2026-11-29: its problems to be
+   checked later, then probably to the attic), so 22k effectively means
+   -B. A pod will mix -B and C modules: give C its own ID (47k is free)
+   so the controller can tell them apart. Decide together:
+   - a name per entry, published in the node state next to
+     `module_class` (e.g. `"module": "pm-19v-250w-b"`), from one table
+     in granite-core;
+   - the table layout for future types: with the +/-200-count window of
+     ADR 0002 decision 7e the 0-4095 range has room for about 8-9
+     entries, not 6; entries of modules already built cannot move.
+   The controller publishes `module_id_raw` (ADC counts) from the
+   2026-11-29 branch on, to check each slot sits inside its window.
+5. **Anything else in the B doc's section 7 (open risks)** to fold in
    while the board is open, e.g. a footprint for a cap across the
    OV_KILL divider (R19) in case the 13.2 A load-release overshoot comes
    close to the trip.
