@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-11-27)
+# Handoff - granite-plane (updated 2026-11-29)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -77,6 +77,25 @@ production prints are with the contact.**
   held 19 V through a 2 V input sag (bench XT60 leads ~0.9 ohm); audible
   singing under the bursty GPU load, load-induced. Controller logs,
   power and switch counters are meant for later anomaly detection.
+
+## 2026-11-29 (evening): white-label naming, hero opt-out
+
+- White label (user question, nothing decided): "Granite" stays the
+  internal codename. Proposal: model codes as the product names - PC-48
+  controller, PP-48 plane (in use), PM-19V-250W-B module (in use), PDU
+  `kind` `pp48`; or a stone-themed name (Basalt, Slate, Fathom; no
+  trademark check done). Where "granite" reaches a user today: device id
+  / hostname (`granite-xxxxxx`), MQTT topic root `granite/`, web UI and
+  setup titles, book title, OTA image file name, Home Assistant entity
+  names. Crate names stay. Proposed: one build-time constant (or a
+  config field) for the visible brand. Next step if wanted: inventory
+  those strings with file:line, then decide.
+- .claude/settings.json had been reset to an empty `enabledPlugins`, so
+  hero skills loaded again; optout.py rerun and `hero-blueprint` added
+  by hand (7396eb4). It is not in the hero-bundles marketplace, so the
+  next /hero-skills-refresh (optout.py) drops that line again: fix
+  optout.py to keep it, or find where hero-blueprint still loads from.
+- Book server (`mdbook serve site -p 3000`) was left running for review.
 
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
