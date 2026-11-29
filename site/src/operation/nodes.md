@@ -335,7 +335,8 @@ node without its plane.
 ### Nodes that stay off
 
 A node you switched off by hand stays off. The set described above is
-the controller's memory of that, it lives in flash, and it beats
+the controller's memory of that. It lives in the configuration store,
+written only when the set changes, and it beats
 everything that would bring the rail back on its own:
 
 - after a plane power loss the OFF is re-applied, so a slot the

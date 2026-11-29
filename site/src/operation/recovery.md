@@ -190,8 +190,10 @@ The hardware default then applies: every slot ON. The plane flags
 "intended state lost" (`intended_state_lost` in the plane's state),
 and the controller re-applies `power_off` to every node it last
 commanded rail-off, which shows up as `intended_off_reapplied` with
-the node list. The controller keeps that list in its own flash, so
-this also works when both rebooted. A node you turned on since is not
+the node list. The controller keeps that list in its configuration
+store and writes it only when the list changes (a node switched off or
+back on), not on a timer, so it costs no noticeable flash wear; it also
+works when both rebooted. A node you turned on since is not
 in the list and is left alone. The list also holds a node whose
 `force_off` cut its rail but ended `failed` (controller and plane
 firmware from master after 2026-11-29).
