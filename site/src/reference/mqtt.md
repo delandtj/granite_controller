@@ -52,7 +52,7 @@ publishes a `sys`/`heap_low` event.
  "nodes":[{"node":9,"name":"web-1","plane":1,"slot":0,"unit":0,
            "power":"on","host":"on","front_panel":true,
            "v":48.0,"a":1.3,"w":62,"w_min":62,"w_max":62,"temp_c":25,
-           "energy_wh":0,"module_class":5,
+           "energy_wh":0,"module_class":5,"module_id_raw":2815,
            "last_job":{"id":"api-11","job":3,"verb":"clear_latch",
                        "started_ms":20652,"finished_ms":20802,"result":"done"}}, "..."],
  "planes":[{"plane":1,"address":49,"type":"pp48_chained","firmware":"0.1.0",
@@ -84,6 +84,8 @@ does not answer is left out. Do not index it by position; select by
 | `temp_c` | Slot temperature, whole degrees. |
 | `energy_wh` | Energy since the plane's first boot, whole watt-hours. |
 | `module_class` | Which module the plane read off the slot's ID resistor: `0` none, `1` a shorted ID pin (a module fault), `2` the 2.2k entry, `3` the 4.7k, `4` the 10k (PM-19V-200W rev 0.1), `5` the 22k (PM-19V-250W), `6` the 47k. The table is in the module aux interface document. |
+| `module_id_raw` | The same ID as the plane's ADC read it, in counts of 4096 full scale - the raw figure the class was decided from, which is what you check a module against the table's window with. Full scale is an open ID, which is what an empty slot reads. |
+| `id_fault` | `true` when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch the slot on and cuts it if it is on. Left out when false, and deliberately not one of the `faults` below: an empty slot reads an open ID too, and that is `absent`. |
 | `faults` | Names of the faults that are set: `absent`, `ov_latched`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. Left out when there are none. |
 | `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms` and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`, `slot latched: <latch>`). A hard cut reads `done` here; the ack and the event carry the hard-cut flag. Left out until the first command. |
 

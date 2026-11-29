@@ -414,8 +414,12 @@ addresses.
 | holding registers | `8` on_all, `9` last result, `100 + id - 1` node command word, `200 + plane` plane command word |
 | coils | `100 + id - 1` node rail, read and write |
 
-An absent node reads 0 everywhere with bit 0 of its faults word set. The
-per-plane command word (`plane_reboot`, `unit_reset` of unit 0-3) is an
+An absent node reads 0 everywhere with bit 0 of its faults word set.
+`module_id_raw` and `id_fault` (2026-11-29) are on MQTT and HTTP only:
+the node block's twelve registers are all taken, a thirteenth would move
+every node's base address, and neither figure is something a PLC acts
+on - the ID verdict already shows as a rail that will not come up.
+The per-plane command word (`plane_reboot`, `unit_reset` of unit 0-3) is an
 addition: decision 7 names only per-node words, and Modbus was otherwise
 the one surface that could not reach a unit latch. `last_result` reports
 `absent` where rev C reported `shutdown_pending`, and the fault bitmap's

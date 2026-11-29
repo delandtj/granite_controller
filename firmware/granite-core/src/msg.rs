@@ -1080,6 +1080,18 @@ pub struct NodeStatePayload {
     /// table in docs/pm-interface.md, 0 for no module. Carried through
     /// as the plane's own code; nothing here interprets it.
     pub module_class: u8,
+    /// The module ID as the plane's ADC read it (SLOT 0x23), in counts
+    /// of 4096 full scale: the raw figure `module_class` was decided
+    /// from. Full scale is an open ID, which is what an empty slot
+    /// reads.
+    #[serde(default)]
+    pub module_id_raw: u16,
+    /// The plane will not switch this slot on: its module ID read
+    /// open, shorted or outside the ID table (plane ADR 0002 decision
+    /// 7e). Absent when false, and not in `faults`: an empty slot
+    /// reads an open ID too, and that is `absent`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub id_fault: bool,
     /// Which faults are set, by name; absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<String>,
@@ -1216,6 +1228,8 @@ impl State {
                 temp_c: obs.telemetry.temp_whole_c(),
                 energy_wh: obs.telemetry.energy_wh(),
                 module_class: obs.telemetry.module_class,
+                module_id_raw: obs.telemetry.module_id_raw,
+                id_fault: obs.id_fault,
                 faults: fault_names(&obs.faults),
                 last_job: obs.last_job.clone(),
             })

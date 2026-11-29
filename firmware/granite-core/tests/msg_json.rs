@@ -659,7 +659,9 @@ fn state_payload_shape() {
     node.telemetry.watts_max = 910;
     node.telemetry.temperature = 314;
     node.telemetry.energy_joules = 7_300;
+    // The 2.2k entry of the ID table and the counts it reads.
     node.telemetry.module_class = 2;
+    node.telemetry.module_id_raw = 738;
     o.nodes.push(node);
 
     let (address, slot) = granite_core::plane::node_location(2).unwrap();
@@ -667,6 +669,12 @@ fn state_payload_shape() {
     off.present = true;
     off.power = PowerState::Off;
     off.faults.ov_latched = true;
+    // An ID the plane's table does not know (1700 counts sits between
+    // the 4.7k and 10k entries, outside both windows): it refuses to
+    // switch the slot on, and the counts it read say why (ADR 0002
+    // decision 7e).
+    off.id_fault = true;
+    off.telemetry.module_id_raw = 1_700;
     o.nodes.push(off);
 
     o.probes.push(ProbeObs {
@@ -718,6 +726,13 @@ fn state_payload_shape() {
     assert_eq!(v["nodes"][0]["temp_c"], json!(31));
     assert_eq!(v["nodes"][0]["energy_wh"], json!(2));
     assert_eq!(v["nodes"][0]["module_class"], json!(2));
+    // The raw ID counts travel with the class, and the plane's ID
+    // verdict is a field of its own: absent when there is nothing to
+    // say, and never in `faults` (an empty slot reads an open ID too).
+    assert_eq!(v["nodes"][0]["module_id_raw"], json!(738));
+    assert!(v["nodes"][0].get("id_fault").is_none(), "{:?}", v["nodes"][0]);
+    assert_eq!(v["nodes"][1]["module_id_raw"], json!(1_700));
+    assert_eq!(v["nodes"][1]["id_fault"], json!(true));
     assert_eq!(v["nodes"][1]["name"], json!("node2"));
     assert_eq!(v["nodes"][1]["power"], json!("off"));
     assert_eq!(v["nodes"][1]["host"], json!("unknown"));

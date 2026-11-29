@@ -81,6 +81,12 @@ pub struct NodeTelemetryObs {
     /// table in docs/pm-interface.md, 0 for no module. Carried through
     /// as the plane's own code; nothing here interprets it.
     pub module_class: u8,
+    /// The module ID as the plane's ADC read it (SLOT 0x23), in counts
+    /// of 4096 full scale. The raw figure behind `module_class`: what a
+    /// bench check of a module against the ID table's window needs, and
+    /// the only way to tell an open slot (full scale) from a module the
+    /// table does not know.
+    pub module_id_raw: u16,
     /// The power limit in force \[0.1 W\], 0 for none.
     pub power_limit: u16,
     /// Hot-swap retries inside the policy window.
@@ -194,6 +200,18 @@ pub struct NodeObs {
     pub host: HostState,
     /// True when the slot holds a module on a unit that is on the chain.
     pub present: bool,
+    /// The plane's ID verdict (SLOT 0x20 bit 10): the module ID reads
+    /// open, shorted or outside the ID table, so the plane will not
+    /// switch the slot on and cuts it if it is on (plane ADR 0002
+    /// decision 7e).
+    ///
+    /// Not a fault of [`NodeFaultsObs`] on purpose: an empty slot reads
+    /// an open ID and carries the bit too, and "no module" is
+    /// `absent`, not a fault to clear. Published so a bench or an
+    /// operator can see the verdict, with `module_id_raw` beside it for
+    /// the counts it was made on.
+    #[serde(default)]
+    pub id_fault: bool,
     /// False on a node with no front-panel cable (ADR 0004, "Nodes
     /// without a front panel"): its verbs are rail-only, its host axis
     /// is always `unknown` and the LED cross-checks are dropped from
@@ -225,6 +243,7 @@ impl NodeObs {
             power: PowerState::Unknown,
             host: HostState::Unknown,
             present: false,
+            id_fault: false,
             front_panel: true,
             busy: false,
             faults: NodeFaultsObs::default(),
@@ -247,6 +266,7 @@ impl NodeObs {
             power: node.power,
             host: node.host,
             present: node.is_present(),
+            id_fault: status.contains(SlotStatus::ID_FAULT),
             front_panel: node.front_panel,
             busy: node.is_busy(),
             faults: NodeFaultsObs {
@@ -274,6 +294,7 @@ impl NodeObs {
                 energy_joules: node.telemetry.energy_joules,
                 energy_boot_count: node.telemetry.energy_boot_count,
                 module_class: node.telemetry.module_class,
+                module_id_raw: node.telemetry.module_id_raw,
                 power_limit: node.telemetry.power_limit,
                 retry_count: node.telemetry.retry_count,
             },

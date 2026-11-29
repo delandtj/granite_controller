@@ -172,6 +172,19 @@ fn the_plane_shows_up_as_nodes_one_to_four() {
     // Both axes are known: the rail is up and the hosts are dark.
     assert_eq!(rig.power(1), PowerState::On);
     assert_eq!(rig.host(1), HostState::Off);
+    // The module's ID travels as the plane's class *and* as the counts
+    // its ADC read, with the plane's verdict beside them: a bench
+    // checking a module against the ID table's window needs the counts
+    // (ADR 0002 decision 7e).
+    let node = rig.core.observed.node(1).expect("node 1");
+    assert_eq!(
+        node.telemetry.module_id_raw,
+        plane_logic::drivers::idadc::table_counts(22_000),
+        "the raw ID counts of the scenario's PM-19V-250W"
+    );
+    assert!(node.telemetry.module_class > 0, "and a class the table knows");
+    assert!(!node.id_fault, "so no ID fault");
+
     // And every node reported its state once.
     let states = rig.state_events();
     assert!(
