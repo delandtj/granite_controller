@@ -1893,6 +1893,14 @@ impl PlaneClient {
         self.intent.nodes()
     }
 
+    /// Take one node out of the intended-OFF set without a plane job:
+    /// for a rail-on verb on a node whose plane or slot is not there,
+    /// which can reach no plane but still says "I want this rail". True
+    /// when the node was in the set.
+    pub fn forget_intended_off(&mut self, node: NodeId) -> bool {
+        self.intent.remove(node)
+    }
+
     /// Put back a persisted intended-OFF set, at boot.
     pub fn load_intended_off(&mut self, nodes: &[NodeId]) {
         self.intent.load(nodes);

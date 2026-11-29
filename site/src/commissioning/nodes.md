@@ -72,17 +72,17 @@ To move a plane, for example from 0x37 (nodes 57-64) to 0x30 (nodes
 4. Write the settings under the new ids and leave out the old entries
    (`PUT /api/v1/config/nodes` replaces the whole list, see
    [Per node](#per-node)).
-Skip step 4 and the old entries come back to life when a plane is
-strapped to the old address again: its nodes get the old names and
-boot policies.
+5. Take the old ids out of the intended-off memory: send `power_on` to
+   each old id that was off. With no plane there, the controller
+   answers `cleared` and nothing goes to a plane (controller firmware
+   from master after 2026-11-29; older firmware refuses it with "node
+   58 is on plane 7 which is not present"). An old id that was not in
+   the memory gets that refusal as before.
 
-The old ids stay in the intended-off memory: the controller refuses
-every node verb for a plane that is not there ("node 58 is on plane 7
-which is not present"), so they cannot be taken out while the plane is
-away. They do nothing until a plane is strapped to the old address
-again. If one is, switch those nodes on once (`power_on`) after it is
-found: that takes them out of the memory. Until then, they are cut
-again after that plane's next power loss.
+Skip steps 4 and 5 and the old entries come back to life when a plane
+is strapped to the old address again: its nodes get the old names and
+boot policies, and the ones still in the intended-off memory are cut
+after that plane's next power loss.
 
 ## Verify every plane and node first
 

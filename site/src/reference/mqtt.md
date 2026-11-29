@@ -231,7 +231,9 @@ acked at once. The exceptions:
 `rail cut, no shutdown` (a hard cut, with `"hard_cut":true`), `ok`,
 `staged`, `saved`, `confirmed`, `reverted`, `accepted` (`probe_scan`
 and the switch verbs), `rebooting` (for `reboot` and `factory_reset`),
-`verified, rebooting into the new image` (`ota`). A plane job's ack also
+`verified, rebooting into the new image` (`ota`), `cleared` (a rail-on
+verb for a node that is not there but was still in the intended-off
+memory: it is taken out, nothing goes to a plane). A plane job's ack also
 carries `"rail_cut":true` when the controller cut the rail itself to
 finish an `off` or a `force_off`. `error` values for a plane job:
 `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`,

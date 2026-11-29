@@ -304,7 +304,11 @@ failed for want of a host still counts - so the controller never
 fights an operator who powered a node on. If a node keeps losing its
 rail some seconds after you switch it on, look for
 `intended_off_reapplied` in the events; any of those verbs takes it
-out of the set for good. A power loss is also a plane boot, so the boot
+out of the set for good. That works for a node whose plane is not
+there too (a plane moved to another address): `on`, `power_on`,
+`cycle` or `clear_latch` on it answers `cleared` and takes it out,
+where any other verb is refused (controller firmware from master
+after 2026-11-29). A power loss is also a plane boot, so the boot
 policies of that plane's nodes run as well - that is how a frame comes
 back by itself after the site power returns, even when the controller
 lost its own power with it - but they run **only** for the nodes that

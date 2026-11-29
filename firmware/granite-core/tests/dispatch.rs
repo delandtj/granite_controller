@@ -193,6 +193,37 @@ fn an_absent_node_fails_at_once() {
     assert!(!nonsense.ok);
 }
 
+/// A plane moved to another address leaves its old node ids in the
+/// intended-off set. A rail-on verb for such an id cannot reach a
+/// plane, but it takes the id out of the set and says so; every other
+/// verb, and a rail-on verb for an id not in the set, is still refused.
+#[test]
+fn a_rail_on_verb_clears_an_absent_node_from_the_intended_off_set() {
+    let mut h = Harness::new();
+    // Nodes 58 and 59 are on plane 7, which does not answer.
+    h.plane.load_intended_off(&[58, 59]);
+    let _ = h.plane.take_intent_dirty();
+
+    let off = h.verb(CommandKind::PowerOff, Target::Node(58));
+    assert!(!off.ok, "a rail-off verb is refused as before");
+    assert_eq!(h.plane.intended_off(), &[58, 59]);
+
+    let cleared = h.verb(CommandKind::PowerOn, Target::Node(58));
+    assert!(cleared.ok, "{:?}", cleared.error);
+    assert_eq!(cleared.result.as_deref(), Some("cleared"));
+    assert!(cleared.job.is_none(), "nothing goes to a plane");
+    assert_eq!(h.plane.intended_off(), &[59]);
+    assert!(h.plane.take_intent_dirty(), "the firmware stores the change");
+
+    let again = h.verb(CommandKind::PowerOn, Target::Node(58));
+    assert!(!again.ok, "not in the set any more: the usual refusal");
+    assert!(again.error.unwrap().contains("plane 7"));
+
+    let on = h.verb(CommandKind::On, Target::Node(59));
+    assert!(on.ok, "{:?}", on.error);
+    assert!(h.plane.intended_off().is_empty());
+}
+
 #[test]
 fn a_job_is_remembered_so_the_ack_finds_its_command() {
     let mut h = Harness::new();

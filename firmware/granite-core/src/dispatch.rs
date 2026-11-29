@@ -506,6 +506,9 @@ fn done(reply: Reply, effects: Vec<SideEffect>) -> Dispatched {
 
 /// Check the target, submit the plane jobs, answer `accepted`.
 fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
+    if let Some(reply) = clear_absent_intent(cmd, ctx) {
+        return done(reply, Vec::new());
+    }
     let plane_jobs = match plane_jobs(cmd, ctx) {
         Ok(jobs) => jobs,
         Err(e) => return done(Reply::err(&cmd.id, e), Vec::new()),
@@ -530,6 +533,33 @@ fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
         jobs,
         effects: Vec::new(),
     }
+}
+
+/// A rail-on verb for a node that is not there, while that node is
+/// still in the intended-off set: take it out and answer `cleared`.
+///
+/// The verb cannot reach a plane (an absent node is refused at once),
+/// but what it asks for - "this rail may come up" - is exactly what
+/// taking the node out of the set records. Without this, a plane moved
+/// to another address leaves its old node ids in the set for good, to
+/// be cut after the next power loss of whatever plane is strapped there
+/// later (site book, "Changing a plane's address"). A node that is not
+/// in the set gets the usual refusal, so nothing else changes.
+fn clear_absent_intent(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Option<Reply> {
+    let Target::Node(node) = cmd.target else {
+        return None;
+    };
+    if !matches!(
+        cmd.action,
+        CommandKind::On | CommandKind::PowerOn | CommandKind::Cycle | CommandKind::ClearLatch
+    ) {
+        return None;
+    }
+    check_present(node, ctx).err()?;
+    if !ctx.plane.forget_intended_off(node) {
+        return None;
+    }
+    Some(Reply::ok(&cmd.id, "cleared"))
 }
 
 /// The plane commands a verb and a target become, or why they cannot.

@@ -164,7 +164,7 @@ characters at most) is answered on that id with
 
 | Command | Ack is published | `result` on success |
 |---|---|---|
-| Node, unit and plane verbs (section 5) | when the plane reports the result; refusals (absent node, bad target) at once | `done` |
+| Node, unit and plane verbs (section 5) | when the plane reports the result; refusals (absent node, bad target) at once | `done`; `cleared` at once for `on`, `power_on`, `cycle` or `clear_latch` on an absent node that was in the intended-off set (taken out of it, no plane job) |
 | `on_all` with nothing left to start | at once | `done` |
 | `rule_ack`, `config_get`, `config_set`, `config_confirm`, `config_revert`, `plane_log` | at once | `ok`, `saved` / `staged`, `confirmed`, `reverted` |
 | `reboot`, `factory_reset` | at once, before the restart | `rebooting` |
