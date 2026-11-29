@@ -229,7 +229,12 @@ impl Plane {
             self.next_id_poll_ms = self.now_ms;
         }
 
-        // Rail transitions are events in their own right.
+        // Rail transitions are events in their own right, and this is
+        // the only place that raises them: `slot_on` and `slot_off` are
+        // the rail's edge, whatever moved it - a CTRL 0x40 enable, a
+        // sequence's cut, a retry limit, an OV latch or the bus itself.
+        // A command raises nothing of its own; its result travels in
+        // STATUS 0x16 (ADR 0002 decision 8).
         if was.contains(SlotStatus::PGD) != pgd {
             let kind = if pgd {
                 EventKind::SlotOn

@@ -926,6 +926,15 @@ impl Plane {
     }
 
     /// CTRL 0x40 enable / disable.
+    ///
+    /// The write raises no event of its own. `slot_on` and `slot_off`
+    /// are what their names say - "a slot's rail came on / went off",
+    /// granite-proto event 1 and 2 - and that is a rail edge, which the
+    /// poll raises when PGD moves (see `poll_slot`). A command echo
+    /// here said it a second time for every cut that worked, and said
+    /// it at all for a cut of a slot that was already off; what the
+    /// write did is the command's own result in STATUS 0x16, and the
+    /// log line below.
     pub(crate) fn cmd_enable<D: Devices>(&mut self, dev: &mut D, slot: u8, on: bool) -> ResultCode {
         if let Some(code) = self.slot_guard(slot) {
             return code;
@@ -940,14 +949,6 @@ impl Plane {
             level::INFO,
             if on { "slot on" } else { "slot off" },
             Some(slot as u32),
-        );
-        self.raise(
-            EventTarget::Slot(slot),
-            if on {
-                EventKind::SlotOn
-            } else {
-                EventKind::SlotOff
-            },
         );
         ResultCode::Ok
     }

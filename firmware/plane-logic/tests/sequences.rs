@@ -139,7 +139,6 @@ fn enable_drives_off_and_records_it() {
     );
     assert!(asserted(&mut sim, 3, Out::Off));
     assert!(sim.plane.intended().off(3));
-    assert!(sim.saw(EventKind::SlotOff));
     sim.advance(200);
     assert!(
         !sim.plane
@@ -148,6 +147,10 @@ fn enable_drives_off_and_records_it() {
             .status
             .contains(SlotStatus::ENABLED | SlotStatus::PGD)
     );
+    // The rail went down, and that edge is the event. The write itself
+    // raises nothing: `slot_off` says the rail went off, and a cut of a
+    // slot that is already off is no such thing.
+    assert!(sim.saw(EventKind::SlotOff));
 
     assert_eq!(
         sim.ctrl_now(2, &[Command::Enable { slot: 3, on: true }]),
@@ -156,6 +159,46 @@ fn enable_drives_off_and_records_it() {
     assert!(!asserted(&mut sim, 3, Out::Off));
     sim.advance(200);
     assert!(sim.plane.slot(3).unwrap().status.contains(SlotStatus::PGD));
+    assert!(sim.saw(EventKind::SlotOn));
+}
+
+/// Bench, 2026-11-29: a commanded cut raised `slot_off` twice - the
+/// write echoed it and the rail's edge raised it again a cycle later -
+/// and a cut of a slot that was already off raised it anyway. Event 1
+/// and 2 are the rail's edges and nothing else.
+#[test]
+fn a_rail_edge_is_one_event_and_a_cut_that_changes_nothing_is_none() {
+    let mut sim = settled();
+    // One cut of a slot that is up: one `slot_off`, when the rail goes.
+    assert_eq!(
+        sim.ctrl_now(1, &[Command::Enable { slot: 3, on: false }]),
+        ResultCode::Ok
+    );
+    sim.advance(400);
+    assert_eq!(
+        sim.events()
+            .iter()
+            .filter(|e| e.kind == EventKind::SlotOff
+                && e.target == granite_proto::EventTarget::Slot(3))
+            .count(),
+        1,
+        "one rail edge, one event: {:?}",
+        sim.events()
+    );
+
+    // And a second cut of the same slot, now off, raises nothing: the
+    // rail did not move.
+    sim.ev_ack(sim.plane.events().next_seq().wrapping_sub(1));
+    assert_eq!(
+        sim.ctrl_now(2, &[Command::Enable { slot: 3, on: false }]),
+        ResultCode::Ok
+    );
+    sim.advance(400);
+    assert!(
+        !sim.saw(EventKind::SlotOff),
+        "a cut of a slot that was already off raised an event: {:?}",
+        sim.events()
+    );
 }
 
 #[test]

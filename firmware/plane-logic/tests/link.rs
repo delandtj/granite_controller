@@ -358,6 +358,9 @@ fn an_overflowing_ring_keeps_a_lost_count() {
 fn an_event_names_its_target() {
     let mut sim = settled(1);
     sim.ctrl_now(1, &[Command::Enable { slot: 1, on: false }]);
+    // The rail takes a poll cycle to drop, and its edge is what raises
+    // `slot_off`; the write itself raises nothing.
+    sim.advance(200);
     let slot_off = sim
         .events()
         .into_iter()

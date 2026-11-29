@@ -444,7 +444,10 @@ fn an_event_goes_out_at_once_and_once_a_second_until_acknowledged() {
     assert!(can.sent.is_empty());
 
     // The first event is announced on the next poll, not a second later.
+    // The cut raises it when the rail actually drops, a poll cycle after
+    // the write: `slot_off` is the rail's edge, not a command echo.
     sim.ctrl_now(1, &[Command::Enable { slot: 0, on: false }]);
+    sim.advance(200);
     assert!(sim.plane.event_pending());
     link.poll(10_000, &mut sim.plane, &mut can);
     assert_eq!(can.sent_under(event()).len(), 1);
@@ -485,6 +488,8 @@ fn an_event_goes_out_at_once_and_once_a_second_until_acknowledged() {
 
     // A new event starts the schedule over, at once again.
     sim.ctrl_now(2, &[Command::Enable { slot: 1, on: false }]);
+    sim.advance(200);
+    assert!(sim.plane.event_pending());
     link.poll(20_000, &mut sim.plane, &mut can);
     assert_eq!(can.sent_under(event()).len(), before + 1);
 }
@@ -493,6 +498,9 @@ fn an_event_goes_out_at_once_and_once_a_second_until_acknowledged() {
 fn a_full_transmit_fifo_is_counted_and_retried() {
     let (mut sim, mut link, mut can) = harness(1);
     sim.ctrl_now(1, &[Command::Enable { slot: 0, on: false }]);
+    // One poll cycle for the rail to drop, which is what raises the
+    // event (`slot_off` is the rail's edge).
+    sim.advance(200);
     assert!(sim.plane.event_pending());
 
     can.room = Some(0);
