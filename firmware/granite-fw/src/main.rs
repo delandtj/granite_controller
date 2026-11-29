@@ -895,8 +895,11 @@ fn dispatcher<L: PlaneLink>(
             // when the policies run, so a restore from NVS or a slot
             // report that was still on its way cannot be missed.
             let run = boot_policies.due(now, &snapshot, &cfg.nodes, plane.intended_off());
+            // Warn, not info: a node that stays dark against its boot
+            // policy is something an operator (or the anomaly detection
+            // reading the `log` topic at the default `warn`) should see.
             for (node, policy) in &run.skipped {
-                log::info!("boot policy {policy} skipped, node {node} intended off");
+                log::warn!("boot policy {policy} skipped, node {node} intended off");
             }
             for (node, policy) in run.apply {
                 let action = match policy {

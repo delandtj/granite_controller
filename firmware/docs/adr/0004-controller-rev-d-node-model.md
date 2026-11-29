@@ -1053,8 +1053,11 @@ call. So the order in which the controller reads the set back from NVS,
 the plane reports its slots and the three-second settle time runs out
 cannot change the answer.
 
-A skipped policy leaves a log line and nothing else - no job, no ack, no
-event, no wire change: `boot policy on skipped, node 58 intended off`.
+A skipped policy leaves a warning in the log and nothing else - no job,
+no ack, no event, no wire change: `boot policy on skipped, node 58
+intended off`. Warn rather than info: the `log` topic publishes `warn`
+and above by default, and a node kept dark against its policy is what
+an operator, and later anomaly detection, should see (user, 2026-11-29).
 That is deliberately quiet; an operator who wants the node back says so
 with `on`, which takes it out of the set in the normal way.
 

@@ -339,7 +339,7 @@ everything that would bring the rail back on its own:
 - the **boot policies do not run** for those nodes - `boot_policy = on`
   does not undo your `power_off`, and `off` is skipped too because the
   re-apply is already holding that rail down. The log says
-  `boot policy on skipped, node 58 intended off`, once per plane boot
+  `boot policy on skipped, node 58 intended off` (a warning), once per plane boot
   (controller firmware from master after 2026-11-29).
 
 Any verb that asks for the rail - `on`, `on_all`, `power_on`, `cycle`,

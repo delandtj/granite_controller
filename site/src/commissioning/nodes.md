@@ -158,7 +158,7 @@ A node you have switched off by hand is skipped as well, whatever its
 policy says: the controller remembers every node it last commanded
 rail-off (`off` that had to cut, `force_off`, `power_off`) and that
 memory outlives a power loss, so a node you cut stays cut. The log says
-so once per boot: `boot policy on skipped, node 58 intended off`. Give
+so once per boot, as a warning (shown at the default `sys.log_level`): `boot policy on skipped, node 58 intended off`. Give
 the node `on` (or `power_on`) when you want it back - that is also what
 clears the memory. See
 [Nodes that stay off](../operation/nodes.md#nodes-that-stay-off).

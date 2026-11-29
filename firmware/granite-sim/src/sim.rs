@@ -208,7 +208,7 @@ impl SimCore {
         );
         for (node, policy) in &run.skipped {
             self.logs.push((
-                "info",
+                "warn",
                 String::from("boot"),
                 format!("boot policy {policy} skipped, node {node} intended off"),
             ));
