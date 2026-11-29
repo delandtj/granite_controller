@@ -14,6 +14,28 @@ docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
 
+## 2026-11-29: site review, empty-slot guard, force_off intent (not flashed)
+
+- site/ (installer and operator book) reviewed against code, sources and
+  ADRs (120 findings) and rewritten (13f5021). Controller power from the
+  cores is marked open in the book: the core's isolated 12 V is designed
+  for ~100 mA (1.2 W), the controller needs ~0.2 A. To decide.
+- Plane: ADR 0002 decision 7e (7962ff1). A slot whose module ID reads
+  open or outside the ID table (+/-200 counts around each entry) is
+  refused on (`not_present`) and, if running, cut after 3 successful bad
+  reads (~1.1 s worst case); event `slot_id_fault`, SLOT bit 10.
+  Plane-fd image now 53.9 KB (was 53.5; both over the 52 KB slot a
+  bootloader would need, which only matters if one is ever added).
+- Controller: a `force_off` that cut the rail stays intended off even
+  when it ended `failed` (2478ddd); failed acks carry `rail_cut` /
+  `hard_cut`; Modbus map lists fault bits 8 / 9 (9efc452).
+- [ ] Flash the bench core over the pogo, then check `module_id_raw` on
+  all four slots against the windows before trusting it with running
+  nodes (unit 0 slot A had an empty ID read low on 2026-11-25).
+- [ ] OTA the bench controller-fd (granite-fw builds, clippy clean).
+- [ ] Open: surface ID_FAULT as a node field (MQTT / Modbus); today only
+  the event and the raw count show it.
+
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
 Two systemd user units, both marked temporary in their unit files. Linger
