@@ -285,7 +285,7 @@ planes report. `what` is one of:
 | `config_pushed`, `config_refused` | controller | The plane config was written, or the plane did not take it. |
 | `update_confirmed`, `update_failed` | controller | A plane firmware update ended. |
 | `intended_off_reapplied` | controller | After a plane power loss, these nodes (`detail`, comma-separated ids) were commanded off again. |
-| `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed`, `slot_id_fault` | plane, per node | What the slot did. `slot_id_fault`: the module ID read open, shorted or out of the ID table, so the plane cut the slot and will not switch it on again until a module answers. |
+| `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed`, `slot_id_fault` | plane, per node | What the slot did. `slot_on` and `slot_off` are the rail's own edge, whatever moved it, and come once per edge: a command that changes nothing is silent, and a slot commanded on whose module never powers good never reports `slot_on` (plane firmware from master after 2026-11-29; before that every rail command echoed one of them as well). `slot_id_fault`: the module ID read open, shorted or out of the ID table, so the plane cut the slot and will not switch it on again until a module answers. |
 | `unit_present`, `unit_lost`, `unit_reset_seen`, `unit_hot_swap_latched_off` | plane, per unit | What a unit board did. `unit_hot_swap_latched_off` is the plane holding a faulted unit off, once per fault. |
 | `plane_boot`, `config_stored`, `update_state_changed`, `image_confirmed`, `rolled_back` | plane | What the plane itself did. |
 

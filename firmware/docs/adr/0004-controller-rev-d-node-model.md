@@ -283,7 +283,9 @@ loss takes the boot counter with it (the plane comes back at 1) and the
 flag stays up until a reset that keeps VDD, so neither the count nor the
 flag's edge can say whether a loss has been answered. While the flag is
 up, every node the controller last commanded rail-off whose slot reports
-itself enabled again is commanded off, at most once per slot report.
+itself enabled again is commanded off, at most once per slot report and
+never on a report that crosses the end of a job on that node ("The
+re-apply does not answer its own cut", 2026-11-29).
 That is self-limiting, and a verb that wants the rail up takes the node
 out of the set, so an operator who powers a node on is never fought
 over. The boot policies of decision 2 are not such a verb: they skip
@@ -982,6 +984,36 @@ marked stale, plus the `ReadPlaneLog` effect. granite-sim
 (`node_model.rs`): a line the plane writes after the client's last read
 is in the *first* reply, and a plane that drops the transaction answers
 with the cache and `"stale": true`.
+
+### The re-apply does not answer its own cut (2026-11-29)
+Implemented 2026-11-29. This refines "at most once per slot report" in
+the expert answer above; the rule is unchanged, the trigger is sharper.
+
+**What was wrong.** Bench, same session as the power cycle below: three
+nodes took **six** `power_off` jobs and three `intended_off_reapplied`
+events, and later, with the plane still flagging the loss, every
+operator `power_off` was followed about a second later by a `power_off`
+of the controller's own (`job-12`, `job-15`, `job-16` behind
+`poff-58`, `poff-59`, `poff-60`). The slot was already off both times.
+
+**Why.** The trigger is a slot report that says the rail is up on a
+node the controller wants off. A report composed while a rail-off job
+was running says exactly that - the rail *was* up - and it is applied
+after that job's result, so `has_job_for` no longer held the re-apply
+off and the client answered its own cut.
+
+**The rule.** A slot report only triggers a re-apply when it was taken
+at least `REAPPLY_SETTLE_MS` (500 ms, one plane cycle plus margin)
+after the end of the last job on that node, on top of the two checks
+that were already there (a report newer than the last attempt, and no
+job in flight). It holds for any verb, not only a rail-off one: the
+report that crosses a job's end says nothing about the state that job
+left behind, and a verb that wanted the rail up has taken the node out
+of the set anyway.
+
+**Tests.** granite-sim (`plane_client.rs`): with the plane flagging the
+loss, an operator `power_off` is one job and one cut, with no
+`intended_off_reapplied` behind it.
 
 ### Boot policy and the intended-OFF set (2026-11-29)
 Decided by the user and implemented 2026-11-29, as described here. This

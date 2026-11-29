@@ -861,7 +861,9 @@ shown as `null` are present with a null value; fields marked
 `boot N, reset cause C[, intended state lost]`), `address_collision`,
 `events_lost`, `config_pushed`, `config_refused`, `update_confirmed`,
 `update_failed`, `intended_off_reapplied` (detail: the node ids); from
-the plane `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`,
+the plane `slot_on`, `slot_off` (the rail's own edge, once per edge,
+whatever moved it: a command that changes nothing raises neither, and
+plane ADR 0002 decision 8 says why), `pgd_lost`, `ov_latched`,
 `power_limit_trip`, `retry_limit_reached`, `led_changed`,
 `sequence_done`, `sequence_failed`, `slot_id_fault` (the slot's module
 ID read open, shorted or out of the ID table and the plane cut the slot;

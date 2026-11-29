@@ -198,7 +198,11 @@ firmware from master after 2026-11-26).
 
 The re-apply runs on every slot report for as long as the plane flags
 the loss, and the flag stays up until the plane is reset with its
-supply kept (a `plane_reboot` clears it). If a node keeps going dark
+supply kept (a `plane_reboot` clears it). It skips a node for half a
+second after any job on it ends, so it does not answer a cut you (or it)
+just commanded with another one: before 2026-11-29 a `power_off` on a
+plane that flagged the loss was followed a second later by a second
+`power_off` job of the controller's own, on a slot that was already off. If a node keeps going dark
 some seconds after it comes up, look for `intended_off_reapplied` naming it, and
 switch it on with `on`, `power_on`, `cycle` or `clear_latch`: any of
 them takes it out of the list, whatever its outcome. See

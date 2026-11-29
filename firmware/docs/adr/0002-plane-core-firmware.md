@@ -546,6 +546,16 @@ Two things in the hardware shape the firmware more than the ADRs say:
    what was read; an overflow leaves one overflow event. The plane
    does nothing when the controller goes away: intended state stays.
    Slot index on the wire: 2 x (unit - 1) + (A = 0, B = 1), 0-7.
+   - **An event is a state edge, not a command echo** (2026-11-29).
+     `slot_on` and `slot_off` (events 1 and 2) are the slot rail's own
+     edge, raised once, in one place: the poll cycle that sees PGD
+     move, whatever moved it - a CTRL 0x40 enable, a sequence's cut, a
+     retry limit, an OV latch or the bus itself. A control write raises
+     nothing of its own; what it did is its result in STATUS 0x16 and
+     the line it writes in the log ring. Until 2026-11-29 `cmd_enable`
+     echoed one of them per write as well, so a cut that worked was
+     reported twice and a cut of a slot that was already off was
+     reported anyway (bench, 48 V power cycle).
 
 9. **Firmware update over the link.**
    - Transfer: FW_BEGIN (size, CRC-32, version) erases DFU, FW_DATA
