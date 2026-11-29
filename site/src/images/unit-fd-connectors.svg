@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 648" width="852" height="648" font-family="sans-serif" font-size="13">
+<title>unit-fd, top view</title><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#5b5b5b" stroke-width="1.2"/></pattern></defs>
+<rect width="100%" height="100%" rx="8" fill="#f6f5ef"/>
+<rect x="190.0" y="95.0" width="471.6" height="432.6" rx="6.0" fill="#2e6b45" stroke="#173a25" stroke-width="2"/>
+<circle cx="214.3" cy="503.3" r="9.6" fill="#f6f5ef" stroke="#173a25" stroke-width="1.5"/>
+<circle cx="640.3" cy="506.3" r="9.6" fill="#f6f5ef" stroke="#173a25" stroke-width="1.5"/>
+<circle cx="214.3" cy="119.3" r="9.6" fill="#f6f5ef" stroke="#173a25" stroke-width="1.5"/>
+<circle cx="642.1" cy="245.3" r="9.6" fill="#f6f5ef" stroke="#173a25" stroke-width="1.5"/>
+<rect x="151.1" y="264.5" width="89.5" height="52.0" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2" stroke-dasharray="5 3" fill-opacity="0.55"/>
+<circle cx="229.8" cy="275.3" r="3.2" fill="#c0392b"/>
+<rect x="151.1" y="339.5" width="89.5" height="113.0" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2" stroke-dasharray="5 3" fill-opacity="0.55"/>
+<circle cx="229.8" cy="350.3" r="3.2" fill="#c0392b"/>
+<rect x="203.5" y="173.6" width="36.8" height="36.8" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="214.3" cy="199.7" r="3.2" fill="#c0392b"/>
+<rect x="545.6" y="93.0" width="99.3" height="116.7" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="573.7" cy="194.3" r="3.2" fill="#c0392b"/>
+<rect x="599.2" y="264.6" width="89.4" height="51.9" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2" stroke-dasharray="5 3" fill-opacity="0.55"/>
+<circle cx="609.9" cy="275.3" r="3.2" fill="#c0392b"/>
+<rect x="599.2" y="339.6" width="89.4" height="113.1" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2" stroke-dasharray="5 3" fill-opacity="0.55"/>
+<circle cx="609.9" cy="350.3" r="3.2" fill="#c0392b"/>
+<rect x="352.1" y="336.0" width="28.6" height="39.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="374.0" cy="343.9" r="3.2" fill="#c0392b"/>
+<text x="366.4" y="330.0" text-anchor="middle" fill="#1d1d1d">J3 AUX</text>
+<rect x="502.1" y="336.0" width="28.6" height="39.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="524.0" cy="343.9" r="3.2" fill="#c0392b"/>
+<text x="516.4" y="330.0" text-anchor="middle" fill="#1d1d1d">J53 AUX</text>
+<rect x="345.8" y="104.1" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="262.5" y="104.1" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="262.5" y="412.5" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="345.8" y="412.5" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="495.9" y="104.1" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="412.5" y="104.1" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="412.5" y="412.5" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="495.9" y="412.5" width="42.3" height="42.3" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<rect x="251.8" y="487.0" width="57.1" height="38.7" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="269.0" cy="495.2" r="3.2" fill="#c0392b"/>
+<rect x="319.1" y="461.7" width="66.3" height="67.5" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="337.3" cy="496.1" r="3.2" fill="#c0392b"/>
+<rect x="401.8" y="487.0" width="57.1" height="38.7" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="419.0" cy="495.2" r="3.2" fill="#c0392b"/>
+<rect x="469.1" y="461.7" width="66.3" height="67.5" rx="2" fill="#e4e2da" stroke="#333" stroke-width="1.2"/>
+<circle cx="487.3" cy="496.1" r="3.2" fill="#c0392b"/>
+<rect x="262.5" y="104.1" width="125.7" height="350.7" fill="none" stroke="#f6f5ef" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="325.3" y="253.5" text-anchor="middle" fill="#f6f5ef" font-weight="bold">slot A module</text>
+<rect x="412.5" y="104.1" width="125.7" height="350.7" fill="none" stroke="#f6f5ef" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="475.3" y="253.5" text-anchor="middle" fill="#f6f5ef" font-weight="bold">slot B module</text>
+<path d="M280.3,525.6 L280.3,537.6 L244.3,537.6 L244.3,545.6" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="244.3" y="557.6" text-anchor="middle" fill="#1d1d1d" font-weight="bold">J2</text>
+<text x="244.3" y="572.6" text-anchor="middle" fill="#5b5b5b">front panel A</text>
+<path d="M352.3,529.2 L352.3,537.6 L342.3,537.6 L342.3,545.6" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="342.3" y="557.6" text-anchor="middle" fill="#1d1d1d" font-weight="bold">J1</text>
+<text x="342.3" y="572.6" text-anchor="middle" fill="#5b5b5b">node A 19 V</text>
+<path d="M430.3,525.6 L430.3,537.6 L440.3,537.6 L440.3,545.6" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="440.3" y="557.6" text-anchor="middle" fill="#1d1d1d" font-weight="bold">J52</text>
+<text x="440.3" y="572.6" text-anchor="middle" fill="#5b5b5b">front panel B</text>
+<path d="M502.3,529.2 L502.3,537.6 L538.3,537.6 L538.3,545.6" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="538.3" y="557.6" text-anchor="middle" fill="#1d1d1d" font-weight="bold">J51</text>
+<text x="538.3" y="572.6" text-anchor="middle" fill="#5b5b5b">node B 19 V</text>
+<path d="M203.5,192.0 L154.0,192.0 L138.0,192.0" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="130.0" y="188.0" text-anchor="end" fill="#1d1d1d" font-weight="bold">JP301 TERM</text>
+<text x="130.0" y="203.0" text-anchor="end" fill="#5b5b5b">caps on the last unit</text>
+<path d="M151.1,290.5 L154.0,290.5 L138.0,290.5" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="130.0" y="286.5" text-anchor="end" fill="#1d1d1d" font-weight="bold">J303 LINK IN</text>
+<text x="130.0" y="301.5" text-anchor="end" fill="#5b5b5b">bottom side, 2x3</text>
+<path d="M151.1,396.0 L154.0,396.0 L138.0,396.0" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="130.0" y="377.0" text-anchor="end" fill="#1d1d1d" font-weight="bold">J301 CHAIN IN</text>
+<text x="130.0" y="392.0" text-anchor="end" fill="#5b5b5b">from the core or the</text>
+<text x="130.0" y="407.0" text-anchor="end" fill="#5b5b5b">previous unit</text>
+<text x="130.0" y="422.0" text-anchor="end" fill="#5b5b5b">bottom side, 2x7</text>
+<path d="M645.0,151.4 L697.6,151.4 L713.6,151.4" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="721.6" y="147.4" text-anchor="start" fill="#1d1d1d" font-weight="bold">J201 48 V in</text>
+<text x="721.6" y="162.4" text-anchor="start" fill="#5b5b5b">XT60, pin 1 = -</text>
+<path d="M688.6,290.6 L697.6,290.6 L713.6,290.6" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="721.6" y="286.6" text-anchor="start" fill="#1d1d1d" font-weight="bold">J304 LINK OUT</text>
+<text x="721.6" y="301.6" text-anchor="start" fill="#5b5b5b">bottom side, 2x3</text>
+<path d="M688.6,396.2 L697.6,396.2 L713.6,396.2" fill="none" stroke="#5b5b5b" stroke-width="1"/>
+<text x="721.6" y="384.7" text-anchor="start" fill="#1d1d1d" font-weight="bold">J302 CHAIN OUT</text>
+<text x="721.6" y="399.7" text-anchor="start" fill="#5b5b5b">to the next unit</text>
+<text x="721.6" y="414.7" text-anchor="start" fill="#5b5b5b">bottom side, 2x7</text>
+<circle cx="176.0" cy="625.6" r="3.2" fill="#c0392b"/>
+<text x="186.0" y="629.6" fill="#5b5b5b">pin 1; dashed: bottom side. unit-fd, top view, to scale, from the PCB file.</text>
+</svg>

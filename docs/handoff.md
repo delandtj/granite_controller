@@ -26,7 +26,8 @@ production prints are with the contact.**
 - site/ (installer and operator book) reviewed against code, sources and
   ADRs (120 findings) and rewritten (13f5021). Controller power from the
   cores is marked open in the book: the core's isolated 12 V is designed
-  for ~100 mA (1.2 W), the controller needs ~0.2 A. To decide.
+  for ~100 mA (1.2 W), the controller needs ~0.2 A. Settled by the user
+  the same day: the controller is fed through the first core (book updated).
 - Plane: ADR 0002 decision 7e (7962ff1). A slot whose module ID reads
   open or outside the ID table (+/-200 counts around each entry) is
   refused on (`not_present`) and, if running, cut after 3 successful bad
@@ -95,7 +96,7 @@ production prints are with the contact.**
   by hand (7396eb4). It is not in the hero-bundles marketplace, so the
   next /hero-skills-refresh (optout.py) drops that line again: fix
   optout.py to keep it, or find where hero-blueprint still loads from.
-- Book server (`mdbook serve site -p 3000`) was left running for review.
+- Book server (`mdbook serve site -p 3000`) running for review fixes.
 
 ## Bench services on the workstation (temporary, remove when bench work ends)
 

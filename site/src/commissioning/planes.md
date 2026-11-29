@@ -71,7 +71,9 @@ unpowered; the core reads it when it starts. Two planes on the same
 link with the same address answer the same requests under the same
 identifier, and their replies collide; only the switches can fix
 that. Write the address down with the plane's position in the frame;
-you cannot reach SW1 once the tank is sealed.
+you cannot reach SW1 once the tank is sealed. The address also fixes
+the plane's node ids: to change it on a plane already in use, see
+[Changing a plane's address](nodes.md#changing-a-planes-address).
 
 ## 3. Mount the boards
 
@@ -239,7 +241,7 @@ Label the node cables outside the fluid with their node number.
 most, IDC socket at both ends, pin n to pin n, from the controller's
 J15 to the core's J2 (LINK IN). It carries the CAN FD link and the
 12 V line (AUX_12V) that is the controller's only power input in the
-tank; whether the cores can supply it is still open (see
+tank, fed by this first core (see
 [Connections](../planning/connections.md#plane-link-and-power-j15)).
 J15 is keyed; the core's J2 is not, so mark
 pin 1 at that end and check it: a cable turned round there leaves the
@@ -283,7 +285,7 @@ show; the cabling for two planes on one link is not drawn yet.
 
 Then close the branch breaker. On each core the green `3V3` and `12V`
 LEDs light, the `RUN` LED blinks, and the controller lists the plane at
-its address (the controller's power is still open, see
+its address (the controller runs from the first core's 12 V, see
 [Connections](../planning/connections.md#plane-link-and-power-j15)).
 Every unit's input comes up, and every slot with a module switches on
 after its insertion delay (160 ms on FD batch 1 units, about 73 ms on

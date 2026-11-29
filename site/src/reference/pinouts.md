@@ -11,6 +11,8 @@ the bench.
 
 ## Controller (controller-fd)
 
+![controller-fd, top view: connector positions](../images/controller-fd-connectors.svg)
+
 ### Connector list
 
 | Ref | Function | Part | Mate |
@@ -143,6 +145,8 @@ own SPI device, so a fault on J9 cannot block the plane link.
 68.0 x 72.0 mm. In a block it sits off the unit row and reaches unit 1
 over two ribbons (see [Core ribbons](#core-ribbons)).
 
+![core-fd, top view: connector positions](../images/core-fd-connectors.svg)
+
 ### Connector list
 
 | Ref | Function | Part | LCSC |
@@ -188,10 +192,9 @@ The 12 V: an LM5018 Fly-Buck from VIN with a 1:1 coupled inductor
 makes an isolated 12 V, which goes onto AUX_12V through a B5819W
 Schottky diode. Every core on a link does the same. A 13 V TVS caps
 the isolated output when nothing loads it; the green `12V` LED shows
-it. The isolated 12 V is designed for about 100 mA (about 1.2 W); the
-controller draws about 0.2 A at 12 V (about 2 W). **Open**: one core
-cannot carry the controller, and how the controller is powered is not
-decided; until it is, give the controller its own 12 V supply (see
+it. The controller draws about 0.2 A at 12 V (about 2 W) and is fed
+through the first core on its link; the other cores' 12 V on the same
+line is spare (see
 [Connections](../planning/connections.md#plane-link-and-power-j15)).
 
 The CAN FD controller is an MCP2518FD on the MCU's SPI1 (STM32G070,
@@ -279,6 +282,8 @@ The link to the controller is CAN FD (above), not I2C.
 ## Plane unit board (unit-fd)
 
 78.5 x 72.0 mm.
+
+![unit-fd, top view: connector positions](../images/unit-fd-connectors.svg)
 
 ### Connector list
 

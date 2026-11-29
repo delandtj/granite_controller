@@ -24,8 +24,9 @@ Granite is the electronics of an immersion-cooled frame of motherboards
   reports all of it, nodes included, over Ethernet. Its one cable to the
   planes, a 6-way ribbon, carries the link and a 12 V supply line
   (AUX_12V) that the plane cores feed from their isolated side, never
-  from the 48 V bus. Whether a core can carry the controller is still
-  open; see [Connections](planning/connections.md#plane-link-and-power-j15).
+  from the 48 V bus. The first core on the link (the one the ribbon
+  plugs into) powers the controller; see
+  [Connections](planning/connections.md#plane-link-and-power-j15).
 
 From the outside a block needs the 48 V bus (with its breaker outside
 the fluid), an uplink for its node switch and one Ethernet cable for
@@ -73,7 +74,7 @@ link over JST PH cables) was never built and is not covered here.
 |---|---|
 | MCU | ESP32-C6-WROOM-1 (RISC-V), radio off |
 | Network | 10/100 Ethernet, WIZnet W5500, RJ45 magjack |
-| Power | 12 V (AUX_12V) over the plane link ribbon, fed by the isolated side of the plane cores (diode OR-ed on the cores); **open**: one core's isolated 12 V is designed for about 100 mA, the controller needs about 0.2 A, see [Connections](planning/connections.md#plane-link-and-power-j15). USB-C on the bench |
+| Power | 12 V (AUX_12V) over the plane link ribbon, fed by the isolated side of the plane cores (diode OR-ed on the cores), the first core on the link carries it, see [Connections](planning/connections.md#plane-link-and-power-j15). USB-C on the bench |
 | Plane link | J15, keyed 2x3 2.54 mm box header, CAN FD (500 kbit/s, 2 Mbit/s data phase), isolated on each plane core, up to 8 planes (addresses 0x30-0x37) |
 | Probes | 4 x JST PH 3p DS18B20 connectors on one 1-wire bus |
 | Inputs | 4 dry contacts (JST PH 5p), 12 V input sense, board temperature |

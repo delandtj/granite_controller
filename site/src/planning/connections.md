@@ -11,23 +11,15 @@ pinouts are in [Connectors and pinouts](../reference/pinouts.md).
 Connector names are on the silkscreen; the pin legends below are
 printed next to each wire-to-board connector (pin 1 first).
 
-```
-        top edge: RJ45 opening, J4 J5 J6 J7 (probes), USB-C opening
- +-------------------------------------------------------+
- | [Ethernet]   [probes]            [USB]                |
- |              [power]                           J10    |
- |                                              (dry in) |
- |                                [ESP32-C6]      J15   |
- |      J9 (I2C)                  [antenna]    (link,   |
- +-------------------------------------------- B side) -+
-        bottom edge: J9 sensor port, ESP32 antenna
-```
+![controller-fd, top view: connector positions](../images/controller-fd-connectors.svg)
 
 The RJ45 and USB-C openings and the four probe connectors face the top
 edge. The dry-contact inputs J10 and the plane link header J15 are on
 the right-hand short edge; J15 sits on the bottom (B) side of the
 board, its shroud past the edge, so the ribbon leaves in the plane of
-the board. The I2C sensor port J9 is on the bottom long edge.
+the board. The I2C sensor port J9 is on the bottom long edge, and the
+ESP32 module's antenna reaches past the same edge: keep metal (frame,
+cable trays) away from it.
 
 ### Connector summary
 
@@ -55,15 +47,11 @@ SPH-002T-P0.5S (24..30 AWG).
   isolated 12 V through its own diode. The controller draws about
   0.2 A at 12 V (about 2 W).
 
-> **Open: controller power from the plane cores.** Not decided yet.
-> A core's isolated 12 V supply is designed for about 100 mA
-> (about 1.2 W); the controller needs about 0.2 A. One core therefore
-> cannot be counted on to run the controller, and how many it takes,
-> or whether the controller gets a supply of its own, is still to be
-> decided. Until it is, power the controller from its own 12 V supply,
-> isolated from the bus ground (see
-> [Isolation and grounds](#isolation-and-grounds)), and check `vin_v`
-> with USB unplugged before sealing.
+- The controller is fed through the **first core** on its link, the
+  one its ribbon plugs into; that core alone carries it. The other
+  cores' 12 V on AUX_12V is spare: if the first core's supply fails,
+  the next one keeps the controller running. No separate controller
+  supply in the tank. Check `vin_v` with USB unplugged before sealing.
 
 - J15 is keyed; the core's J2 is a bare 2x3 pin header and is not.
   A cable turned round at the core puts AUX_12V on CANH / CANL. Both
@@ -172,6 +160,8 @@ the probe ground to the bus ground anywhere.
 
 ## Plane core board
 
+![core-fd, top view: connector positions](../images/core-fd-connectors.svg)
+
 | Ref | Function | Connector | Pins (pin 1 first) |
 |---|---|---|---|
 | J1 | 48 V input | Amass XT30PW-M, keyed | 1 `-` bus ground, 2 `+` 48 V |
@@ -196,6 +186,8 @@ W_CORELINK, see [Assembling and cabling
 planes](../commissioning/planes.md#5-fit-the-boards-together-and-make-the-core-ribbons)).
 
 ## Plane unit board
+
+![unit-fd, top view: connector positions](../images/unit-fd-connectors.svg)
 
 | Ref | Function | Connector | Pins (pin 1 first) |
 |---|---|---|---|

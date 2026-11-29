@@ -23,12 +23,10 @@ that is much cheaper to find now.
 
 ## Hardware verified
 
-- [ ] Controller runs from its 12 V supply alone, with USB unplugged,
-      and `vin_v` reads about 12 V while it runs. How the controller is
-      powered in the tank is still open (see
-      [Connections](../planning/connections.md#plane-link-and-power-j15));
-      do not seal a controller that relies on the plane cores' 12 V
-      until that is decided.
+- [ ] Controller runs from the first core's 12 V alone (over the link
+      ribbon, USB unplugged), and `vin_v` reads about 12 V while it
+      runs (see
+      [Connections](../planning/connections.md#plane-link-and-power-j15)).
 - [ ] `link` on the console (or the status) shows the CAN link up,
       the error counters near zero and no bus-off.
 - [ ] Link LED on, `net` shows the expected address and mode.

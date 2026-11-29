@@ -43,6 +43,44 @@ chain, is not listed in the state payload. Its settings are kept
 anyway, so a plane that is unplugged for a day comes back with the
 names and policies it had.
 
+## Changing a plane's address
+
+Changing SW1 on a plane that is already in use gives its slots new node
+ids. The controller keeps everything by node id, and nothing follows a
+plane to its new address:
+
+- The node settings (name, boot policy and the rest, see
+  [Per node](#per-node)) stay on the old ids. The new ids start with the
+  defaults: `boot_policy` `leave`, no name.
+- The intended-off memory (the nodes last commanded rail-off, see
+  [Controlling nodes](../operation/nodes.md)) stays on the old ids too.
+  A plane that is switched off to change its address loses its own
+  record of which slots were off, so it comes back with every slot
+  that holds a module **on**, and nothing turns the new ids off again.
+- The old address raises `plane_lost` and drops out of `planes`.
+
+To move a plane, for example from 0x37 (nodes 57-64) to 0x30 (nodes
+1-8):
+
+1. Note the settings and which nodes are off at the old address
+   (`GET /api/v1/config/nodes`, `GET /api/v1/state`).
+2. Switch the plane's core off (its XT30, or the branch breaker), set
+   SW1, switch it on again. The core reads SW1 only when it starts.
+3. Switch off the nodes that should be off, under their new ids
+   (`POST /api/v1/nodes/<id>/power_off`, or `off` for a node with a
+   running host).
+4. Write the settings under the new ids and leave out the old entries
+   (`PUT /api/v1/config/nodes` replaces the whole list, see
+   [Per node](#per-node)).
+5. Take the old ids out of the intended-off memory: send `power_on` to
+   each old id that was off. With no plane there the job ends `absent`,
+   and the id is taken out of the memory all the same.
+
+Skip steps 4 and 5 and the old entries come back to life when a plane
+is strapped to the old address again: its nodes get the old names and
+boot policies, and the ones in the old intended-off memory are cut
+after that plane's next power loss.
+
 ## Verify every plane and node first
 
 Cable the planes, power the frame, and read `GET /api/v1/planes` and
@@ -196,8 +234,8 @@ plugged in later appears on its own.
 
 ## Controller input voltage
 
-The controller is fed 12 V over the link ribbon from the plane cores
-on its link. `vin_trim`
+The controller is fed 12 V over the link ribbon from the first plane
+core on its link. `vin_trim`
 (default 1.0) multiplies the measured input voltage to calibrate out
 resistor tolerance: compare `vin_v` in the state payload with a meter
 and set the ratio.
