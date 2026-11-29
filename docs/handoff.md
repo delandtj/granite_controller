@@ -44,10 +44,14 @@ production prints are with the contact.**
   count 2): 7e guard and the event change live; nodes kept their state
   (57 on, 58-60 off). First attempt failed with JtagGetIdcodeError until
   the pogo was reseated.
-- [ ] Core temperature: plane-fd never read the G070 sensor, so plane
-  `temp_c` shows 0; being implemented (branch feat/core-temperature,
-  plus "no reading" as null end to end). Needs another core flash and
-  controller OTA.
+- [x] Core temperature (3036d75, 960fcb3, 26d5068): plane-fd reads the
+  G070 sensor (TS_CAL1 / TS_CAL2 with VREFINT compensation); no reading
+  is published as `temp_c: null`, not 0. Controller OTA (`valid`) and
+  core flash (boot count 3) 2026-11-29: plane temp_c 29 C, slot sensors
+  22-35 C. plane-fd is now `deny(unsafe_code)` with one allow for the
+  calibration reads. Image 54.7 KB (link-mcp), over the 52 KB slot a
+  bootloader would need (only matters if one is added). The pogo lost
+  contact twice: reseat and hold it flat (a TC2030-CLIP would help).
 - [ ] Check on the next 48 V cycle: 58-60 stay off, no duplicate
   slot_on / slot_off or extra power_off jobs.
 
