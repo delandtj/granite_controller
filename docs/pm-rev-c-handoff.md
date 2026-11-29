@@ -104,6 +104,28 @@ built for it:
    - the table layout for future types: with the +/-200-count window of
      ADR 0002 decision 7e the 0-4095 range has room for about 8-9
      entries, not 6; entries of modules already built cannot move.
+   - entries to reserve now for candidate module types (user,
+     2026-11-29). None needs a different core or unit: on the unit the
+     module's VOUT screw S4 goes straight to the node terminal J1 (net
+     NODE, power/pp-48-fd/tools/sch/blocks/unit.py:314, no parts on it),
+     and everything the plane measures and protects (slot LM5069, INA
+     on the module's input, power limit in W, OV latch) is on the 48 V
+     side. Each module sets its own OV_KILL / PGOOD thresholds behind
+     the aux header. Per type:
+     - **24 V**: no host-side limit (250 W is ~10 A, less than 19 V).
+     - **12 V**: current. 250 W is ~21 A, but J1 (Degson DG128) and the
+       14 AWG pair are planned for 15 A: either ~150-180 W max, or a
+       different node terminal on the unit (a unit change).
+     - **48 V passthrough with protection**: the slot already gives
+       hot-swap, power limit and OV latch (bus OVLO 64.6 V), so the
+       module can be thin: e-fuse / ideal diode, RUN as its switch,
+       OV_KILL, PGOOD, ID. Power bound by the slot FET and its power
+       limit (~250 W from the bus). J1 is labelled 19 V: a 48 V node
+       on it is an installer risk; the controller knows the module type
+       from its ID, so the state / web page must show it clearly.
+     Firmware per new type: one ID table entry (plane; decision 7e's
+     window rule covers it), a name and perhaps a default power limit
+     (controller).
    The controller publishes `module_id_raw` (ADC counts) from the
    2026-11-29 branch on, to check each slot sits inside its window.
 5. **Anything else in the B doc's section 7 (open risks)** to fold in
