@@ -500,6 +500,10 @@ wire_enum! {
         SequenceDone = 8,
         /// A sequence failed.
         SequenceFailed = 9,
+        /// A slot's module ID read open, shorted or outside the ID
+        /// table and the plane cut the slot (plane firmware ADR 0002
+        /// decision 7e, docs/pm-interface.md).
+        SlotIdFault = 10,
         /// A unit appeared.
         UnitPresent = 16,
         /// A unit stopped answering.
@@ -622,7 +626,10 @@ mod tests {
         assert_eq!(Escalate::HoldPwrThenCutRail.value(), 3);
         assert_eq!(PlaneType::Pp48Chained.value(), 2);
         assert_eq!(ImageState::try_from(3), Err(UnknownValue(3)));
-        assert_eq!(EventKind::try_from(10), Err(UnknownValue(10)));
+        // The slot kinds run 1-10 (10 is the ID fault of plane
+        // ADR 0002 decision 7e); 11-15 are free before the unit kinds.
+        assert_eq!(EventKind::SlotIdFault.value(), 10);
+        assert_eq!(EventKind::try_from(11), Err(UnknownValue(11)));
     }
 
     #[test]

@@ -258,6 +258,19 @@ impl Plane {
     }
 
     /// Read both slots' ID ADCs on a selected channel.
+    ///
+    /// The reading is also the slot-fault rule of ADR 0002 decision 7e:
+    /// an ID that is open, shorted or out of the ID table is fed to
+    /// [`crate::id_guard`], which is what refuses the next switch-on and,
+    /// after [`crate::id_guard::BAD_READS_TO_CUT`] such reads in a row,
+    /// has the sequencer cut a slot that is on. A read *error* is not an
+    /// open ID: it is counted as a segment error and leaves the verdict
+    /// and the streak alone, so the streak is over successful reads.
+    ///
+    /// While a streak is being confirmed the ID schedule is pulled
+    /// forward to the next bus cycle, the same way a PG change pulls it
+    /// (ADR 0002 decision 5), so the remaining reads come 50 ms apart
+    /// instead of a second apart.
     pub(crate) fn read_ids<D: Devices>(&mut self, dev: &mut D, ch: usize) {
         for half in 0..2usize {
             let slot = 2 * ch + half;
@@ -266,8 +279,15 @@ impl Plane {
                     self.slots[slot].module_id_raw = counts;
                     self.slots[slot].module_class = crate::drivers::idadc::module_class(counts);
                     let present = !crate::drivers::idadc::is_empty(counts);
-                    self.slots[slot].status =
-                        self.slots[slot].status.set(SlotStatus::PRESENT, present);
+                    self.slot_id[slot].read(crate::drivers::idadc::id_valid(counts));
+                    let fault = self.slot_id[slot].is_fault();
+                    self.slots[slot].status = self.slots[slot]
+                        .status
+                        .set(SlotStatus::PRESENT, present)
+                        .set(SlotStatus::ID_FAULT, fault);
+                    if self.slot_id[slot].confirming() {
+                        self.next_id_poll_ms = self.now_ms;
+                    }
                 }
                 Err(e) => self.count_segment_error(ch, e),
             }
@@ -288,6 +308,10 @@ impl Plane {
         self.units[ch].times_lost = self.units[ch].times_lost.saturating_add(1);
         for half in 0..2usize {
             self.slots[2 * ch + half].mark_absent();
+            // Nothing is known about what is in the slot any more, so
+            // the ID verdict goes back to unknown and a switch-on waits
+            // for a fresh read (ADR 0002 decision 7e).
+            self.slot_id[2 * ch + half].forget();
         }
         self.mux.invalidate();
         self.note(level::WARN, "unit lost", Some(ch as u32));
@@ -310,6 +334,7 @@ impl Plane {
                 self.units[ch].mark_absent();
                 for half in 0..2usize {
                     self.slots[2 * ch + half].mark_absent();
+                    self.slot_id[2 * ch + half].forget();
                 }
                 self.note(level::ERROR, "segment stuck", Some(ch as u32));
             }

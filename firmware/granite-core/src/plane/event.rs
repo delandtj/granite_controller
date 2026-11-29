@@ -232,6 +232,7 @@ pub const fn kind_name(kind: EventKind) -> &'static str {
         EventKind::LedChanged => "led_changed",
         EventKind::SequenceDone => "sequence_done",
         EventKind::SequenceFailed => "sequence_failed",
+        EventKind::SlotIdFault => "slot_id_fault",
         EventKind::UnitPresent => "unit_present",
         EventKind::UnitLost => "unit_lost",
         EventKind::UnitResetSeen => "unit_reset_seen",

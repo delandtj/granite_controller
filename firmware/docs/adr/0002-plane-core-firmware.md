@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-10-29
-**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238)
+**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before)
 
 Related: docs/adr/0001-48v-power-plane.md (safety rules, TLV message
 format, data flow), docs/adr/0005-chained-plane-boards.md (core + unit
@@ -170,7 +170,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
 
    | Action | Lines | Rules |
    |---|---|---|
-   | enable / disable | OFF | OFF kept in RAM and in the backup registers; a CTRL record is the only way to set it |
+   | enable / disable | OFF | OFF kept in RAM and in the backup registers; a CTRL record is the only way to set it. Since 2026-11-26 an `enable on` of a slot whose module ID is open, shorted or out of the ID table is refused (decision 7e) |
    | press PWR / RST | PWRD / RSTD | 50-10000 ms, one press per slot at a time, released by a timer task and again at every boot |
    | clear OV latch | LCLR pulse 10 ms | command only; never automatic (OV is the fault that kills a node). Two exceptions since 2026-11-25, both start-up artifacts and neither a fault reset: the power-up clear of decision 7b (once per unit input start) and the switch-on blanking of decision 7c (LCLR held across every rail switch-on of an unlatched slot) |
    | module run off / on | DISARM, then RUNOFF; release RUNOFF, then DISARM | ordering enforced, never RUNOFF without DISARM |
@@ -400,6 +400,93 @@ Two things in the hardware shape the firmware more than the ADRs say:
      from the slot's own OFF, or `/PRE` gated by it); this is the
      firmware stand-in.
 
+7e. **A slot carries power only for a module the ID table knows**
+   (added 2026-11-26, from docs/pm-interface.md "Lost contact" and
+   ADR 0003's "ID open (or out of the table) = slot fault";
+   `plane-logic/src/id_guard.rs`).
+
+   - **Why the ID and no other line.** Every other signal between a host
+     and its module fails *unsafe* when a contact opens: OV_KILL and
+     PGOOD are pulled up in the column, so a module that is gone reads
+     "no kill" and "good", and RUN is the module's own UVLO divider node,
+     which a host may only pull low. The ID divider is the one line that
+     changes when it goes: its 10k pull-up takes the ADC to its own
+     reference, which is the reading of an empty slot. So the ID is the
+     only evidence the plane has that there is a module behind the slot
+     at all, and the interface document's rule for every host is that an
+     ID which is open, or not in the table, means the slot stays off.
+   - **What counts as a valid ID.** A count inside one of the ID table's
+     windows: the nominal count of a table resistor (2.2k, 4.7k, 10k,
+     22k, 47k) plus or minus `idadc::ID_WINDOW_COUNTS` (200 counts, an
+     order more than 1 % resistors and the ADC121C027's error together,
+     and well inside the narrowest 561-count gap in the table). Three
+     readings are **not** valid: open (`idadc::is_empty`, an empty slot
+     or a module whose ID contact has left the column), the table's
+     0-ohm row, which the table itself calls a fault, and any count in
+     the gaps between the windows, which is a divider the table does not
+     describe. The reserved rows of the table (2.2k, 4.7k, 47k) are
+     valid: what the rule is about is the contact being there, not which
+     model the plane recognises, and the class and the raw count go on
+     the wire either way (SLOT 0x22, 0x23).
+   - **A switch-on is refused.** Every slot command that ends with the
+     rail on - `enable on`, `node on`, `power-cycle`, and a slot named in
+     a `stagger on`, which is left out of the stagger rather than cut -
+     answers `NotPresent` when the slot's ID is not valid, which is the
+     code the controller already shows as "absent"
+     (granite-core `JobOutcome::Absent`). `Plane::set_slot_off`, the one
+     function every switch-on goes through (decisions 7c and 7d), refuses
+     to release an OFF line for such a slot as well, so a path that
+     forgets the check cannot switch a rail on by accident. One invalid
+     read is enough to refuse: refusing takes nothing away, and a slot
+     that stays off is the safe answer. A slot whose ID has never been
+     read successfully - the state at boot, after its unit went away, or
+     with an ID ADC that does not answer - is refused too: a module the
+     plane has never identified is one it cannot supervise. The cost is
+     that a dead ID ADC holds its two slots off, which is visible as the
+     unit's segment errors and as `PRESENT` clear.
+   - **A slot that is on is cut**, through `Plane::set_slot_off`, the
+     same path as any other cut, so the LCLR hold of decision 7d goes up
+     with the OFF line and the slot cannot latch while it is down. A
+     sequence running on the slot is ended `Failed` first, so no button
+     is left held on a node whose rail is going away. The cut sets the
+     intended state to off, so it happens once and the plane never
+     switches the slot back on by itself; the controller does, after a
+     module is in and the ID reads valid again.
+   - **Debounce: `id_guard::BAD_READS_TO_CUT` = 3 successful reads in a
+     row.** The ID net carries 100 nF to ground and the reading is a
+     12-bit conversion over a four-joint connector chain, so one count
+     landing in a gap must not take a running node's rail away. The
+     three reads are not three seconds: the first invalid read pulls the
+     ID schedule forward to the bus task's 50 ms cycle (the mechanism a
+     PG change already uses, decision 5), so reads two and three come 50
+     and 100 ms behind it. The cut therefore lands about 100 ms after the
+     ID first reads bad, and within ~1.1 s of the contact opening, the
+     second of which is the 1 Hz schedule's own latency.
+   - **An I2C error is not an open ID.** A failed ID read is counted as a
+     segment error and leaves the verdict and the streak exactly as they
+     were, so the streak is over consecutive *successful* reads: a unit
+     whose bus is having a bad minute never loses a node over it, and a
+     slot that was running keeps running on its last good verdict.
+   - **Reporting.** `SLOT 0x20` gains bit 10 `ID_FAULT`, set whenever the
+     last successful read was invalid - an empty slot carries it, because
+     an empty slot and a module whose contacts are gone read the same -
+     and `EVENTS` kind 10 `SlotIdFault` is raised once per cut, which the
+     controller names `slot_id_fault` and reads the log ring after. The
+     log ring says "id fault, slot off \<slot\>" for a cut and "id fault,
+     on refused \<slot\>" for a refusal. `ID_FAULT` is deliberately
+     **not** part of STATUS 0x13 "any slot fault": a pod with empty slots
+     is normal, and a flag that is always set is a flag nobody reads.
+   - **What it does not do.** It never switches a slot on, so a module
+     that is screwed down does not come up by itself; it does not touch
+     `RUNOFF` or `DISARM`; and it leaves `clear_latch`, the presses and
+     `abort` alone, because none of them releases an OFF line. The one
+     seam is a slot that is enabled, latched and whose ID has just gone
+     bad: a `clear_latch` there lets the hardware latch go and the rail
+     comes back for as long as the debounce still has to run, which is
+     the ~100 ms until the cut. Refusing `clear_latch` would cost more
+     than that seam is worth - it is the operator's only way out of a
+     latch, and a slot whose ID is a fault ends up cut either way.
+
 7a. **The unit hot-swap latch is this firmware's** (ADR 0005 decision 3,
    user 2026-10-30: the unit stage became an LM5069-**2**, auto-retry,
    because JLC had one -1 in stock against ~8k of the -2).
@@ -507,7 +594,8 @@ Two things in the hardware shape the firmware more than the ADRs say:
      machines and timers), discovery, poll scheduler, the unit
      hot-swap latch (decision 7a), the power-up clear of the slot OV
      latches (decision 7b) and their switch-on blanking (decision 7c),
-     TLV request handler, config.
+     the module ID as the condition for a slot carrying power
+     (decision 7e, `id_guard.rs`), TLV request handler, config.
    - Device traits: `SegmentBus` (select channel, read / write a
      register at an address), `Clock`, `BackupRegs`, `ConfigStore`,
      `Int`. Drivers for TCA6424A, INA238 / INA228, ADC121C027, TCA9548A
@@ -663,6 +751,17 @@ edges and reported with its period. A slow 0.5 Hz breathing LED needs
 up to 4 s before it is called blinking rather than off; the LED
 timeout of the power-cycle sequence must be longer than that.
 
+**Q: A module's ID contact backs out of the column while its node is
+running. What does the plane do, and how fast?**
+A: It cuts the slot (decision 7e). The ID is the only line that reveals
+the lost contact - OV_KILL and PGOOD read "good" when their pins open -
+so an ID that reads open is a module the plane can no longer supervise.
+The 1 Hz ID schedule notices within a second, the next two reads come at
+the bus cycle to confirm it, and the rail is down about 100 ms after
+that. A failed I2C read is not an open ID and confirms nothing. The slot
+then stays off: `enable on` answers `NotPresent` until the ID reads a
+table module again.
+
 **Q: Several planes on one link: what stops the controller from
 updating two at once?**
 A: Nothing on the plane needs to; each plane keeps its own address
@@ -694,6 +793,15 @@ link load and to keep one failure at a time.
   blank OV_KILL on the unit in hardware (decision 7c, "this is the
   firmware standing in for hardware"). Cost to change: two constants,
   or zero them once a unit revision blanks by itself.
+- **The ID rule's two numbers** (decision 7e): the 200-count window
+  around a table entry and the three consecutive invalid reads before a
+  running slot is cut. Alternative for the window: accept any count under
+  the empty threshold, which is what the firmware did before and what let
+  a half-mated module run. Alternative for the debounce: cut on the
+  first bad read, which the 100 nF on the ID net and the four-joint
+  chain argue against. Cost to change: two constants
+  (`idadc::ID_WINDOW_COUNTS`, `id_guard::BAD_READS_TO_CUT`) and their
+  tests.
 - **The unit latch's two windows** (decision 7a): 500 ms of U_PGD low
   to latch, 300 ms high to forget. Alternative: count restart attempts
   the way decision 7 counts a slot's PGD drops, which would need the

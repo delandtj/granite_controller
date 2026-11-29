@@ -180,6 +180,13 @@ bitflags! {
         const MODULE_RUN_OFF = 8;
         /// The slot is disarmed (DISARM asserted).
         const DISARMED = 9;
+        /// The module ID reads open, shorted or outside the ID table
+        /// (docs/pm-interface.md): the plane refuses to switch the slot
+        /// on and cuts it if it is on (plane firmware ADR 0002
+        /// decision 7e). An empty slot carries this bit too, because an
+        /// open ID is exactly what an empty slot and a module whose
+        /// contacts are gone both read.
+        const ID_FAULT = 10;
     }
 }
 

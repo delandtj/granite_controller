@@ -347,6 +347,17 @@ impl Plane {
     /// slot is off and not only at the edge.
     pub(crate) fn set_slot_off<D: Devices>(&mut self, dev: &mut D, slot: u8, off: bool) -> bool {
         let (unit, b) = Self::split(slot);
+        if !off && !self.slot_id[slot as usize].may_switch_on() {
+            // ADR 0002 decision 7e: a slot whose module ID is open,
+            // shorted or out of the ID table is never switched on. The
+            // commands check this themselves so they can answer
+            // NotPresent ([`Plane::switch_on_guard`]); this is the
+            // backstop for every other path - the power-cycle's rail-on
+            // step, the stagger, anything added later - and the reason
+            // the rule cannot be bypassed by accident.
+            self.note(level::WARN, "id fault, on refused", Some(slot as u32));
+            return false;
+        }
         if off {
             // Before OFF goes up, so there is no gap in which the
             // latch could set (ADR 0002 decision 7d). A write that
@@ -570,6 +581,7 @@ impl Plane {
         self.step_unit_releases(dev);
         self.step_power_up_clears(dev);
         self.step_switch_on_blanks(dev);
+        self.step_id_faults(dev);
         self.step_lclr_holds(dev);
     }
 
@@ -857,9 +869,68 @@ impl Plane {
         None
     }
 
+    /// May this slot's rail be switched on at all?
+    ///
+    /// ADR 0002 decision 7e, from docs/pm-interface.md: "ID open (or out
+    /// of the table) = slot fault, the slot stays off or is latched off."
+    /// The answer is [`ResultCode::NotPresent`], which is what the slot
+    /// is as far as the plane can tell: there is no module it can
+    /// identify in it, whether because the slot is empty, because the
+    /// ID contact has left the column, or because the ID has never been
+    /// read. The controller turns that into "absent"
+    /// (granite-core `JobOutcome::Absent`), and SLOT 0x20's ID_FAULT bit
+    /// with the raw count of 0x23 say which of the three it was.
+    ///
+    /// One bad read is enough: refusing switches nothing off, so there
+    /// is nothing to debounce. The debounce is on the *cut*
+    /// ([`Plane::step_id_faults`]).
+    pub(crate) fn switch_on_guard(&mut self, slot: u8) -> Option<ResultCode> {
+        if !self.slot_id[slot as usize].may_switch_on() {
+            self.note(level::WARN, "id fault, on refused", Some(slot as u32));
+            return Some(ResultCode::NotPresent);
+        }
+        None
+    }
+
+    /// Cut every slot whose module ID has read open, shorted or out of
+    /// the table [`crate::id_guard::BAD_READS_TO_CUT`] successful reads
+    /// in a row (ADR 0002 decision 7e).
+    ///
+    /// The cut is the ordinary one, [`Plane::set_slot_off`], so the LCLR
+    /// hold of decision 7d goes up with the OFF line and the slot cannot
+    /// latch while it is down. A sequence on the slot is ended Failed
+    /// first: its node is about to lose its rail, and a press must not be
+    /// left held on a node that is going away.
+    ///
+    /// Nothing repeats: the cut sets the intended state to off, and a
+    /// slot that is off is skipped. Only a successful ID read of a table
+    /// module clears the verdict again, and the plane never switches the
+    /// slot back on by itself - the controller does, once the module is
+    /// in.
+    fn step_id_faults<D: Devices>(&mut self, dev: &mut D) {
+        for slot in 0..SLOT_COUNT as u8 {
+            let (unit, _) = Self::split(slot);
+            if !self.unit_present(unit) || self.channels[unit].needs_config {
+                continue;
+            }
+            if !self.slot_id[slot as usize].cut_due() || self.intended.off(slot) {
+                continue;
+            }
+            self.note(level::ERROR, "id fault, slot off", Some(slot as u32));
+            self.raise(EventTarget::Slot(slot), EventKind::SlotIdFault);
+            if self.sequences[slot as usize].running() {
+                self.finish(dev, slot, ResultCode::Failed);
+            }
+            self.set_slot_off(dev, slot, true);
+        }
+    }
+
     /// CTRL 0x40 enable / disable.
     pub(crate) fn cmd_enable<D: Devices>(&mut self, dev: &mut D, slot: u8, on: bool) -> ResultCode {
         if let Some(code) = self.slot_guard(slot) {
+            return code;
+        }
+        if on && let Some(code) = self.switch_on_guard(slot) {
             return code;
         }
         if !self.set_slot_off(dev, slot, !on) {
@@ -947,6 +1018,12 @@ impl Plane {
         cmd_seq: u8,
     ) -> ResultCode {
         if let Some(code) = self.slot_guard(slot) {
+            return code;
+        }
+        // The cycle ends with the rail back on, so a slot that may not
+        // be switched on is refused before its rail is cut
+        // (ADR 0002 decision 7e).
+        if let Some(code) = self.switch_on_guard(slot) {
             return code;
         }
         let off_delay_ms = off_delay_s as u32 * 1000;
@@ -1109,6 +1186,11 @@ impl Plane {
             if !self.unit_present(unit) || self.sequences[slot as usize].running() {
                 continue;
             }
+            // A slot that may not be switched on is left out rather than
+            // cut and left down (ADR 0002 decision 7e).
+            if self.switch_on_guard(slot).is_some() {
+                continue;
+            }
             // Everything named goes off first, then comes back one at a
             // time (ADR 0002 decision 6).
             self.set_slot_off(dev, slot, true);
@@ -1170,6 +1252,9 @@ impl Plane {
         cmd_seq: u8,
     ) -> ResultCode {
         if let Some(code) = self.slot_guard(slot) {
+            return code;
+        }
+        if let Some(code) = self.switch_on_guard(slot) {
             return code;
         }
         if self.slots[slot as usize].led.mode == LedMode::On {

@@ -659,7 +659,11 @@ impl FakeUnit {
         let mut unit = FakeUnit::new();
         for slot in unit.slots.iter_mut() {
             slot.module = true;
-            slot.adc.counts = 0x0400;
+            // The 22k entry of the ID table, a PM-19V-250W: a module the
+            // table knows, which is what the plane needs before it
+            // switches a slot on (ADR 0002 decision 7e). It read 0x0400
+            // until 2026-11-26, which the table has no module at.
+            slot.adc.counts = crate::drivers::idadc::table_counts(22_000);
             slot.module_pgood = true;
             slot.pgd = true;
             slot.ina.current_ma = 1_000;

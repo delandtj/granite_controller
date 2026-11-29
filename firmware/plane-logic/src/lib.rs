@@ -32,6 +32,9 @@
 //!   module's start-up - and, since ADR 0002 decision 7d, LCLR held for
 //!   as long as a slot's OFF line is high, because the module of a
 //!   switched-off slot can pull OV_KILL at any moment.
+//! - [`id_guard`]: the module ID as the condition for a slot carrying
+//!   power - a switch-on refused while the ID reads open, shorted or out
+//!   of the table, and a running slot cut when it starts to.
 //! - [`link`] / [`update`] / [`events`] / [`log`]: the controller link,
 //!   the firmware update, the event ring and the log ring.
 //! - [`can_link`]: the CAN FD transport under that link (ADR 0005), over
@@ -80,6 +83,7 @@ pub mod device;
 pub mod discovery;
 pub mod drivers;
 pub mod events;
+pub mod id_guard;
 pub mod link;
 pub mod log;
 pub mod model;
@@ -100,6 +104,7 @@ pub use device::{
     BackupRegs, ConfigStore, CorePins, DevResult, DeviceError, DeviceSet, Devices, SegmentBus,
     UpdateStore,
 };
+pub use id_guard::{IdVerdict, SlotId};
 pub use model::{SlotModel, UnitModel};
 pub use plane::{LedPattern, Plane, Setup, reset_cause};
 pub use power_up_clear::PowerUpClear;

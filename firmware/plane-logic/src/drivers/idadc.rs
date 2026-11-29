@@ -106,6 +106,24 @@ pub const ID_PULLUP_OHMS: u32 = 10_000;
 /// Adding a module means adding its resistor here, in order.
 pub const ID_RESISTORS_OHMS: [u32; 6] = [0, 2_200, 4_700, 10_000, 22_000, 47_000];
 
+/// How far a reading may sit from a table entry's nominal count and
+/// still be that entry \[counts\].
+///
+/// The windows are what "in the ID table" means for the slot-fault rule
+/// of docs/pm-interface.md ("ID open, or out of the table, = slot
+/// fault"): a count inside one of them is the module the entry names, a
+/// count in the gaps between them is a divider that is not any module
+/// the table knows - a half-mated contact, a wrong resistor, a leaky ID
+/// net - and no slot is switched on for it (ADR 0002 decision 7e).
+///
+/// 200 counts is an order more than the parts can drift: 1 % resistors
+/// on both legs move a table entry by about 12 counts (the tests here
+/// compute the corners), and the ADC121C027's unadjusted error is a few
+/// counts on top. The narrowest gap in the table is 561 counts (22k to
+/// 47k) and the one to the empty threshold is 392, so the windows stay
+/// disjoint and none of them reaches `EMPTY_THRESHOLD`.
+pub const ID_WINDOW_COUNTS: u16 = 200;
+
 /// Class of a slot with no module in it (ADR 0003 0x22).
 pub const CLASS_NO_MODULE: u8 = 0;
 
@@ -157,6 +175,38 @@ pub const fn module_class(counts: u16) -> u8 {
         i += 1;
     }
     ID_RESISTORS_OHMS.len() as u8
+}
+
+/// True when an ID count names a module the ID table knows, which is
+/// the only reading a slot may be switched on for (ADR 0002 decision
+/// 7e, docs/pm-interface.md).
+///
+/// False for three readings, all of them "slot fault" in the interface
+/// document and none of them a module the plane can supervise:
+///
+/// - **open** ([`is_empty`]): an empty slot, or a module whose ID
+///   contact has left the column. OV_KILL, PGOOD and RUN all read
+///   "good" when their pin opens, so the ID is the only line that
+///   reveals it.
+/// - **shorted**: the 0-ohm entry of the table, which the table itself
+///   calls a fault and no module ever carries.
+/// - **out of the table**: a count in the gaps between the entries'
+///   windows ([`ID_WINDOW_COUNTS`]), which is a divider the table does
+///   not describe.
+pub const fn id_valid(counts: u16) -> bool {
+    if is_empty(counts) {
+        return false;
+    }
+    // Entry 0 is the short, a fault by the table's own first row.
+    let mut i = 1;
+    while i < ID_RESISTORS_OHMS.len() {
+        let nominal = table_counts(ID_RESISTORS_OHMS[i]);
+        if counts.abs_diff(nominal) <= ID_WINDOW_COUNTS {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -264,6 +314,42 @@ mod tests {
         // what this numbering is for.
         assert_eq!(module_class(2_815), CLASS_PM_19V_250W);
         assert_eq!(module_class(2_816), CLASS_PM_19V_250W);
+    }
+
+    #[test]
+    fn only_a_table_module_is_a_valid_id() {
+        // Open and short are the table's own two faults.
+        assert!(!id_valid(FULL_SCALE));
+        assert!(!id_valid(EMPTY_THRESHOLD));
+        assert!(!id_valid(0));
+        assert!(!id_valid(table_counts(0) + ID_WINDOW_COUNTS));
+        // Every entry that carries a resistor, at its corners.
+        for r in ID_RESISTORS_OHMS.iter().skip(1) {
+            assert!(id_valid(table_counts(*r)), "{r} ohm nominal");
+            for hi in [false, true] {
+                assert!(id_valid(corner_counts(*r, hi)), "{r} ohm corner");
+            }
+        }
+        // And the gaps between them are nobody's module.
+        for entry in ID_RESISTORS_OHMS.iter().skip(1) {
+            let nominal = table_counts(*entry);
+            assert!(!id_valid(nominal + ID_WINDOW_COUNTS + 1), "above {entry}");
+            assert!(!id_valid(nominal - ID_WINDOW_COUNTS - 1), "below {entry}");
+        }
+        // A reading halfway between the 10k and 22k entries: the plane
+        // would once have called it one of them.
+        assert!(!id_valid((table_counts(10_000) + table_counts(22_000)) / 2));
+    }
+
+    #[test]
+    fn the_windows_are_disjoint_and_clear_of_the_empty_threshold() {
+        let mut highest = 0u16;
+        for r in ID_RESISTORS_OHMS.iter().skip(1) {
+            let low = table_counts(*r) - ID_WINDOW_COUNTS;
+            assert!(low > highest, "{r} ohm overlaps the entry below it");
+            highest = table_counts(*r) + ID_WINDOW_COUNTS;
+        }
+        assert!(highest < EMPTY_THRESHOLD, "the top window reaches open");
     }
 
     #[test]

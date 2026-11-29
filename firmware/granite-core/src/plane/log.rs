@@ -164,6 +164,7 @@ pub const fn read_after(kind: EventKind) -> bool {
         EventKind::OvLatched
             | EventKind::UnitHotSwapLatchedOff
             | EventKind::RetryLimitReached
+            | EventKind::SlotIdFault
             | EventKind::PowerLimitTrip
             | EventKind::SequenceFailed
             | EventKind::PgdLost

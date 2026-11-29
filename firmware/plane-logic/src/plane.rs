@@ -25,6 +25,7 @@ use crate::device::{CorePins, Devices};
 use crate::discovery::Channel;
 use crate::drivers::{Expander, Mux};
 use crate::events::{Events, Results};
+use crate::id_guard::SlotId;
 use crate::link::PendingWrite;
 use crate::log::{Log, level};
 use crate::model::{SlotModel, UnitModel};
@@ -161,6 +162,10 @@ pub struct Plane {
     /// module's start-up whenever the plane releases a slot's OFF line
     /// (ADR 0002 decision 7c).
     pub(crate) switch_on_blank: [SwitchOnBlank; SLOT_COUNT],
+    /// Per-slot module ID verdict and its invalid-read streak: what
+    /// refuses a switch-on and what cuts a slot whose module ID has gone
+    /// (ADR 0002 decision 7e, [`crate::id_guard`]).
+    pub(crate) slot_id: [SlotId; SLOT_COUNT],
     /// Per-unit `unit_reset` releases waiting on their verdict
     /// (CTRL 0x4A).
     pub(crate) unit_releases: [Option<UnitRelease>; UNIT_COUNT],
@@ -249,6 +254,7 @@ impl Plane {
             unit_latch: [UnitLatch::new(); UNIT_COUNT],
             power_up_clear: [PowerUpClear::new(); UNIT_COUNT],
             switch_on_blank: [SwitchOnBlank::new(); SLOT_COUNT],
+            slot_id: [SlotId::new(); SLOT_COUNT],
             unit_releases: [None; UNIT_COUNT],
             press_trig_ms: 0,
             events: Events::new(),
@@ -332,6 +338,19 @@ impl Plane {
         self.switch_on_blank
             .get(slot as usize)
             .is_some_and(SwitchOnBlank::active)
+    }
+
+    /// What a slot's last successful module ID read said
+    /// (ADR 0002 decision 7e, [`crate::id_guard`]).
+    pub fn slot_id(&self, slot: u8) -> SlotId {
+        self.slot_id.get(slot as usize).copied().unwrap_or_default()
+    }
+
+    /// True while a slot's module ID reads open, shorted or out of the
+    /// ID table: the plane refuses to switch it on and cuts it if it is
+    /// on (SLOT 0x20 [`granite_proto::SlotStatus::ID_FAULT`]).
+    pub fn slot_id_fault(&self, slot: u8) -> bool {
+        self.slot_id(slot).is_fault()
     }
 
     /// The event ring.

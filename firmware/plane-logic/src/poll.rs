@@ -192,13 +192,14 @@ impl Plane {
         }
 
         // Status bits that are a function of the sample, not of
-        // history. The two sticky ones are kept from the status as it
+        // history. The sticky ones are kept from the status as it
         // stands *now* and not from `was`: the power-limit trip may
         // have been set a few lines up, by this very cycle's DIAG_ALRT,
-        // and PRESENT comes from the ID ADC on its own 1 Hz schedule.
+        // and PRESENT and ID_FAULT come from the ID ADC on its own 1 Hz
+        // schedule (ADR 0002 decisions 5 and 7e).
         let retrying = self.slots[slot].retry_count > 0 && !pgd && enabled;
         let keep = self.slots[slot].status.bits()
-            & (SlotStatus::PRESENT | SlotStatus::POWER_LIMIT_TRIPPED).bits();
+            & (SlotStatus::PRESENT | SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::ID_FAULT).bits();
         self.slots[slot].status = SlotStatus::from_bits(keep)
             .set(SlotStatus::ENABLED, enabled)
             .set(SlotStatus::PGD, pgd)
