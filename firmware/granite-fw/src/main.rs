@@ -1047,6 +1047,10 @@ fn apply_config(
     plane.set_no_front_panel(cfg.nodes.no_front_panel_mask());
     hw::vin::set_trim(cfg.nodes.vin_trim);
     push_sense_cfg(cfg);
+    // `sys.log_level` used to be read once at boot, so a saved level only
+    // took effect after a reboot. It is one atomic store: set it on every
+    // change, staged or reverted values included.
+    platform::logring::set_publish_level(cfg.sys.log_level);
 }
 
 /// Publish the sense thread's share of the `nodes` section. The
