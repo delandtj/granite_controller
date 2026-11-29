@@ -198,6 +198,12 @@ next crash overwrites it, so it can be fetched long after the reboot,
 and `GET /api/v1/coredump` answers 404 when there is none - while
 `last.dump` in the record says whether to expect one.
 
+Not every unplanned restart writes a dump: a hang that ends in a
+watchdog may not get that far. The controller remembers which dump it
+has already seen, so such a record says `"dump": false` and carries no
+task or pc rather than borrowing those of an older crash. The older dump
+is still in flash and still downloadable, but it is not this crash's.
+
 ## A plane that does not answer
 
 The controller asks every plane for its status once a second. A plane

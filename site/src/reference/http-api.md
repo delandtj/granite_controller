@@ -185,7 +185,7 @@ The crash record, field by field:
 | `last.uptime_s` | Uptime before the crash; `null` when the RTC memory did not survive (power loss) |
 | `last.boot_unix` | Wall time of the reboot, filled in at the first NTP sync of that boot; `null` when it never synced |
 | `last.boot_count` | Boot counter value of the boot that recorded it |
-| `last.dump` | Whether `/api/v1/coredump` has a dump for this crash |
+| `last.dump` | Whether `/api/v1/coredump` has a dump for this crash. False when the reset wrote none, even if an older crash's dump is still in flash |
 
 ## Walkthrough
 

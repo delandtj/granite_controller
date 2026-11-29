@@ -144,6 +144,32 @@ impl Image {
     }
 }
 
+/// The identity of the dump in flash: a CRC-32 over its bytes and its
+/// length, or `None` when there is no valid dump. 64 KB at most, read
+/// in 1 KB pieces; a few milliseconds, once per boot.
+pub fn identity() -> Option<u32> {
+    let image = image()?;
+    let mut buf = [0u8; 1024];
+    let mut crc = granite_core::crash::rtc::CRC32_INIT;
+    let mut offset = 0;
+    while offset < image.len() {
+        let n = match image.read(offset, &mut buf) {
+            Ok(n) if n > 0 => n,
+            Ok(_) => break,
+            Err(e) => {
+                log::warn!("coredump: {e}");
+                return None;
+            }
+        };
+        crc = granite_core::crash::rtc::crc32_update(crc, &buf[..n]);
+        offset += n;
+    }
+    // The length goes in too, so a shorter dump that happens to share a
+    // CRC with its predecessor is still told apart.
+    crc = granite_core::crash::rtc::crc32_update(crc, &(image.len() as u32).to_le_bytes());
+    Some(!crc)
+}
+
 /// The dump in flash, if there is a valid one.
 ///
 /// Whatever this boot's reset reason was: a dump stays readable until

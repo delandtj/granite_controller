@@ -71,7 +71,7 @@ unplanned reset (`panic`, `task_wdt`, `int_wdt`, `brownout`, and
 | `last.uptime_s` | u32 | Uptime before the crash (see below). |
 | `last.boot_unix` | u64 or null | Wall time of the reboot, filled in once SNTP has synced in this boot. |
 | `last.boot_count` | u32 | Boot counter value of the boot that recorded it. |
-| `last.dump` | bool | A coredump for this crash is in flash. |
+| `last.dump` | bool | A coredump for this crash is in flash. A dump whose identity (CRC-32 over the image, stored in NVS at every boot) the previous boot already saw is an older crash's: not attached (bench finding, 2026-11-29). |
 
 - **Uptime before the crash:** a second RTC no-init word that the
   firmware refreshes every 10 s with the uptime and the running

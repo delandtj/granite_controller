@@ -73,6 +73,11 @@ pub const NAMESPACE: &str = "crash";
 const RECORD_KEY: &str = "rec";
 /// Key holding the boot counter.
 const BOOTS_KEY: &str = "boots";
+
+/// Identity of the coredump the last boot saw in flash
+/// ([`super::coredump::identity`]), so a reset that wrote no dump of its
+/// own is not handed an older one.
+const DUMP_SEEN_KEY: &str = "dumpseen";
 /// Longest stored record this module reads back. The panic message is
 /// capped at 256 bytes by `granite_core::crash`, so a valid blob is
 /// well under this.
@@ -248,10 +253,25 @@ pub fn init(
     let spawned = super::spawn(c"crash", TASK_STACK, move || {
         let boots = bump_boot_counter();
         let mut state = load().unwrap_or_default();
+        let dump_now = super::coredump::identity();
+        let dump_seen = dump_seen();
+        let dump_new = dump_now
+            .is_some_and(|now| granite_core::crash::dump_is_new(dump_seen, now));
+        if let Some(now) = dump_now
+            && dump_seen != Some(now)
+        {
+            store_dump_seen(now);
+        }
         if unplanned {
-            let summary = if coredump_wanted(reason) {
+            let summary = if coredump_wanted(reason) && dump_new {
                 super::coredump::summary()
             } else {
+                if coredump_wanted(reason) && dump_now.is_some() {
+                    log::warn!(
+                        "coredump: the dump in flash is from an earlier crash; this \
+                         {reason} left none, so the record carries no task or pc"
+                    );
+                }
                 None
             };
             let record = granite_core::crash::record_of_boot(
@@ -524,6 +544,20 @@ fn save(state: &CrashState) -> Result<(), String> {
     let nvs = nvs().ok_or_else(|| String::from("no nvs"))?;
     nvs.set_str(RECORD_KEY, &state.encode())
         .map_err(|e| e.to_string())
+}
+
+/// The dump identity the previous boot stored, if any.
+fn dump_seen() -> Option<u32> {
+    nvs()?.get_u32(DUMP_SEEN_KEY).ok().flatten()
+}
+
+fn store_dump_seen(identity: u32) {
+    let Some(nvs) = nvs() else {
+        return;
+    };
+    if let Err(e) = nvs.set_u32(DUMP_SEEN_KEY, identity) {
+        log::warn!("crash: the coredump identity could not be stored: {e}");
+    }
 }
 
 /// One more boot. The counter is what [`CrashRecord::boot_count`] says,

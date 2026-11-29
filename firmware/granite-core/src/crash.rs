@@ -385,17 +385,27 @@ pub mod rtc {
     /// CRC-32 (IEEE, reflected), bitwise: no table, no allocation, and
     /// callable from a panic hook.
     pub fn crc32(parts: &[&[u8]]) -> u32 {
-        let mut crc = 0xffff_ffffu32;
+        let mut crc = CRC32_INIT;
         for part in parts {
-            for byte in *part {
-                crc ^= u32::from(*byte);
-                for _ in 0..8 {
-                    let mask = (crc & 1).wrapping_neg();
-                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-                }
-            }
+            crc = crc32_update(crc, part);
         }
         !crc
+    }
+
+    /// Start value of a CRC-32 fed piece by piece with
+    /// [`crc32_update`]; the result is the bitwise NOT of the last state.
+    pub const CRC32_INIT: u32 = 0xffff_ffff;
+
+    /// Feed `data` into a running CRC-32 state (see [`CRC32_INIT`]).
+    pub fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+        for byte in data {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        crc
     }
 
     /// Close a frame whose payload is already in place: length, CRC,
@@ -525,6 +535,26 @@ pub mod rtc {
         let uptime = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
         let fw = core::str::from_utf8(&payload[4..]).unwrap_or("");
         Some((uptime, fw))
+    }
+}
+
+/// True when the coredump in flash is a new one: its identity (a CRC
+/// over the image, [`rtc::crc32`]) is not the one the previous boot saw.
+///
+/// A dump stays in flash until the next one overwrites it, and not
+/// every unplanned reset writes one (a hang that ends in a watchdog may
+/// not get that far). Without this check the record of such a reset
+/// carries the task, pc and image of an older crash. Seen on the bench
+/// on 2026-11-29: a USB console hang ended in a task watchdog with no
+/// new dump, and the record showed the earlier deliberate test's.
+///
+/// Every boot stores the identity it sees, so `seen` is `None` only on
+/// a board that never stored one; a dump is then taken as new, which is
+/// the old behaviour.
+pub const fn dump_is_new(seen: Option<u32>, now: u32) -> bool {
+    match seen {
+        Some(seen) => seen != now,
+        None => true,
     }
 }
 
@@ -693,6 +723,39 @@ mod tests {
         assert_eq!(record.cause, 0);
         assert_eq!(record.mtval, 0);
         assert_eq!(record.task.as_deref(), Some("console"));
+    }
+
+    #[test]
+    fn a_crc_fed_in_pieces_is_the_crc_of_the_whole() {
+        let data: alloc::vec::Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
+        let mut crc = rtc::CRC32_INIT;
+        for piece in data.chunks(1024) {
+            crc = rtc::crc32_update(crc, piece);
+        }
+        assert_eq!(!crc, rtc::crc32(&[&data]));
+        // The IEEE check value.
+        assert_eq!(rtc::crc32(&[b"123456789"]), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn a_dump_the_previous_boot_already_saw_is_not_this_crash() {
+        assert!(!dump_is_new(Some(0x1234_5678), 0x1234_5678));
+        assert!(dump_is_new(Some(0x1234_5678), 0x9abc_def0));
+        // Nothing stored yet: believe it, as before the check existed.
+        assert!(dump_is_new(None, 0x1234_5678));
+        // A watchdog whose dump is stale gets a record without one.
+        let record = record_of_boot(
+            BootReason::TaskWatchdog,
+            None,
+            Some((20, "0.1.0")),
+            None,
+            "0.1.0",
+            76,
+        )
+        .expect("a watchdog is unplanned");
+        assert!(!record.dump);
+        assert_eq!(record.task, None);
+        assert_eq!((record.pc, record.ra), (0, 0));
     }
 
     #[test]
