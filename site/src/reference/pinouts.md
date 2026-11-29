@@ -1,10 +1,13 @@
 # Connectors and pinouts
 
 Hardware reference for controller-fd and the chained CAN FD power
-plane (one core-fd board, 1-4 unit-fd boards), as in the first batch.
-Pin 1 is first in every table and is marked on the silkscreen. No board
-of the batch has been measured yet; the pinouts below are those of the
-schematics the boards were ordered from.
+plane (one core-fd board, 1-4 unit-fd boards), FD batch 1 and FD
+batch 2. Pin 1 is first in every table and is marked on the silkscreen.
+The two batches share the copper; where batch 2 carries a different
+part, both are given (see also
+[FD batch 1 and FD batch 2](../introduction.md#fd-batch-1-and-fd-batch-2)).
+The pinouts are those of the schematics; FD batch 1 boards run them on
+the bench.
 
 ## Controller (controller-fd)
 
@@ -71,7 +74,9 @@ TX plus RX on the same node). Up to eight probes are tracked by ROM id.
 | 4 | `CL` | Local I2C SCL, 330 ohm series, ESD |
 
 Local bus: 100 kHz, 4.7 kohm pull-ups, GPIO6 (SDA) / GPIO7 (SCL),
-shared with the on-board TMP1075 at 0x48.
+shared with the on-board temperature sensor U5 at 0x48 (TMP1075 on FD
+batch 1, TMP75 on FD batch 2; a batch 2 controller needs granite-fw
+from master after 2026-11-26).
 
 ### J10 - dry-contact inputs
 
@@ -105,7 +110,7 @@ rail through a Schottky diode so the board runs from USB on the bench.
 | MCP2518FD nCS (10k pull-up) | 2 |
 | MCP2518FD nINT (10k pull-up) | 3 |
 | TCAN1044V STB (low = normal mode) | 0 |
-| Local I2C (TMP1075, J9) SDA / SCL | 6 / 7 |
+| Local I2C (U5 temperature sensor, J9) SDA / SCL | 6 / 7 |
 | 1-wire (J4..J7) | 16 / 17 |
 | Dry inputs 1-4 | 10 / 11 / 4 / 15 |
 | 12 V sense (ADC1) | 5 |
@@ -116,7 +121,7 @@ rail through a Schottky diode so the board runs from USB on the bench.
 
 | Bus | Devices | Addresses | Speed |
 |---|---|---|---|
-| Local (on-board and J9) | U5 TMP1075, sensors on J9 | 0x48, sensors | 100 kHz |
+| Local (on-board and J9) | U5 TMP1075 (batch 1) or TMP75 (batch 2), sensors on J9 | 0x48, sensors | 100 kHz |
 
 This is the controller's only I2C bus. The plane link is CAN FD on its
 own SPI device, so a fault on J9 cannot block the plane link.
@@ -181,15 +186,17 @@ each connector, and the core's feed onto AUX_12V.
 
 The 12 V: an LM5018 Fly-Buck from VIN with a 1:1 coupled inductor
 makes an isolated 12 V, which goes onto AUX_12V through a B5819W
-Schottky diode. Every core on a link does the same, so the controller
-runs while any one core runs. A 13 V TVS caps the isolated output when
-nothing loads it; the green `12V` LED shows it. The controller draws
-about 0.2 A at 12 V (about 2 W); that this stays within one core's
-supply is to be confirmed on the first boards.
+Schottky diode. Every core on a link does the same. A 13 V TVS caps
+the isolated output when nothing loads it; the green `12V` LED shows
+it. The isolated 12 V is designed for about 100 mA (about 1.2 W); the
+controller draws about 0.2 A at 12 V (about 2 W). **Open**: one core
+cannot carry the controller, and how the controller is powered is not
+decided; until it is, give the controller its own 12 V supply (see
+[Connections](../planning/connections.md#plane-link-and-power-j15)).
 
-The CAN FD controller is an MCP2518FD on the MCU's SPI1 (G070 build,
-the first batch); a G0B1 build would use the MCU's own FDCAN on the
-same board. Data rates: 500 kbit/s arbitration, 2 Mbit/s data phase.
+The CAN FD controller is an MCP2518FD on the MCU's SPI1 (STM32G070,
+both FD batches). A G0B1 variant with the MCU's own FDCAN, which could
+take updates over the link, is not made. Data rates: 500 kbit/s arbitration, 2 Mbit/s data phase.
 
 ### JP1 - link termination
 
@@ -271,7 +278,7 @@ The link to the controller is CAN FD (above), not I2C.
 
 ## Plane unit board (unit-fd)
 
-78.6 x 72.1 mm.
+78.5 x 72.0 mm.
 
 ### Connector list
 
@@ -290,6 +297,19 @@ The link to the controller is CAN FD (above), not I2C.
 
 Slot B references are slot A's + 50.
 
+Parts that differ between the batches, besides J301 and J3 / J53
+above:
+
+| Ref | Function | FD batch 1 | FD batch 2 |
+|---|---|---|---|
+| Q1, Q51 | Slot pass FET | BSC070N10NS5 | TI CSD19532Q5B (C473333) |
+| U2, U52, U208 | Current monitor, slot A, slot B, unit input | INA237AIDGSR | INA228AIDGSR (C2887910) |
+| C1, C51 | Slot hot-swap timer | 220 nF: insertion 160 ms, fault 10.4 ms | 100 nF (C14663): insertion about 73 ms, fault about 4.7 ms typical |
+| R4, R54, R234 | UVLO divider, slot A, slot B, unit input | 10k: on 41.3 V, off 38.3 V | 11k (C25749): on 38.0 V, off 35.0 V |
+
+The INA228 needs plane-fd from master after 2026-11-26 on the core;
+an older image reads it with the wrong scaling.
+
 ### J201 - 48 V input (XT60)
 
 | Pin | Signal |
@@ -297,9 +317,11 @@ Slot B references are slot A's + 50.
 | 1 | `-` bus GND |
 | 2 | `+` VIN, 48-60 V |
 
-Keyed. SMDJ60A TVS, input capacitors, then the unit hot-swap: LM5069-2
-(auto-retry), 3 mOhm shunt (current limit about 18 A), two
-BSC040N10NS5 in parallel, UVLO about 38 V, OVLO about 65 V, INA237 at
+Keyed. SMDJ60A TVS (96.8 V clamp), input capacitors, then the unit
+hot-swap: LM5069-2 (auto-retry), 3 mOhm shunt (current limit about
+18 A), two BSC040N10NS5 in parallel (both batches), 160 ms insertion,
+UVLO on 41.3 V (batch 1) or 38.0 V (batch 2), OVLO 64.6 V, current
+monitor U208 (INA237 on batch 1, INA228 on batch 2, both 85 V parts) at
 0x44 on the unit segment (its VBUS pin reads the hot-swap output, not
 the XT60 side). The limiter has no latch: after a fault it restarts
 every two seconds or so, for ever, which keeps the FETs inside their
@@ -404,6 +426,17 @@ the motherboard's front-panel pinout are not confirmed.
 | 5 | GND | |
 | 6 | GND | |
 
+The slot latch (U3 / U53) cuts the slot and holds it off until it is
+cleared. It is set through the OV_KILL node by three open-drain
+sources: the module's overvoltage comparator, the slot monitor's
+ALERT (power limit; the plane reports `power_limit` as well) and the
+PGOOD-loss trip (the module's PGOOD dropping while the slot runs). Its
+hardware power-on clear comes before the module's start-up glitch, so
+at every power-up the plane core firmware clears it, holds it clear
+for 100 ms at every switch-on and the whole time a slot is off.
+`clear_latch` clears it on command. A core without firmware leaves
+every slot latched after a power-up.
+
 ### Module mount
 
 | Standoff | Net |
@@ -422,8 +455,8 @@ degrees takes no screw.
 | Device | Address |
 |---|---|
 | TCA6424A expander (both slots, unit hot-swap control) | 0x22 |
-| INA238 slot A / slot B | 0x40 / 0x41 |
-| INA238 unit input | 0x44 |
+| Current monitor slot A / slot B (U2 / U52: INA237 on batch 1, INA228 on batch 2) | 0x40 / 0x41 |
+| Current monitor unit input (U208, as above) | 0x44 |
 | ADC121C027 module ID, slot A / slot B | 0x51 / 0x52 |
 
 Every unit carries the same addresses; the core's mux puts each unit on

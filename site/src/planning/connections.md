@@ -50,11 +50,21 @@ SPH-002T-P0.5S (24..30 AWG).
   plane core's J2 (LINK IN). Conductor order is pin order, so CANH and
   CANL are neighbours.
 - It carries the CAN FD link (500 kbit/s arbitration, 2 Mbit/s data
-  phase) and the controller's **only** power input: AUX_12V, about
-  12 V, which every core on the link feeds through its own diode from
-  its isolated 12 V supply. The controller draws about 0.2 A at 12 V.
-  With one plane on the link the controller runs from that plane's
-  core alone; with several, it stays up while any one core runs.
+  phase) and the controller's **only** power input in the tank:
+  AUX_12V, about 12 V, onto which every core on the link feeds its
+  isolated 12 V through its own diode. The controller draws about
+  0.2 A at 12 V (about 2 W).
+
+> **Open: controller power from the plane cores.** Not decided yet.
+> A core's isolated 12 V supply is designed for about 100 mA
+> (about 1.2 W); the controller needs about 0.2 A. One core therefore
+> cannot be counted on to run the controller, and how many it takes,
+> or whether the controller gets a supply of its own, is still to be
+> decided. Until it is, power the controller from its own 12 V supply,
+> isolated from the bus ground (see
+> [Isolation and grounds](#isolation-and-grounds)), and check `vin_v`
+> with USB unplugged before sealing.
+
 - J15 is keyed; the core's J2 is a bare 2x3 pin header and is not.
   A cable turned round at the core puts AUX_12V on CANH / CANL. Both
   transceivers survive that, but the link stays down and the controller
@@ -68,9 +78,6 @@ SPH-002T-P0.5S (24..30 AWG).
   limit their own output. The controller measures the input (VIN
   sense) and reports it as `vin_v`. Rules can act on it (`vin`
   source, in millivolts).
-- Open item: the controller's draw and the rating of a core's isolated
-  12 V supply are still to be checked against each other on the first
-  boards.
 
 ### Isolation and grounds
 
@@ -215,9 +222,14 @@ the input strip.
   165 W. **Open**: the plug is not chosen. The jack's pin is not
   measured, and no plug rated for 8.7 A has been found (the best found
   are rated 5 A).
-- The rail is switched, current-limited and metered by the slot, and
-  an overvoltage on the module output latches the slot off in
-  hardware. Nothing else is needed between the terminal and the node.
+- The rail is switched, current-limited and metered by the slot.
+  Three things set the slot's latch in hardware and cut the rail: an
+  overvoltage on the module output, the slot's power limit (if one is
+  configured), and the module's power-good dropping while the slot
+  runs. The node then reports `ov_latched` (with `power_limit` as well
+  for a power-limit trip), and `clear_latch` switches it back on once
+  the cause is found; see [Recovery](../operation/recovery.md). Nothing
+  else is needed between the terminal and the node.
 
 ### Front panel (J2, J52)
 
@@ -257,6 +269,11 @@ How it works, and what to check on your motherboard:
   running. Without it the node's host state reads `unknown`, and
   actions that depend on it (a clean `off`, `cycle`) lose their
   protection. Wire it, and verify it before sealing.
+- The whole front-panel cable is optional for a node whose BIOS powers
+  it on after AC loss. Leave J2 / J52 empty and set the node to
+  `front_panel: false` ([Nodes and boot policy](../commissioning/nodes.md)):
+  `on` and `off` then switch the rail, `off` is a hard cut with no
+  shutdown, and `reset` and `press` are refused.
 - The cable carries only switch and LED currents; 26..28 AWG is
   plenty. The block BOM makes it from 4 ways peeled off the same
   halogen-free 28 AWG flat cable as the link ribbon, red stripe on
@@ -266,10 +283,11 @@ How it works, and what to check on your motherboard:
 
 ### Port module mount (SO1-SO4, J3)
 
-Each slot carries one PM-19V-250W port module, screwed down with four
+Each slot carries one PM-19V-250W-B port module, screwed down with four
 M2 screws into the standoffs, which carry the module's power. The
 module's 2x3 pin header mates the aux socket J3 / J53 as it goes down
 (overvoltage kill, power good, module ID, run). The screw pattern is
 offset so that a module turned the wrong way does not take a single
-screw. A slot with no module reads as empty; see
-[Assembling and cabling planes](../commissioning/planes.md).
+screw. A slot with no module reads as empty, and the plane holds it
+off; see
+[Assembling and cabling planes](../commissioning/planes.md#7-fit-the-port-modules).

@@ -47,7 +47,7 @@ answers, so it needs a probe that is actually cabled and configured.
 | `hysteresis` | integer | How far the value must come back before an `auto` rule can fire again. |
 | `hold_s` | seconds | The condition must be true continuously this long. |
 | `action` | `act` with a `kind`, or `event` | `act` sends a verb; `event` only publishes `rule_fired`. |
-| `kind` | any verb of [Controlling nodes](../operation/nodes.md) | `on`, `off`, `force_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. |
+| `kind` | any verb of [Controlling nodes](../operation/nodes.md) | `on`, `off`, `force_off`, `force_button_off`, `force_power_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. |
 | `target` | `1`..`64`, `all`, `planeN`, `planeN.unitU` | What the verb acts on, with the same rules as any command: a node id or `all` for the node verbs, `planeN` for `plane_reboot`, `planeN.unitU` for `unit_reset`. |
 | `rearm` | `auto` (default) or `manual` | `manual` stays fired until acknowledged. |
 | `missing` | `ignore` (default) or `trip` | What a source with no value means: `ignore` waits for a value, `trip` counts it as the condition being true (hold included). Not for `changed`. |
@@ -84,6 +84,13 @@ shipped rule 1 has it, because with every probe gone there is no
 temperature watch at all. Do not enable such a rule on a frame without
 probes; it would fire after its hold time. The `rule_fired` event of a
 missing value has `"value": null`.
+
+A node with `front_panel` set to false has no LED to read: its `host`
+is always `unknown` (`node_host` reads 0, `node_host_on` reads 0) and
+its LED cross-check never shows. A rule on `node_host` or
+`node_host_on` says nothing about such a node (a rule waiting for the
+host to come on never fires); watch `node_on`, `node_power` or
+`node_watts` instead.
 
 ## What a rule's action can and cannot do
 

@@ -23,10 +23,12 @@ that is much cheaper to find now.
 
 ## Hardware verified
 
-- [ ] Controller runs from the link ribbon alone, with USB unplugged.
-      With more than one plane on the link: it stays up with any one
-      core's 48 V lead pulled.
-- [ ] `vin_v` reads about 12 V.
+- [ ] Controller runs from its 12 V supply alone, with USB unplugged,
+      and `vin_v` reads about 12 V while it runs. How the controller is
+      powered in the tank is still open (see
+      [Connections](../planning/connections.md#plane-link-and-power-j15));
+      do not seal a controller that relies on the plane cores' 12 V
+      until that is decided.
 - [ ] `link` on the console (or the status) shows the CAN link up,
       the error counters near zero and no bus-off.
 - [ ] Link LED on, `net` shows the expected address and mode.
@@ -40,11 +42,18 @@ that is much cheaper to find now.
 - [ ] Every node number matches the motherboard you expect: power each
       node off and on in turn from the Status page and watch which one
       reacts.
-- [ ] Every node's power LED reading matches reality, on and off.
-- [ ] `reset` visibly restarts a running node.
+- [ ] Every node with a front-panel cable: its power LED reading
+      matches reality, on and off, and `reset` visibly restarts it
+      while running.
+- [ ] Every node without one is set to `front_panel: false`, and
+      comes up by itself from its BIOS when its rail is switched on.
 - [ ] Every probe appears in the probe table with a sensible reading
       and has a name.
 - [ ] Dry contacts read closed when their float or switch is operated.
+- [ ] After a full power cycle of the bus (breaker off, then on), every
+      slot with a module comes back on: no node reads `ov_latched` and
+      no unit `unit_hot_swap_latched_off`. Check again a few minutes
+      later.
 - [ ] No fault shown for any plane, unit or node, or only the MQTT one
       while MQTT is still being set up.
 - [ ] Bus ground and controller ground are still separate: nothing in
@@ -71,10 +80,15 @@ that is much cheaper to find now.
 
 - [ ] Controller: running image is the `link-canfd` release you
       intend, `ota_0` holds it, nothing is `pending_verify`.
-- [ ] Planes: every core runs the plane firmware release you intend
-      (`plane-fd`, flashed over SWD). Plane cores cannot be updated
-      over the link yet (no plane bootloader), so after sealing a
-      plane keeps the image it has.
+- [ ] Planes: every core runs the plane firmware release you intend,
+      `plane-fd` built from master after 2026-11-26 at least (needed
+      for FD batch 2 units, see
+      [Flash a plane core over SWD](flash-core.md)). Plane cores are
+      flashed over SWD only and are not updated over the link, so after
+      sealing a plane keeps the image it has until its core is lifted
+      out.
+- [ ] Controller: on an FD batch 2 controller, `granite-fw` built from
+      master after 2026-11-26 (it reads the TMP75 board sensor).
 - [ ] Optional but strongly advised once per site: push a controller
       update over the air and watch it validate, then push a
       deliberately broken image and watch the board come back on the

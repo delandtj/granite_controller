@@ -14,8 +14,10 @@ follow them as well.
   handled by electronic limiters (one hot-swap per unit, one per slot,
   the port module's own current limit). The only fuse or breaker is
   **outside the fluid, per block or per branch** of the 48 V bus.
-- The bus is SELV: 48-60 V nominal, and every plane part on it is rated
-  100 V. Bus transients are clamped by a TVS at every board input.
+- The bus is SELV: 48-60 V nominal. The plane parts on it are rated
+  100 V, except the units' current monitors (INA237 on FD batch 1,
+  INA228 on batch 2), which are 85 V parts. Bus transients are clamped
+  by a TVS at every board input (96.8 V clamp).
 - The controller side (controller, Ethernet, USB, probes, the link
   ribbons and the 12 V they carry) is isolated from the bus on each
   plane core. This is
@@ -48,8 +50,11 @@ follow them as well.
   plugged into a socket, gold-plated contacts, no latch. The boards are held by the mounting
   bar they are screwed down to, not by the connector; keep every board
   screwed down so a joint cannot work loose. A joint that comes apart
-  leaves the units behind it on their hardware defaults (slots on, no
-  control).
+  takes the core's 3.3 V away from the units behind it (their logic
+  runs on it, over the chain), so they lose all control: no switching,
+  no presses, no readings, and their slot latches have no supply, so
+  no overvoltage cut either. By the schematic their running slots stay
+  on; this has not been tried on a board.
 - The ribbons (controller to core, core to unit 1) end in IDC sockets
   or plugs held by friction only. Dress them so they do not pull on
   the connector, with the strain reliefs fitted.
@@ -83,12 +88,13 @@ follow them as well.
 
 The commissioning chapters are written around these losses: every
 network-affecting change is commit-confirmed, controller firmware
-updates validate themselves and roll back, plane firmware is to be
-updated from the controller over the link (not possible yet: the plane
-bootloader is not written), and every controller has a recovery
+updates validate themselves and roll back, and every controller has a recovery
 token and optionally a fleet key so it can be reset to factory state
-from the network. Record the MAC and token of every controller and the
-address of every plane **before** they go into the fluid.
+from the network. Plane firmware is the exception: it is flashed over
+SWD only, so a sealed plane keeps its image until its core is lifted
+out. Flash the release you intend before sealing. Record the MAC and
+token of every controller and the address of every plane **before**
+they go into the fluid.
 
 ## Soak testing
 

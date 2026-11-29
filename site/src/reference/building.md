@@ -6,15 +6,17 @@ devboard features.
 
 ## Layout
 
-`firmware/Cargo.toml` is a workspace with four members; `granite-fw`
-is excluded on purpose and built on its own, because it is an ESP-IDF
-crate with its own target, linker and `.cargo/config.toml`.
+`firmware/Cargo.toml` is a workspace with five members; `granite-fw`
+and `plane-fd` are excluded on purpose and built on their own, because
+each has its own target, linker and `.cargo/config.toml` (ESP-IDF for
+the controller, `thumbv6m-none-eabi` for the plane core).
 
 | Path | What |
 |---|---|
 | `firmware/granite-core` | Hardware-independent controller core: the plane client (discovery, polling, plane jobs, events, config push, plane firmware updates), node settings, rules, config, messages, HTTP handlers, Modbus map. Host-tested with `cargo test`. Workspace member. |
 | `firmware/granite-proto` | The plane link wire format (frames, records, CRCs), `no_std`, shared by the controller and the plane. Workspace member. |
 | `firmware/plane-logic` | The hardware-free core of the plane firmware: plane model, sequencer, unit discovery and polling, link handler, update state machine, drivers for the unit board chips. `no_std`; builds for `thumbv6m-none-eabi`, and with the `sim` feature runs on the host. Workspace member. |
+| `firmware/mcp2518fd` | Driver for the MCP2518FD CAN FD controller, used by the controller's `link-canfd` image and the plane core. Workspace member. |
 | `firmware/granite-sim` | Host simulator: the real core and the real setup page over a fake controller, with fake planes that run the real `plane-logic`. Also `keygen`, `recover`, `modbus-map`. Workspace member. |
 | `firmware/granite-fw` | The ESP-IDF binary for the controller. Not a workspace member. |
 | `firmware/web` | The setup page (plain HTML/CSS/JS), gzipped into the image by `build.sh`. |
@@ -28,16 +30,24 @@ whole over SWD and cannot yet be updated over the link.
 
 ## Toolchain
 
-Rust nightly with `rust-src` (the ESP32-C6 is RISC-V, so upstream
-nightly plus `build-std`, not the Xtensa `esp` toolchain), `ldproxy`,
-`espflash`, and cmake, ninja, python3 and git for the ESP-IDF build.
-The first build downloads ESP-IDF v5.5.5 into `~/.espressif`.
+Rust **nightly-2026-10-08** with `rust-src` (the ESP32-C6 is RISC-V,
+so upstream nightly plus `build-std`, not the Xtensa `esp` toolchain),
+`ldproxy`, `espflash`, cmake, ninja, python3 and git for the ESP-IDF
+build, and libclang 21 for bindgen. The first build downloads ESP-IDF
+v5.5.5 into `~/.espressif`.
 
 ```sh
-rustup toolchain install nightly
-rustup component add rust-src --toolchain nightly
+rustup toolchain install nightly-2026-10-08 --profile minimal -c rust-src -c clippy
 cargo install ldproxy espflash
+export LIBCLANG_PATH=/usr/lib/llvm21/lib   # when the system clang is newer (Arch: clang21)
 ```
+
+The nightly is pinned in `granite-fw/rust-toolchain.toml`, so cargo
+picks it up inside `granite-fw`. Later nightlies do not build the
+controller (std fails on the ESP-IDF `stat` fields, or rustc panics in
+esp-idf-svc), and libclang 23 breaks the esp-idf-sys bindings; the
+firmware README, "Toolchain install", has the details and how to move
+the pin.
 
 ## Build
 
@@ -48,9 +58,13 @@ cargo build --release
 
 Output: `target/riscv32imac-esp-espidf/release/granite-fw` (an ELF;
 espflash converts it while flashing). Features `wifi-dev`, `rgb-led`,
-`devboard` and `hwtest` are for bare devkits only, and the
-`*-test` features are bench fault injections; none of them may be in
-an image that goes on a controller.
+`devboard` and `hwtest` are for bare devkits only, `link-bench` lets an
+image confirm itself without its link hardware (it turns off the
+validation gate that rolls back an image that cannot see its
+MCP2518FD; `devboard` pulls it in), `rev-c` is the rev C bench board
+(`link-i2c` under that name, built with `--no-default-features`), and
+the `*-test` features are bench fault injections. None of them may be
+in an image that goes on a controller.
 
 Each image drives exactly one plane link, chosen by a cargo feature:
 `link-canfd` (the default) for controller-fd, `link-i2c` for the rev D
@@ -58,7 +72,8 @@ board, which was never built. **Flash `link-canfd`.** The image
 carries its link kind, and an over-the-air upload of an image of the
 other kind, or with no marker, is refused (HTTP 400 and an `ota failed`
 event), so the first `link-canfd` image goes onto a board over USB.
-The CAN FD link driver has not run on hardware yet.
+The CAN FD link has run on the bench since 2026-11-25: a controller-fd
+drives a plane core over it, with one plane on the bus so far.
 
 Optional at build time:
 
@@ -141,9 +156,33 @@ a 4 KB signature sector, so there is no separate padding step. The
 commands above were verified on 2026-10-10 with espflash 4.6.0 and
 esptool/espsecure 5.3.1 on a default release build.
 
-**Unverified:** that a board built with `sdkconfig.defaults.signing`
-accepts such an image over OTA. No image has been pushed to a board
-yet; try the first one on a bench board.
+Plain (unsigned) images have been pulled over the air onto a bench
+controller-fd and came up `valid`. **Unverified:** that a board built
+with `sdkconfig.defaults.signing` accepts a signed image over OTA; try
+the first one on a bench board.
+
+### Pulling an image on the bench
+
+The procedure that has worked on the bench: serve the `.bin` over plain
+`http://` and send the `ota` command with its SHA-256. Plain HTTP saves
+the second TLS session's heap on top of the broker's; the hash, which
+arrives over the authenticated command channel, is what decides whether
+the image is taken. An `https://` URL works as well, but its server
+must chain to `mqtt.ca_pem`, the only CA the pull trusts.
+
+```sh
+cd firmware/granite-fw
+espflash save-image --chip esp32c6 target/riscv32imac-esp-espidf/release/granite-fw granite-fw.bin
+sha256sum granite-fw.bin
+python3 -m http.server 8099 --bind <workstation ip>     # in this folder
+mosquitto_pub -h <broker> -t <topic_root>/<site>/<device>/cmd -m \
+  '{"v":1,"id":"ota-1","action":"ota","args":{"url":"http://<workstation ip>:8099/granite-fw.bin","sha256":"<64 hex>"}}'
+```
+
+Watch `.../event` for the `ota` phases: `verified` (the controller
+then reboots), then `pending_verify` and `valid` once the new image has
+passed probation. The Firmware page upload is the alternative without a
+broker.
 
 ## Plane core firmware
 

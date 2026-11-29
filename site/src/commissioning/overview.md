@@ -9,28 +9,38 @@ done over the network.
 
 | Step | Where | Chapter |
 |---|---|---|
-| 1. Assemble the planes, set their addresses, make and fit the ribbons, terminate the link, connect power and nodes | frame, bus off | [Assembling and cabling planes](planes.md) |
-| 2. Flash the controller firmware, record MAC and recovery token | bench, USB | [Flash and first boot](first-boot.md) |
-| 3. Connect Ethernet and power, find the controller, set the admin password | bench or frame, network | [First setup](first-setup.md) |
-| 4. Fix the network configuration (DHCP reservation or static) | network | [Network configuration](network.md) |
-| 5. Check every plane is found, verify every node's power and LED sense, set names and boot policy, cable and name the probes | frame, network | [Nodes and boot policy](nodes.md) |
-| 6. Connect the broker | network | [MQTT](mqtt.md) |
-| 7. Enable Modbus if a master needs it | network | [Modbus TCP](modbus.md) |
-| 8. Enable the rules you want to run without the network | network | [Rules](rules.md) |
-| 9. Verify, export the configuration, seal | frame | [Checklist before sealing](before-sealing.md) |
+| 1. Flash every plane core with the plane firmware (plane-fd built from master after 2026-11-26) | bench, SWD | [Flash a plane core over SWD](flash-core.md) |
+| 2. Assemble the planes, set their addresses, make and fit the ribbons, terminate the link, connect power and nodes | frame, bus off | [Assembling and cabling planes](planes.md) |
+| 3. Flash the controller firmware, record MAC and recovery token | bench, USB | [Flash and first boot](first-boot.md) |
+| 4. Connect Ethernet and power, find the controller, set the admin password | bench or frame, network | [First setup](first-setup.md) |
+| 5. Fix the network configuration (DHCP reservation or static) | network | [Network configuration](network.md) |
+| 6. Check every plane is found, verify every node's power and LED sense, set names and boot policy, cable and name the probes | frame, network | [Nodes and boot policy](nodes.md) |
+| 7. Connect the broker | network | [MQTT](mqtt.md) |
+| 8. Enable Modbus if a master needs it | network | [Modbus TCP](modbus.md) |
+| 9. Enable the rules you want to run without the network | network | [Rules](rules.md) |
+| 10. Verify, export the configuration, seal | frame | [Checklist before sealing](before-sealing.md) |
 
-Steps 1 and 2 are independent and can run in parallel. Steps 4 to 8
+Steps 1 and 2 (cores, then planes) and step 3 (the controller) are
+independent and can run in parallel. A core goes into a plane only
+once it is flashed: a powered core without working firmware leaves
+every slot of its plane latched off. Steps 5 to 9
 can be done in any order and repeated; the configuration lives in flash
 on the controller and survives reboots and firmware updates. The plane
 addresses live on the planes' DIP switches and nowhere else.
 
 ## What protects you from mistakes
 
-- **Every slot defaults ON in hardware.** A plane core that is
-  unpowered, in reset or crashed, a missing controller, a pulled link
-  ribbon or a separated chain joint never cuts a node. The overvoltage cut,
-  the slot and unit current limits and the module's own limit all work
-  without any firmware.
+- **A running node stays on.** A plane core that crashes, hangs or
+  resets, a missing controller or a pulled link ribbon never cuts a
+  node that is running. The overvoltage cut, the slot and unit current
+  limits and the module's own limit all work without any firmware.
+- **But a plane needs its core's firmware to come up.** Every time a
+  unit gets power, the port modules' start-up sets each slot's latch,
+  and the plane core firmware clears it. After a bus power-up behind a
+  core with no firmware, or a crashed one, every slot stays latched off
+  (`ov_latched`) until the firmware runs. A separated chain joint takes
+  the core's 3.3 V away from the units behind it: their slots stay on,
+  but with no control and no overvoltage cut.
 - **Nothing moves a node on its own.** A controller reboot, a crash or
   a firmware update never changes node power: OFF is held by the plane,
   not the controller, and no boot policy runs for a controller restart.
@@ -52,7 +62,7 @@ addresses live on the planes' DIP switches and nowhere else.
   HTTPS request). If it cannot, the bootloader returns to the previous
   image - the update never overwrote it, so it is still the last image
   that proved itself. A controller whose planes do not answer can still
-  take an update, as long as it has power (from a core on the link, or
+  take an update, as long as it has power (12 V on the link ribbon, or
   USB on the bench).
 - **Factory reset works without the password.** The per-device recovery
   token, or a fleet key you hold, resets a controller over the network.
@@ -67,8 +77,10 @@ addresses live on the planes' DIP switches and nowhere else.
 - `mosquitto_sub` and `mosquitto_pub` or your broker's tools for MQTT.
 - `espflash` and a serial terminal (`picocom`, `screen`, or
   `espflash monitor`) on the bench.
-- An SWD probe with an ARM Cortex 10-pin 1.27 mm cable for the plane
-  cores' firmware.
+- An ST-LINK SWD probe with a 10-pin 1.27 mm SWD ribbon or a
+  Tag-Connect TC2030-CTX-NL cable, and a 10-pin breakout (Adafruit
+  2743), for the plane cores' firmware; see
+  [Flash a plane core over SWD](flash-core.md).
 - A multimeter, an IDC press plier for the ribbons (a parallel press,
   for example Duratool D03028), a crimp plier for JST GH (1.25 mm) and,
   for the probe, dry-contact and sensor cables, JST PH (2.0 mm) (for

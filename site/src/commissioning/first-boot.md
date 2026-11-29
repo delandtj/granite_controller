@@ -54,25 +54,28 @@ bench over SWD; see
 Open the console:
 
 ```sh
-espflash monitor --port /dev/ttyACM0 --elf $ELF
+espflash monitor --port /dev/ttyACM0 --elf target/riscv32imac-esp-espidf/release/granite-fw
 # or any serial terminal, the baud rate is irrelevant on USB:
 picocom /dev/ttyACM0
 ```
 
-On a controller with an empty `nvs` the firmware prints, once:
+On a controller with an empty `nvs` the firmware prints:
 
-- the device id and MAC (`granite-xxxxxx`),
-- the **recovery token**: 32 base32 characters in eight groups of
-  four, `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`,
-- the SHA-256 fingerprint of the freshly generated HTTPS certificate,
-- a `boot complete: free heap ...` line, then a `heartbeat` line every
+- the device id and MAC (`granite-xxxxxx`), as on every boot,
+- **once, on this first boot only**, the **recovery token**: 32 base32
+  characters in eight groups of four,
+  `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`,
+- the SHA-256 fingerprint of the freshly generated HTTPS certificate
+  (`device cert sha256 ...`, also on every boot),
+- a `boot complete: heap ...` line, then a `heartbeat` line every
   10 s.
 
 **Write down the MAC and the recovery token together, now.** The token
 is printed again by the `recovery-token` console command for as long as
 you have USB access, and shown once on the setup page when the password
-is set there (not if you set it from the console, and not after a
-factory reset). After sealing, that token or a fleet key is the only
+is set there (not if you set it from the console). A factory reset
+keeps the token but forgets that it was shown, so the first password
+set on the page after a reset shows it again. After sealing, that token or a fleet key is the only
 way to recover a controller whose password or network is lost.
 
 Expect log lines about the probes, the board temperature sensor and the
@@ -86,9 +89,10 @@ command prints the link kind and the CAN counters (frames in and out,
 timeouts, error counters, bus-off count). A line that says the marker
 is wrong or malformed means the build is wrong: flash the right one.
 
-**Current firmware.** The CAN FD link driver has not run on hardware
-yet; the first controller-fd and plane boards are where it is first
-tried. An image that cannot bring up its link hardware (no MCP2518FD
+**Current firmware.** The CAN FD link has run on the bench since
+2026-11-25, a controller-fd driving one plane core; a full block of
+planes on one bus has not been tried yet. An image that cannot bring up
+its link hardware (no MCP2518FD
 answering) does not confirm itself after an over-the-air update and is
 rolled back. The four dry-contact inputs are not mapped to pins in the
 firmware yet and report "never read".

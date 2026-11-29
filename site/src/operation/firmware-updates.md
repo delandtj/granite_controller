@@ -131,8 +131,8 @@ Back it up before the first signed build goes into a tank.
 ## Plane firmware updates
 
 **Status: not usable in the field yet.** The controller side of the
-update is written and tested against the simulated plane, but pieces
-around it do not exist or have not run:
+update is written and tested against the simulated plane, and both
+ends of the CAN FD link run on the bench, but two pieces do not exist:
 
 - the plane bootloader `plane-boot`. The plane application
   (`plane-fd`) exists, but without the bootloader it is flashed whole
@@ -140,8 +140,14 @@ around it do not exist or have not run:
   [Recovery](recovery.md#bench-recovery-of-a-plane-core));
 - a way to hand the controller a plane image: the controller's OTA
   image does not carry one yet, and there is no API route or command
-  that uploads a plane image or starts a plane update;
-- the CAN FD link on hardware: neither end has run on a board yet.
+  that uploads a plane image or starts a plane update.
+
+**Which cores will take link updates.** Every core built so far,
+the first and second batches alike, carries the STM32G070. The plane
+bootloader is planned for the STM32G0B1 variant of the core, which
+has room for two images; a G070 core stays on SWD for good, so plan
+on lifting a plane out for its firmware. Check the MCU marking on the
+core if in doubt.
 
 What follows is how the update is built, so that it behaves this way
 once those pieces arrive.

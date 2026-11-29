@@ -156,7 +156,9 @@ that misses two transactions in a row is declared lost:
 - its bit drops out of the plane bitmap (input register 15), and fault
   bit 0 ("a plane stopped answering") goes up and stays up until that
   address answers again; fault bit 7 is set when no plane answers at
-  all. Both bits also light the status LED red at 2 Hz,
+  all. The controller board's own LED does not show either; only a
+  development board built with the `rgb-led` feature turns its colour
+  LED red at 2 Hz for them (see [Status LED](led.md)),
 - its nodes drop out of the state payload, jobs that were running on
   it fail with `link_lost`, and new commands to its nodes are refused
   as absent.
@@ -175,10 +177,6 @@ a link that goes bus-off recovers by itself and is counted. When the controller 
 `address_collision`, two planes are set to the same address; only
 fixing the switches helps.
 
-**Current firmware:** the controller's CAN FD link driver has not run
-on hardware yet; see
-[Flash and first boot](../commissioning/first-boot.md#2-watch-the-first-boot).
-
 ## A plane that rebooted
 
 `plane_rebooted` says the plane came back with a new boot count. After
@@ -194,16 +192,27 @@ and the controller re-applies `power_off` to every node it last
 commanded rail-off, which shows up as `intended_off_reapplied` with
 the node list. The controller keeps that list in its own flash, so
 this also works when both rebooted. A node you turned on since is not
-in the list and is left alone.
+in the list and is left alone. The list also holds a node whose
+`force_off` cut its rail but ended `failed` (controller and plane
+firmware from master after 2026-11-26).
+
+The re-apply runs on every slot report for as long as the plane flags
+the loss, and the flag stays up until the plane is reset with its
+supply kept (a `plane_reboot` clears it). If a node keeps going dark
+some seconds after it comes up, look for `intended_off_reapplied` naming it, and
+switch it on with `on`, `power_on`, `cycle` or `clear_latch`: any of
+them takes it out of the list, whatever its outcome. See
+[Controlling nodes](nodes.md#when-something-reboots).
 
 ## Latches
 
-Latches are never cleared automatically. Find the cause first, then
-clear the latch by command.
+A fault latch is never reset behind your back. Find the cause first,
+then clear the latch by command. The plane's log (below) usually says
+what tripped.
 
 | Event | What happened | Clear with |
 |---|---|---|
-| `ov_latched` | The slot's overvoltage latch cut the node. | `clear_latch` on the node |
+| `ov_latched` | The slot's overvoltage latch cut the node. | `clear_latch` on the node, or any cut of its rail (`power_off`, then `power_on`) |
 | `power_limit_trip` | The slot's power limit tripped its latch. | `clear_latch` on the node |
 | `retry_limit_reached` | The slot's hot-swap kept dropping out; the plane set the slot OFF. | `on` or `power_on` on the node |
 | `unit_hot_swap_latched_off` | A unit board's input hot-swap faulted and the plane is holding it off; both of its nodes are dark. `latched_off` is set on the unit in the state payload. | `unit_reset` on the unit |
@@ -225,6 +234,29 @@ The same over MQTT:
 Units are numbered 0-3 in the order of the chain: `plane0.unit0` is
 the first unit board on plane 0.
 
+The two latches behave differently:
+
+- **The slot overvoltage latch** is cleared by `clear_latch`, and
+  also by the plane in three cases that are start-up artifacts of the
+  module, not fault resets: once each time a unit board's input comes
+  up, held for 100 ms across every switch-on of a slot that is not
+  latched, and held for as long as a slot is switched off. So any cut
+  of a latched slot's rail clears it, and the next switch-on comes up
+  clear. An overvoltage that is still there latches again about
+  100 ms later and is reported again.
+- **The unit hot-swap hold** is never cleared automatically. Only
+  `unit_reset` or the plane losing power drops it.
+
+A rail-on verb (`on`, `power_on`, `cycle`, `clear_latch`) on a slot
+that ends latched reports `failed` with `slot latched: <latch>`, not
+`done`.
+
+A slot whose module ID reads open or unknown (`module_class`) is not
+switched on, and a running slot whose ID goes open for about a second
+is switched off: check the module's seating and its auxiliary contact
+before anything else. This needs controller and plane firmware from
+master after 2026-11-26.
+
 A unit's input hot-swap restarts on its own after a fault, about once
 every two seconds, for ever: the limiter has no latch of its own. The
 plane is the latch. When it sees the unit's power-good drop for half a
@@ -245,6 +277,39 @@ the plane loses power: the unit then retries until the plane has booted
 and seen the fault again. A unit whose plane is dead or unplugged from
 the chain retries for ever and is never held off - by design, since
 nothing in the fluid should depend on firmware to carry power.
+
+## Reading a plane's log
+
+Each plane keeps its own log ring, the last eight lines of what it saw
+and did: a latch, a hot-swap that dropped out, a sequence that failed,
+its own boot. This is the place to look for why a unit or slot latched.
+
+The controller reads the ring by itself after a plane reports trouble
+(`ov_latched`, `unit_hot_swap_latched_off`, `retry_limit_reached`,
+`power_limit_trip`, `sequence_failed`, `pgd_lost`, `plane_boot`,
+`rolled_back`) and after a plane reboots, at most once per plane every
+3 s. Each new line goes to the controller's log and so to the MQTT
+`.../log` topic, with target `planeN` and the plane's own uptime in
+front: `[plane <ms> ms] ...`. `sys.log_level` filters these like any
+other log line.
+
+To read it on demand, over MQTT:
+
+```json
+{"v":1,"id":"pl-1","action":"plane_log","target":"plane7"}
+```
+
+or over the API:
+
+```sh
+curl -sk -H "Authorization: Bearer $T" "$B/api/v1/planes/7/log"
+# {"ok":true,"plane":7,"lines":[{"uptime_ms":..,"level":..,"text":".."}],"stale":false}
+```
+
+`level` is the plane's own: 1 error, 2 warning, 3 info, anything
+higher debug. The reply is a fresh read of the ring. `"stale": true` means the plane
+did not answer and the lines are the last ones the controller read. A
+plane that is not present is a 404 over the API.
 
 ## Rebooting a plane
 
@@ -279,11 +344,12 @@ until the core runs again.
 
 ## Bench recovery of a plane core
 
-**Status:** the plane core application (`plane-fd`) exists and is
-flashed whole over SWD; it has not run on a board yet. Its bootloader
-`plane-boot` is not written, so today SWD writes the application alone
-and the A/B image swap below is the one ADR 0002 lays down for when
-the bootloader exists.
+**Status:** the plane core application (`plane-fd`) runs on the
+first cores and is flashed whole over SWD. Its bootloader `plane-boot`
+is not written, so today SWD writes the application alone and the A/B
+image swap below is the one ADR 0002 lays down for when the bootloader
+exists. Cores with the STM32G070 (every core built so far) stay on SWD
+for good; see [Firmware updates](firmware-updates.md#plane-firmware-updates).
 
 A plane core is recovered out of the fluid, on the bench, over SWD.
 The core board has two SWD connectors on the same lines (SWDIO,

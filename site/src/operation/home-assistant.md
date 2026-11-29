@@ -13,13 +13,18 @@ block per node you care about.
 
 ## What the templates read
 
-- `.../status` (retained): `{"v":1,"online":true,"fw":"..","ip":"..","uptime_s":N,"boot_reason":"..","ota":".."}`;
-  the last will sets `"online":false`.
+- `.../status` (retained): `{"v":1,"online":true,"fw":"..","ip":"..","uptime_s":N,"boot_reason":"..","ota":".."}`,
+  plus a `heap` object on builds that report it; the last will sets
+  `"online":false`.
 - `.../state` (retained, on change and every `t_state_s`):
   `nodes[]` with one entry per **present** node, each carrying `node`
   (the id, 1..64), `name`, `plane`, `slot`, `unit`, `power`, `host`,
-  `v`, `a`, `w`, `temp_c`, `energy_wh`, `faults` and `last_job`;
-  `planes[]` with `plane`, `bus_v`, `temp_c` and `units[]`; plus
+  `front_panel`, `v`, `a`, `w`, `w_min`, `w_max`, `temp_c`,
+  `energy_wh`, `module_class`, `faults` and `last_job` (`busy` only
+  while a sequence runs, `faults` only when there are any);
+  `planes[]` with `plane`, `address`, `type`, `firmware`, `bus_v`,
+  `temp_c`, `boot_count`, `uptime_s`, `image_state`, `units[]` and,
+  when set, `sequence_running` and `intended_state_lost`; plus
   `probes[]`, `board_temp_c`, `vin_v`, `dry_in[]`, `link_up`,
   `mqtt_connected`, `uptime_s`.
 - `.../cmd`: `{"v":1,"id":"<any>","action":"<verb>","target":<node id>}`;
@@ -64,6 +69,10 @@ mqtt:
       unique_id: granite_37adc7_node_9_force_off
       command_topic: "granite/default/granite-37adc7/cmd"
       payload_press: '{"v":1,"id":"ha-9-force","action":"force_off","target":9}'
+    - name: "Frame 1 node 9 hold power button"
+      unique_id: granite_37adc7_node_9_force_button_off
+      command_topic: "granite/default/granite-37adc7/cmd"
+      payload_press: '{"v":1,"id":"ha-9-hold","action":"force_button_off","target":9}'
     - name: "Frame 1 node 9 power cycle"
       unique_id: granite_37adc7_node_9_cycle
       command_topic: "granite/default/granite-37adc7/cmd"
@@ -156,13 +165,23 @@ mqtt:
   for such a node template on `power` instead (`on` or `starting`),
   and use `power_on` / `power_off` as the payloads if what you want to
   switch is the rail.
+- A node with `front_panel` false (no PWR, RST or LED cabled) has
+  `host` always `unknown`, so the switch above always reads OFF, and
+  its `off` payload is a hard rail cut, not a shutdown. Template such a
+  node on `power`, and leave out the reset and hold buttons: they are
+  refused for it.
+- The "force off" button always ends with the rail down, standby power
+  included, even when the host obeyed the 5 s hold. "Hold power
+  button" (`force_button_off`) is the hold alone and never touches the
+  rail; use it where losing the BMC or wake-on-LAN matters.
 - `host` is only `off` when the slot also draws at least the `nodes`
   setting `host_detect_w` (default 3.0 W) or has had its LED lit since
   the rail came up; otherwise it is `unknown`, because a dark LED and
   an empty slot look the same to the opto. The templates above read
   anything but `on` / `sleep` as OFF, so they need no change - but a
   sensor that shows the raw value will say `unknown` for a slot with no
-  node in it. See [Nodes](nodes.md).
+  node in it. See
+  [Host detection](../commissioning/nodes.md#host-detection).
 - `id` in a command is what the ack is keyed on. HA payloads are static,
   so acks of the same button share an id; that only matters if you
   correlate acks in an automation.

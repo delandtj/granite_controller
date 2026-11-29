@@ -1,13 +1,26 @@
 # Flash a plane core over SWD
 
-A plane core comes from the factory blank. Flash it once on the bench,
-out of the fluid, before it goes into a plane. Later images go the same
-way until the bootloader `plane-boot` exists (see
-[Firmware updates](../operation/firmware-updates.md)).
+A plane core comes from the factory blank. Flash it on the bench, out
+of the fluid, before it goes into a plane. SWD is the only way onto a
+core: the cores of both FD batches are STM32G070s and take no update
+over the link, so later images go the same way, with the core out of
+the fluid (see [Firmware updates](../operation/firmware-updates.md)).
 
-First done end to end on 2026-11-25: an EEmaker STLink-V2.1 on J5
-through the cut TC2030-CTX-NL, core on 47.8 V. The core booted, found
-its MCP2518FD, and the controller saw the plane over the link at once.
+**Which image.** Every core needs plane-fd built from master after
+2026-11-26:
+
+- it reads the INA228 current monitors of FD batch 2 units; an older
+  image reads them with the wrong scaling (wrong volts, amps and watts,
+  and a wrong power limit). It tells the monitor type from the chip
+  itself, so the same image runs batch 1 units as before;
+- it holds the slot latch clear while a slot is off and for 100 ms at
+  every switch-on, so a slot switched off and on again does not come
+  back latched;
+- it holds a slot off whose module ID reads open (no module, or a
+  module whose aux contact is lost).
+
+A core sealed into a plane keeps its image, so flash this one before
+sealing.
 
 ## What you need
 
@@ -19,6 +32,7 @@ its MCP2518FD, and the controller saw the plane over the link at once.
 | or Tag-Connect TC2030-CTX-NL | held on core J5 instead of the ribbon; its 10-pin end goes into the breakout |
 | 4 jumper wires, female both ends | breakout to ST-LINK |
 | Bench supply and an XT30 lead | 31-48 V, current limit about 0.1 A |
+| A tie-on tag per core | to mark it flashed, with the date of the image |
 | PC with the toolchain | `rustup target add thumbv6m-none-eabi`, `probe-rs` (see [Building and flashing](../reference/building.md#plane-core-firmware)) |
 
 On Linux, install the probe-rs udev rules once so the ST-LINK is usable
@@ -66,8 +80,7 @@ breakout it is the same as the J6 ribbon.
 3. The **3V3** and **12V** LEDs on the underside light. If not, switch
    off and check the supply. Both regulators turn on at about 30.2-30.3
    V typical, up to about 31.8 V worst case; if a core does not start at
-   31 V, raise the voltage (bench fallback in `docs/handoff.md`,
-   2026-11-23).
+   31 V, raise the voltage.
 4. Connect the probe: the ribbon into J6 and the breakout, pin 1 (red
    stripe) to pin 1 at both ends. Or press the TC2030-CTX-NL onto J5,
    its three pins in the three holes, and hold it flat and still until
@@ -78,9 +91,10 @@ breakout it is the same as the J6 ribbon.
    probe-rs does not scan every USB device (on one PC the scan reset a
    USB keyboard).
 6. Flash the default build (`link-mcp`, STM32G070CB with the
-   MCP2518FD, the first batch):
+   MCP2518FD, both FD batches) from an up-to-date master:
 
    ```sh
+   git pull                 # master after 2026-11-26, see above
    cd firmware/plane-fd
    cargo run --release      # = probe-rs run --chip STM32G070CBTx
    ```
@@ -99,7 +113,7 @@ breakout it is the same as the J6 ribbon.
 7. The **RUN** LED on top blinks. Stop the log with Ctrl+C: the image
    stays on the core.
 8. Switch the supply off, then unplug. Mark the core as flashed with a
-   tie-on tag (no adhesive labels, see
+   tie-on tag, with the date of the image (no adhesive labels, see
    [Immersion constraints](../planning/immersion.md)).
 
 The plane address comes from SW1 on the core, not from the image, so a
@@ -116,5 +130,6 @@ reflash keeps it.
 | Flashes, RUN does not blink | keep the log and see [Recovery](../operation/recovery.md#bench-recovery-of-a-plane-core) |
 
 Units have no LEDs. Their logic runs on 3.3 V from the core over the
-chain, and their slots only switch on above 41.3 V, so on a 31 V bench
-supply a unit shows nothing.
+chain, and their input and slots only switch on above 41.3 V (FD batch
+1) or 38.0 V (FD batch 2), so on a 31 V bench supply a unit shows
+nothing.

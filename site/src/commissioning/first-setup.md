@@ -49,7 +49,9 @@ Enter a password of at least 8 characters, twice.
 
 The response card shows the **recovery token once** (only on this
 first setup from the page; a board that had its password set over USB
-or that was factory-reset does not show it again). Tick "I have
+does not show it here). After a factory reset the board shows the same
+token again on the first password set from the page, because whoever
+sets it up then may not be the person who wrote it down. Tick "I have
 written it down" only after you have, and keep it next to the MAC.
 
 Over the API the same step is:
@@ -97,7 +99,9 @@ cargo run -p granite-sim -- keygen        # writes ~/.config/granite/fleet-recov
 The command prints the public key in PEM form. Paste it into "Fleet
 recovery key" on the Security page (or `PUT /api/v1/security/fleet-key`
 with `{"pem":"..."}`). The private key stays on the workstation, never
-on a board. Replacing the key later needs the admin password.
+on a board. Any logged-in session or API token can replace the key
+later; the password is not asked again, so guard API tokens
+accordingly.
 
 Boards can also be built with the public key baked in through the
 `FLEET_RECOVERY_PUBKEY` environment variable at build time, so a fresh
@@ -121,11 +125,12 @@ curl -sk -b jar $B/api/v1/status          # everything at once
 
 Two limits of the current firmware:
 
-- The CAN FD link driver has not run on hardware yet, so what the
-  first controller-fd and plane boards show here is still to be found
-  out on the bench. The
-  simulator (`cargo run -p granite-sim -- serve --scenario granite-sim/scenarios/two-planes.toml` in `firmware/`)
-  shows what a populated answer looks like.
+- The CAN FD link has run on the bench with one controller-fd and one
+  plane core; a full block of planes on one bus has not been tried yet.
+  The simulator (`cargo run -p granite-sim -- serve --scenario
+  granite-sim/scenarios/two-planes.toml` in `firmware/`) shows what a
+  populated answer looks like.
 - The setup page (Status, Nodes) still has the rev C layout and does
-  not show planes or units. Use the API calls above until it is
-  updated.
+  not show planes or units, the `front_panel` setting, the hard-cut
+  label or the `force_button_off` and `force_power_off` verbs. Use the
+  API calls above until it is updated.

@@ -35,16 +35,17 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/session` | none | `{ok, authenticated, password_set, locked_out, lockout_left_s}` |
 | GET | `/api/v1/status` | yes | Status page data: identity, `boot_reason`, `uptime_s`, `free_heap`, `state`, `net`, `mqtt`, `ota`, `staged`, `modbus` |
 | GET | `/api/v1/state` | yes | The state snapshot (same as the MQTT `state` payload) |
-| GET | `/api/v1/nodes` | yes | `{ok, settings: <nodes section>, nodes: [...], verbs: [...]}`; `nodes` is the `nodes` array of the state payload, `verbs` the twelve plane verbs |
-| POST | `/api/v1/nodes/<target>/<verb>` | yes | Submit a plane verb. `<target>` is a node id `1`..`64`, `all`, `planeN` or `planeN.unitU`; `<verb>` is one of `on`, `off`, `force_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. The body is the `args` object, bare or as `{"args":{..}}` (optional). 200 with `accepted` and the `job` id, 400 when refused. Add `?wait=1` to hold the reply until the plane reports (30 s cap, see below). An unknown verb or a malformed target is a 404 |
+| GET | `/api/v1/nodes` | yes | `{ok, settings: <nodes section>, nodes: [...], verbs: [...]}`; `nodes` is the `nodes` array of the state payload, `verbs` the fourteen plane verbs |
+| POST | `/api/v1/nodes/<target>/<verb>` | yes | Submit a plane verb. `<target>` is a node id `1`..`64`, `all`, `planeN` or `planeN.unitU`; `<verb>` is one of `on`, `off`, `force_off`, `force_button_off`, `force_power_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. The body is the `args` object, bare or as `{"args":{..}}` (optional). 200 with `accepted` and the `job` id, 400 when refused. Add `?wait=1` to hold the reply until the plane reports (30 s cap, see below). An unknown verb or a malformed target is a 404 |
 | GET | `/api/v1/planes` | yes | `{ok, planes: [...], update_policy}`; `planes` is the `planes` array of the state payload |
 | GET | `/api/v1/planes/<0-7>` | yes | `{ok, plane: {..}, nodes: [..]}`: the controller's full model of one plane and its present nodes, in raw plane units (see below); 404 if the plane does not answer |
 | GET | `/api/v1/planes/<0-7>/units` | yes | `{ok, plane, units: [..]}`: the unit boards of one plane, raw units; 404 if the plane does not answer |
+| GET | `/api/v1/planes/<0-7>/log` | yes | `{ok, plane, lines: [{uptime_ms, level, text}], stale}`: the plane's own log ring, read for this request (see below); 404 if the plane does not answer, 409 if the read is refused |
 | POST | `/api/v1/cmd` | yes | A raw command, identical to the MQTT `cmd` payload |
 | GET | `/api/v1/config` | yes | Full export (no secrets) |
 | PUT | `/api/v1/config` | yes | Import a full document |
-| GET | `/api/v1/config/<section>` | yes | One of `net`, `mqtt`, `nodes`, `rules`, `sec`, `sys` |
-| PUT | `/api/v1/config/<section>` | yes | Validate, then stage (`net`, `mqtt`, `sec`) or save; `{ok, section, staged, confirm_s}` |
+| GET | `/api/v1/config/<section>` | yes | One of `net`, `mqtt`, `switch`, `switch2`, `nodes`, `rules`, `sec`, `sys` |
+| PUT | `/api/v1/config/<section>` | yes | Validate, then stage (`net`, `mqtt`, `sec`, `switch`, `switch2`) or save; `{ok, section, staged, confirm_s}` |
 | POST | `/api/v1/config/confirm` | yes | Make staged sections permanent; 409 if nothing is staged |
 | POST | `/api/v1/config/revert` | yes | Drop staged sections; 409 if nothing is staged |
 | GET | `/api/v1/config/export` | yes | Same as GET config, as a download |
@@ -52,7 +53,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/rules` | yes | The rules section |
 | PUT | `/api/v1/rules` | yes | `{"rules":[..]}` or a bare array |
 | POST | `/api/v1/rules/<id>/ack` | yes | Acknowledge a manual rule |
-| POST | `/api/v1/probes/scan` | yes | Request a 1-wire re-scan (accepted; not yet wired to the bus) |
+| POST | `/api/v1/probes/scan` | yes | Walk the 1-wire bus again: `accepted` at once, the controller walks the bus within a second and logs the ROM ids it found (see the MQTT `probe_scan`) |
 | GET | `/api/v1/firmware` | yes | `{running, state, pending_verify, validate_left_s, slots[{label,state,version,size}], key_id, rollback_available}` |
 | POST | `/api/v1/firmware/upload` | yes | Raw `.bin` body -> `{ok, slot, bytes, reboot_required}`; 503 while another update or a switch page read holds the controller's memory |
 | POST | `/api/v1/firmware/rollback` | yes | Mark the running image invalid and reboot into the other slot |
@@ -63,7 +64,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/security/tokens` | yes | `{tokens:[{name, created_s}]}` |
 | POST | `/api/v1/security/tokens` | yes | `{"name":..}` -> `{ok, name, token}` (shown once; 409 on a duplicate name) |
 | DELETE | `/api/v1/security/tokens/<name>` | yes | Revoke |
-| PUT | `/api/v1/security/fleet-key` | yes | `{"pem":..}`; saved directly |
+| PUT | `/api/v1/security/fleet-key` | yes | `{"pem":..}`; saved directly. Any session or API token may replace it; the password is not asked again |
 | PUT | `/api/v1/security/cert` | yes | `{"cert_pem","key_pem"}` -> `{ok, cert_sha256}`; loaded by the HTTPS server at the next reboot |
 | GET | `/api/v1/security/modbus-allowlist` | yes | The `sec.modbus` object |
 | PUT | `/api/v1/security/modbus-allowlist` | yes | Same object; staged as part of `sec` |
@@ -83,12 +84,19 @@ return the same reply object MQTT publishes as an ack:
 ```json
 {"v":1,"id":"api-9","ok":true,"result":"accepted","error":null,"job":1}
 {"v":1,"id":"api-7","ok":false,"result":null,"error":"node 40 is on plane 4 which is not present"}
-{"v":1,"id":"api-4","ok":false,"result":null,"error":"plane_reboot needs a plane target"}
+{"v":1,"id":"api-4","ok":false,"result":null,"error":"this action needs a plane target"}
 ```
 
 `result` is `accepted` for anything queued (every plane verb, OTA,
 reboot), with `job` set for a plane verb; `ok`, `staged` or `saved` for
-configuration. A node verb on target `all` becomes one job per present
+configuration. A completed plane job (an MQTT ack, or a `?wait=1`
+reply) has two more fields, present only when they are true:
+`hard_cut` (the verb took the host's power away with no shutdown tried:
+`force_power_off`, or `off`, `force_off` and `cycle` on a node with no
+front panel; `result` then reads `rail cut, no shutdown`) and
+`rail_cut` (the controller cut the slot's rail itself to finish an
+`off` or a `force_off`). A command with `data` (`config_get`,
+`plane_log`) carries it in `data`. A node verb on target `all` becomes one job per present
 node, and `job` is the first of the group. A refusal has `ok: false`
 and the reason in `error`. The outcome of a plane job is not in the
 HTTP reply: read `nodes[i].last_job` in `/api/v1/state`, or the MQTT
@@ -101,8 +109,13 @@ reasons.
 `POST /api/v1/nodes/<target>/<verb>?wait=1` (also `wait=true`,
 `wait=yes`) holds the reply until the plane reports the job, and
 answers with the outcome instead of the queue ack: 200 with
-`"result":"done"`, or 400 with `"error":"failed: conflict"`,
-`"absent: not_present"`, `"link_lost"` and so on, `job` set in both. It
+`"result":"done"` (or `rail cut, no shutdown` for a hard cut), or 400
+with `"error":"failed: conflict"`, `"absent: not_present"`,
+`"link_lost"`, `"slot latched: ov_latched"` and so on, `job` set in
+both. `slot latched: <latch>` (`ov_latched`, `power_limit_tripped`,
+`unit_latched_off`) is a verb that asked for a rail (`on`, `power_on`,
+`cycle`, `clear_latch`) on a slot that then reports a latch: the plane
+took the write, but the rail is not carrying. It
 is meant for scripts that would otherwise poll `/api/v1/state`.
 
 Two limits:
@@ -131,6 +144,19 @@ rounded state payload: `volts` in 10 mV, `amps` in mA, `watts` in 0.1 W,
 `config_hash`, `serial`, `bootloader`, `segment_errors` and
 `times_lost`. For dashboards use `/api/v1/state` or `/api/v1/planes`,
 which carry the same data in volts, amperes, watts and degrees.
+
+`/api/v1/planes/<n>/log` is the plane's own account of what it did,
+the only one there is without a debug probe on the plane core. It runs
+the same `plane_log` command as MQTT: the controller reads the plane's
+log ring for the request and answers with its lines, oldest first (the
+plane keeps the last eight). `uptime_ms` is the plane's clock, `level`
+the plane's scale (1 error, 2 warn, 3 info). `stale: true` means the
+plane did not answer the read and the lines are the last ones the
+controller had, possibly none. The controller also reads the ring by
+itself after a plane event that says something went wrong and after a
+plane reboot; those lines go to the controller's log (`target`
+`planeN`), so they show in `GET /api/v1/log/tail` and on the MQTT `log`
+topic.
 
 ## Status payload fields
 

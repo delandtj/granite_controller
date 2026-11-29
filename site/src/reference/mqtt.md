@@ -2,9 +2,10 @@
 
 Topic base: `<topic_root>/<site>/<device>`, by default
 `granite/default/granite-xxxxxx`. Every payload is JSON and carries
-`"v":1`. The topics are the same as on the rev C controller; the
-`state` payload, the node verbs and the events changed with the plane
-model.
+`"v":1`. The topics are those of the rev C controller plus the block
+switch counters; the `state` payload, the node verbs and the events
+changed with the plane model. The firmware's own operator guide,
+`firmware/docs/mqtt.md`, has the same material at more length.
 
 ## Topics
 
@@ -13,9 +14,26 @@ model.
 | `<base>/status` | out | yes | `{"v":1,"online":true,"fw":"0.1.0","ip":"..","uptime_s":N,"boot_reason":"..","ota":"<slot state>","heap":{"free":N,"low":N,"largest":N}}`; the last will writes `{"v":1,"online":false}` |
 | `<base>/state` | out | yes | Full snapshot, on change (coalesced 200 ms) and every `t_state_s` |
 | `<base>/event` | out | no | One event object per message |
-| `<base>/log` | out | no | One JSON line per log record at or above `sys.log_level` |
+| `<base>/log` | out | no | One record per log line at or above `sys.log_level`: `{"v":1,"ts":N,"level":"..","target":"..","msg":".."}`; the planes' own log lines included, see below |
 | `<base>/cmd` | in | | A command object |
 | `<base>/ack/<id>` | out | no | The reply, published when the command **completes** |
+| `<base>/switch/counters` | out | no | Block switch port counters, every `switch.poll.counters_s`; only with a block switch configured |
+| `<base>/switch2/counters` | out | no | The same for the second block switch (`switch2`) |
+
+A `log` record whose `target` is `planeN` is not the controller's own:
+it is a line of that plane's log ring, read out of the plane (see
+`plane_log` below) and filtered by `sys.log_level` like any other. Its
+`ts` is when the controller read it; the plane's own clock is in the
+text as `[plane <ms> ms]`. The controller reads a plane's ring by
+itself after a plane event that says something went wrong (`ov_latched`,
+`unit_hot_swap_latched_off`, `retry_limit_reached`, `power_limit_trip`,
+`sequence_failed`, `pgd_lost`, `plane_boot`, `rolled_back`) and after a
+plane reboot, at most once every 3 s per plane, and publishes only the
+lines it has not seen before.
+
+The block switch topics, its `state` objects, verbs and events are
+described in the firmware guide `firmware/docs/switch.md` (sections 8,
+9 and 12); this book does not repeat them.
 
 `boot_reason` is one of `power_on`, `software`, `task_watchdog`,
 `int_watchdog`, `brown_out`, `panic`, `unknown`.
@@ -32,7 +50,7 @@ publishes a `sys`/`heap_low` event.
 ```json
 {"v":1,"ts":13471,
  "nodes":[{"node":9,"name":"web-1","plane":1,"slot":0,"unit":0,
-           "power":"on","host":"on",
+           "power":"on","host":"on","front_panel":true,
            "v":48.0,"a":1.3,"w":62,"w_min":62,"w_max":62,"temp_c":25,
            "energy_wh":0,"module_class":5,
            "last_job":{"id":"api-11","job":3,"verb":"clear_latch",
@@ -58,7 +76,8 @@ does not answer is left out. Do not index it by position; select by
 | `name` | The configured name, or `node<N>`. |
 | `plane`, `slot`, `unit` | Where it sits: plane 0..7, slot 0..7, unit board 0..3. |
 | `power` | The rail: `off`, `on`, `starting`, `fault`, `absent`, `unknown`. |
-| `host` | The host LED: `off`, `on`, `sleep`, `unknown`. `off` needs standby-power evidence as well as a dark LED - see [Nodes](../operation/nodes.md) and the `host_detect_w` setting. |
+| `host` | The host LED: `off`, `on`, `sleep`, `unknown`. `off` needs standby-power evidence as well as a dark LED - see [Controlling nodes](../operation/nodes.md) and the `host_detect_w` setting. On a node with `front_panel: false` it is always `unknown`. |
+| `front_panel` | `false` on a node configured with no PWR / RST / LED cable (`front_panel` in its node settings): its verbs are the rail alone, `reset`, `press` and `force_button_off` are refused, and the LED cross-check faults are not reported for it. |
 | `busy` | `true` while the plane runs a sequence on the slot; left out otherwise. |
 | `v`, `a`, `w` | Slot volts (0.1 V), amperes (0.1 A) and whole watts. |
 | `w_min`, `w_max` | Lowest and highest power since the plane last cleared them, whole watts. |
@@ -66,7 +85,7 @@ does not answer is left out. Do not index it by position; select by
 | `energy_wh` | Energy since the plane's first boot, whole watt-hours. |
 | `module_class` | Which module the plane read off the slot's ID resistor: `0` none, `1` a shorted ID pin (a module fault), `2` the 2.2k entry, `3` the 4.7k, `4` the 10k (PM-19V-200W rev 0.1), `5` the 22k (PM-19V-250W), `6` the 47k. The table is in the module aux interface document. |
 | `faults` | Names of the faults that are set: `absent`, `ov_latched`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. Left out when there are none. |
-| `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms` and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`). Left out until the first command. |
+| `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms` and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`, `slot latched: <latch>`). A hard cut reads `done` here; the ack and the event carry the hard-cut flag. Left out until the first command. |
 
 `planes[]` lists every plane that answers: `plane` (0..7), `address`,
 `type`, `firmware`, `bus_v` (the plane's input, 0.1 V), `temp_c`,
@@ -81,6 +100,9 @@ The rest:
 - `dry_in[0]` is dry input 1; `true` = contact closed.
 - `board_temp_c`, `vin_v` and `dry_in` are `null` until first read.
   `vin_v` is the controller's own 12 V input.
+- `switch` and `switch2` are objects describing the block switch(es);
+  each is left out while that switch is not configured
+  (`firmware/docs/switch.md` sections 9 and 12).
 - The numbers are rounded before they are published so an on-change
   publish does not fire on sensor noise, but they travel as 32-bit
   floats: `1.3` may arrive as `1.2999999523`.
@@ -91,16 +113,25 @@ The rest:
 {"v":1,"id":"<client chosen>","action":"<name>","target":<target>,"args":{...}}
 ```
 
-`id` is echoed in the ack topic and payload. `target` is a node id
+`id` is required and is echoed in the ack topic and payload; use a
+fresh, plain one per command (letters, digits, `-`, `_`), because it
+becomes a topic level. A command with no `id` or an empty one is
+dropped with no ack (a warning goes to the log). A payload that does
+not parse but has a usable string `id` is answered on that id with
+`bad command: <parser message>`. `v` may be left out; anything but `1`
+is refused (`unsupported payload version`). `target` is a node id
 `1`..`64`, `"all"`, `"planeN"` (0..7) or `"planeN.unitU"` (unit 0..3),
-and defaults to `"all"`. `args` may be omitted. Unknown actions, and
-targets outside those forms, are rejected.
+and defaults to `"all"`: a node verb with no target runs on every
+present node, so always write one. `args` may be omitted. Unknown
+actions, and targets outside those forms, are rejected.
 
 | `action` | `target` | `args` | Notes |
 |---|---|---|---|
 | `on` | node, `all` | `hard` | Rail on if needed, PWR if the host stays dark |
-| `off` | node, `all` | `no_escalate` | Soft off, escalating per the node's `escalation` unless `no_escalate` |
-| `force_off` | node, `all` | `no_escalate` | Hold PWR 5 s, then cut the rail if the host is still lit |
+| `off` | node, `all` | `no_escalate` | Soft off, escalating per the node's `escalation` unless `no_escalate`. With `hold_then_cut`, a dark slot that keeps drawing more than `nodes.host_running_w` for 2 s is taken to be a running host and its rail is cut (`rail_cut: true`) |
+| `force_off` | node, `all` | `no_escalate` | Hold PWR 5 s, then the rail is cut if it is still up, whatever the LED said: always ends with the rail down, with `rail_cut: true` when the controller had to cut it. The verb of the safety rules |
+| `force_button_off` | node, `all` | | Hold PWR 5 s and nothing else; the rail is left alone |
+| `force_power_off` | node, `all` | | Cut the rail now, no button: `power_off` reported as a hard cut |
 | `reset` | node, `all` | | 300 ms RST press |
 | `cycle` | node, `all` | `hard` | Rail off 5 s, on, PWR if the host stays dark; `hard` skips the LED wait |
 | `press` | node, `all` | `switch` (`pwr` default, or `rst`), `duration_ms` (50..10000, default 300) | Raw press, ignores the LED |
@@ -110,13 +141,17 @@ targets outside those forms, are rejected.
 | `clear_latch` | node, `all` | | Clear the slot's overvoltage latch |
 | `unit_reset` | `planeN.unitU` | | Let the plane's hold on the unit board's hot-swap go |
 | `plane_reboot` | `planeN` | | Reboot the plane; slots keep their state |
+| `plane_log` | `planeN` (required) | | Read the plane's own log ring; the ack carries `data`: `{"plane", "stale", "lines": [{"uptime_ms", "level", "text"}]}`, see below |
 | `rule_ack` | `all` | `rule` | Re-arm a manual rule |
-| `probe_scan` | `all` | | Accepted; the re-scan is not yet wired to the bus |
+| `probe_scan` | `all` | | Walk the 1-wire bus again; the ROM ids found go to the log. With no probes configured the bus is also walked every 60 s |
 | `config_get` | `all` | `section` (optional) | Reply carries the JSON in `data` |
-| `config_set` | `all` | `section` (optional), `config` | Same staging rules as HTTP; `result` is `staged` or `saved` |
-| `ota` | `all` | `url`, `sha256` (64 hex) | Pull an update over `https://` or, saving a TLS session, `http://`; the `sha256` is required either way |
+| `config_set` | `all` | `section` (optional), `config` | Same staging rules as HTTP; `result` is `staged` or `saved`. Without `section` it replaces the whole configuration |
+| `config_confirm` | `all` | | Make the staged sections permanent; `data` lists them |
+| `config_revert` | `all` | | Put the staged sections back now; `data` lists them |
+| `ota` | `all` | `url`, `sha256` (64 hex) | Pull an update over `https://` or, saving a TLS session, `http://`; the `sha256` is required either way. Redirects are followed. An `https://` server must chain to `mqtt.ca_pem`, the only CA the pull trusts (empty: effectively none). The setup page and the HTTP API pause while the image comes in |
 | `reboot` | `all` | | |
 | `factory_reset` | `all` | `confirm` = the device id | |
+| `switch_port`, `switch_save`, `switch_reconcile`, `switch_reboot`, `switch_factory_reset` | | see `firmware/docs/switch.md` section 8 | Block switch verbs |
 
 Every node verb takes a node id or `all`. With `all` the controller
 submits one plane job per present node, each with that node's own
@@ -127,6 +162,21 @@ goal. A node verb sent to a `planeN` or `planeN.unitU` target is
 refused with `<verb> needs a single node target`. `args.force` is
 accepted from older clients and ignored. What the verbs do, and how
 they fail, is in [Controlling nodes](../operation/nodes.md).
+
+On a node with `front_panel: false` the controller picks other plane
+commands: `on` is the rail on, `off` and `force_off` cut the rail,
+`cycle` is rail off, 5 s, rail on as one job, and the cuts are reported
+as a hard cut (`hard_cut: true`, result `rail cut, no shutdown`).
+`reset`, `press` and `force_button_off` are refused (`node N has no
+front panel, so <verb> reaches nothing`); on `all` they run on the
+nodes that have a front panel.
+
+`plane_log` reads the plane's ring for the command and answers with its
+lines, oldest first (the plane keeps the last eight). `uptime_ms` is the
+plane's clock, `level` the plane's scale (1 error, 2 warn, 3 info).
+`stale: true` means the plane did not answer the read and the lines are
+the last ones the controller had. Lines not seen before also go out on
+`log`. `GET /api/v1/planes/<n>/log` is the same command over HTTP.
 
 Examples:
 
@@ -139,6 +189,7 @@ Examples:
 {"v":1,"id":"c-8","action":"power_off","target":12}
 {"v":1,"id":"c-9","action":"unit_reset","target":"plane1.unit0"}
 {"v":1,"id":"c-10","action":"plane_reboot","target":"plane1"}
+{"v":1,"id":"c-16","action":"plane_log","target":"plane1"}
 {"v":1,"id":"c-11","action":"rule_ack","args":{"rule":2}}
 {"v":1,"id":"c-12","action":"config_get","args":{"section":"nodes"}}
 {"v":1,"id":"c-13","action":"config_set","args":{"section":"sys","config":{"log_level":"info"}}}
@@ -151,8 +202,15 @@ Examples:
 A plane verb is acked when the plane reports the job finished; the
 `accepted` event (with the `job` number) comes first. The completion
 ack carries the **same `job`**, so a client can match the two without
-keeping the command id. Everything else, and every refusal, is acked at
-once.
+keeping the command id. Every refusal, and most other commands, are
+acked at once. The exceptions:
+
+- `ota` is acked when the image is verified (`verified, rebooting into
+  the new image`) or the pull failed, at most 600 s later.
+- `probe_scan` and the switch verbs are acked `accepted` at once; the
+  outcome is in the log and `state.probes`, or in `switch` events.
+- `reboot` and `factory_reset` are acked `rebooting` before the
+  restart.
 
 ```json
 {"v":1,"id":"c-1","ok":true,"result":"done","error":null,"job":12}
@@ -161,12 +219,20 @@ once.
 {"v":1,"id":"c-12","ok":true,"result":"ok","error":null,"data":{"nodes":[],"plane_update":"manual","..."}}
 ```
 
-`result` values: `done` (a plane job that did what was asked), `ok`,
-`staged`, `saved`, `rebooting` (for `reboot` and `factory_reset`).
-`error` values for a plane job: `failed: <code>`, `absent: <code>`,
-`link_lost`, `timed_out`, where `<code>` is the plane's result code
+`result` values: `done` (a plane job that did what was asked),
+`rail cut, no shutdown` (a hard cut, with `"hard_cut":true`), `ok`,
+`staged`, `saved`, `confirmed`, `reverted`, `accepted` (`probe_scan`
+and the switch verbs), `rebooting` (for `reboot` and `factory_reset`),
+`verified, rebooting into the new image` (`ota`). A plane job's ack also
+carries `"rail_cut":true` when the controller cut the rail itself to
+finish an `off` or a `force_off`. `error` values for a plane job:
+`failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`,
+`slot latched: <latch>`, where `<code>` is the plane's result code
 (`busy`, `bad_argument`, `conflict`, `not_present`, `refused`,
-`failed`).
+`failed`) and `<latch>` is `ov_latched`, `power_limit_tripped` or
+`unit_latched_off`: a verb that asked for a rail (`on`, `power_on`,
+`cycle`, `clear_latch`) on a slot that then reports a latch. The plane
+took the write, but the rail is not carrying.
 
 How long a job is given is not a fixed number: it is the longest
 sequence the node's own settings allow - an `off` on a node with
@@ -184,9 +250,10 @@ Common fields `v`, `ts` (milliseconds since boot), `kind`.
 |---|---|
 | `node_state` | `node`, `power`, `host` (published when either axis changes) |
 | `accepted` | `id`, `action`, `target`, `job` |
-| `action_done` | `id`, `node` (null for a unit, plane or group job), `action`, `result` (`done`) |
+| `action_done` | `id`, `node` (null for a unit, plane or group job), `action`, `result` (`done`, or `rail cut, no shutdown`); `hard_cut` and `rail_cut` when true |
 | `action_failed` | `id`, `node`, `action`, `error` |
 | `plane` | `what`, and when they apply `address`, `node`, `unit`, `detail`; see below |
+| `switch` | `what` (`switch_port`, `switch_reboot`, `switch_unreachable`, `switch_reachable`, `switch_drift`, `switch_reconciled`, `switch_reverted`, `switch_refused`, `switch_mismatch`, `switch_fw_unknown`, `switch_saved`, `switch_mgmt_exposed`, `switch_mgmt_closed`), and when they apply `switch` (`2` for the second switch), `port`, `node`, `detail`; see `firmware/docs/switch.md` |
 | `rule_fired` | `rule`, `name`, `action`, `target`, `value`, `needs_ack` |
 | `ota` | `phase` (`started`, `downloading`, `verified`, `failed`, `pending_verify`, `valid`, `rolled_back`), `progress`, `detail` |
 | `security` | `what` (`login`, `login_failed`, `login_lockout`, `password_set`, `password_changed`, `token_created`, `token_deleted`, `fleet_key_set`, `device_cert_set`, `mqtt_credentials_set`, `recover_accepted`, `recover_failed`), `detail`, `peer` |
@@ -238,3 +305,16 @@ client certificate, QoS from the configuration (default 1), keepalive
 30 s, last will on `status`. Reconnects back off from 1 s to 60 s. The
 broker is trusted for control: there is no second signature layer on
 commands (a `sig` field is reserved for one).
+
+- **Persistent session.** Clean session is off, so the broker keeps the
+  `cmd` subscription while the controller is away: commands published
+  while it is offline are delivered, and run, when it reconnects. Never
+  publish `cmd` retained, and do not leave commands for an offline
+  controller that should not run later.
+- **2048 bytes per command.** A bigger message is dropped with a
+  warning in the log and no ack. A `config_set` carrying a CA
+  certificate or a whole configuration easily passes that: use the
+  HTTPS API for those.
+- **While the session is down** the last 64 events are held and sent
+  on reconnect. Acks are not held: one that falls due while the session
+  is down is lost.

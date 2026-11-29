@@ -78,7 +78,7 @@ Topic base: `<topic_root>/<site>/<device_id>`.
 | `vin_min_mv` | mV | 10000 | Lower bound of the input voltage window; `0` = unchecked. |
 | `vin_max_mv` | mV | 14000 | Upper bound; `0` = unchecked, at most 36000. |
 | `host_detect_w` | W | 3.0 | Slot power at or above which a dark host LED means `host: off` instead of `host: unknown`. `0` = the LED decides alone (the old behaviour). 0..50. |
-| `host_running_w` | W | 15.0 | Slot power above which `off` takes a dark host that kept its rail to be running anyway, and cuts the rail. `0` = the check is off. 0..250. It belongs above a host's standby draw plus the module's own idle loss (about 2 W) and below the lightest running host. See [Nodes](../operation/nodes.md). |
+| `host_running_w` | W | 15.0 | Slot power above which `off` takes a dark host that kept its rail to be running anyway, and cuts the rail. `0` = the check is off. 0..250. It belongs above a host's standby draw plus the module's own idle loss (about 2 W) and below the lightest running host. Applies only with escalation `hold_then_cut`. See [Controlling nodes](../operation/nodes.md). |
 
 The node id is not configured: it is `8 x (plane address - 0x30) +
 slot + 1`, fixed by the plane's address straps and the slot. See
@@ -92,7 +92,7 @@ NodeSettings:
 | `name` | string | `node<N>` | Empty (or left out) means the default. |
 | `boot_policy` | `leave`, `on`, `off` | `leave` | Sent once per **plane** boot, never because the controller itself restarted. |
 | `led_sense` | bool | `true` | `false`: `on`, `cycle` and `on_all` do not wait for the host LED. |
-| `front_panel` | bool | `true` | `false`: no PWR / RST / LED is cabled. `on` is the rail, `off` / `force_off` / `cycle` cut it (reported as a hard cut), `reset` and `press` are refused, `host` stays `unknown`, and `led_sense` is ignored. |
+| `front_panel` | bool | `true` | `false`: no PWR / RST / LED is cabled. `on` is the rail on, `off` and `force_off` cut it, `cycle` is rail off, 5 s, rail on as one job (the cuts are reported as a hard cut), `reset`, `press` and `force_button_off` are refused, `host` stays `unknown`, the LED cross-check faults are not reported, and `led_sense` is ignored. |
 | `t_soft_off_s` | seconds | 120 | How long `off` waits for the host before it escalates. `0` means 120; above 3600 is clamped to 3600. |
 | `escalation` | `none`, `hold`, `hold_then_cut` | `hold_then_cut` | How far `off` and `force_off` go when the host stays lit. |
 
@@ -128,8 +128,8 @@ enabling them).
 |---|---|---|---|
 | `enabled` | bool | `false` | |
 | `port` | u16 | 502 | |
-| `unit_id` | 1..247 | 1 | |
-| `max_conn` | 1..8 | 4 | |
+| `unit_id` | 1..247 | 1 | The range is held by the setup page only; the validation below does not check it. |
+| `max_conn` | 1..8 | 4 | The same. |
 | `allow` | string[] | `[]` | Addresses or CIDRs; required when enabled. |
 
 ## `sys`
@@ -146,13 +146,18 @@ enabling them).
 
 A document is rejected as a whole (HTTP 400) when: more than 8 probes
 or a bad ROM id, `vin_min_mv` not below `vin_max_mv` (when both are
-set), more than 16 rules, duplicate rule ids or id 0, static mode
-without an address, MQTT enabled without a host, Modbus enabled without
-an allow-list, or a `schema_version` newer than 1. A value that does
+set), duplicate rule ids or id 0, static mode without an address, MQTT
+enabled without a host, Modbus enabled without an allow-list, a
+`schema_version` newer than 1, or a block switch section that is wrong:
+enabled without a `host`, an `uplink_port` that is not a port, a bad
+desired port or VLAN list, or - with both `switch` and `switch2` enabled - the two at
+the same host or MAC, or one node cabled to both. A value that does
 not parse (an unknown `escalation`, say) is a 400 with the parser's
-message. Node entries outside 1..64 are dropped, `t_soft_off_s` and
-`vin_max_mv` are clamped and a QoS above 2 becomes 1 rather than being
-rejected. IP and CIDR syntax is not validated by the core; a typo there
+message. Some things are fixed silently rather than rejected: node
+entries outside 1..64 are dropped, rules beyond the first 16 are
+dropped (check the count after an import), `t_soft_off_s`,
+`vin_max_mv`, `host_detect_w` and `host_running_w` are clamped, and a
+QoS above 2 becomes 1. IP and CIDR syntax is not validated by the core; a typo there
 is what the commit-confirm step is for.
 
 ## Example export
@@ -167,9 +172,10 @@ is what the commit-confirm step is for.
            "client_id": "", "site": "pod1", "topic_root": "granite", "qos": 1,
            "keepalive_s": 30, "t_state_s": 60, "auto_confirm_on_connect": false},
   "nodes": {"nodes": [{"node": 9, "name": "web-1", "boot_policy": "on", "led_sense": true,
-                       "t_soft_off_s": 300, "escalation": "hold"},
+                       "front_panel": true, "t_soft_off_s": 300, "escalation": "hold"},
                       {"node": 12, "boot_policy": "leave", "led_sense": false,
-                       "t_soft_off_s": 120, "escalation": "hold_then_cut"}],
+                       "front_panel": false, "t_soft_off_s": 120,
+                       "escalation": "hold_then_cut"}],
             "plane_update": "manual",
             "probes": [{"rom": "28ff000000000001", "name": "inlet"}],
             "t_probe_s": 10, "vin_trim": 1.0, "vin_min_mv": 10000, "vin_max_mv": 14000,

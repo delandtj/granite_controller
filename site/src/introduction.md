@@ -11,7 +11,7 @@ Granite is the electronics of an immersion-cooled frame of motherboards
 
 - **Power planes.** A plane takes the frame's 48 V bus and turns it into
   one switched, protected and metered 19 V rail per node, through a port
-  module (PM-19V-250W) screwed onto each slot. The same plane presses
+  module (PM-19V-250W-B) screwed onto each slot. The same plane presses
   each node's power and reset buttons and reads its power LED. A plane
   is one **core board** (microcontroller, isolated CAN FD link,
   isolated 12 V for the link) and one to four identical **unit boards**
@@ -22,8 +22,10 @@ Granite is the electronics of an immersion-cooled frame of motherboards
   isolated CAN FD link. It measures fluid temperatures with DS18B20
   probes, watches up to four dry contacts (leak float, lid switch), and
   reports all of it, nodes included, over Ethernet. Its one cable to the
-  planes, a 6-way ribbon, carries the link and its supply: 12 V from
-  the isolated side of the plane cores, never from the 48 V bus.
+  planes, a 6-way ribbon, carries the link and a 12 V supply line
+  (AUX_12V) that the plane cores feed from their isolated side, never
+  from the 48 V bus. Whether a core can carry the controller is still
+  open; see [Connections](planning/connections.md#plane-link-and-power-j15).
 
 From the outside a block needs the 48 V bus (with its breaker outside
 the fluid), an uplink for its node switch and one Ethernet cable for
@@ -43,8 +45,8 @@ rule: **configure, verify and record before you seal**, and keep the
 network path recoverable afterwards.
 
 This manual describes the CAN FD generation: controller-fd, the core-fd
-and unit-fd plane boards and the PM-19V-250W port modules, the first
-batch being built. A frame is built of blocks: one block is 8 nodes,
+and unit-fd plane boards and the PM-19V-250W-B port module. The first
+run uses the -B module only; rev A (PM-19V-250W) is not used. A frame is built of blocks: one block is 8 nodes,
 one plane (a core and four units), one block network switch and one
 controller. The rev C controller (relays and LED sense on the
 controller, eight node connectors, 19 V input) is kept as demoware; its
@@ -71,7 +73,7 @@ link over JST PH cables) was never built and is not covered here.
 |---|---|
 | MCU | ESP32-C6-WROOM-1 (RISC-V), radio off |
 | Network | 10/100 Ethernet, WIZnet W5500, RJ45 magjack |
-| Power | 12 V over the plane link ribbon, from the isolated side of every plane core on the link (diode OR-ed on the cores) |
+| Power | 12 V (AUX_12V) over the plane link ribbon, fed by the isolated side of the plane cores (diode OR-ed on the cores); **open**: one core's isolated 12 V is designed for about 100 mA, the controller needs about 0.2 A, see [Connections](planning/connections.md#plane-link-and-power-j15). USB-C on the bench |
 | Plane link | J15, keyed 2x3 2.54 mm box header, CAN FD (500 kbit/s, 2 Mbit/s data phase), isolated on each plane core, up to 8 planes (addresses 0x30-0x37) |
 | Probes | 4 x JST PH 3p DS18B20 connectors on one 1-wire bus |
 | Inputs | 4 dry contacts (JST PH 5p), 12 V input sense, board temperature |
@@ -81,29 +83,55 @@ link over JST PH cables) was never built and is not covered here.
 
 | Item | Power plane |
 |---|---|
-| Bus | 48-60 V DC nominal (SELV), slots on above about 38 V, off above about 65 V |
+| Bus | 48-60 V DC nominal (SELV); units and slots on above 41.3 V (FD batch 1) or 38.0 V (FD batch 2), off above 64.6 V |
 | Boards | 1 core board + 1-4 unit boards, 2 slots per unit. Units plug into each other in a row (2x7 chain and 2x3 link, 2.54 mm pin header into socket, no cable); the core reaches unit 1 over two ribbons |
 | Core | STM32G070 MCU with an MCP2518FD CAN FD controller, ISO1044 isolated transceiver, I2C mux for the units, isolated 12 V onto the link, XT30 48 V input, 3-way DIP switch for the plane address |
 | Unit | XT60 48 V input with its own hot-swap (auto-retry, about 18 A; the plane core latches a faulted unit off), two slots |
-| Slot | hot-swap front end with overvoltage latch and V / I / P monitor, port module PM-19V-250W (19 V, 250 W), node power screw terminal, front-panel JST GH 4p (PWR, RST, power LED) |
-| Default | every slot ON in hardware: a dead or missing core or controller never cuts a node |
+| Slot | hot-swap front end with a slot latch (module overvoltage, power limit, power-good loss) and a V / I / P monitor (INA237 on batch 1 units, INA228 on batch 2), port module PM-19V-250W-B (19 V, 250 W), node power screw terminal, front-panel JST GH 4p (PWR, RST, power LED) |
+| Default | slot ON in hardware, but the module's start-up sets the slot latch at every power-up, and only the plane core firmware clears it: a plane needs a core with working firmware to come up. A core or controller that fails later never cuts a running node |
 
 ## Status of the hardware, the firmware and this site
 
-At the time of writing (November 2026) the first batch of the CAN FD
-generation (controller-fd, core-fd, unit-fd, port modules) is on order.
-No board of it has arrived and nothing has been measured. The block
+At the time of writing (late November 2026) the first batch of the CAN
+FD generation (FD batch 1) is on the bench: a controller-fd and a
+core-fd run the CAN FD link, and unit-fd boards with PM-19V-250W-B
+modules switch and meter their slots at 48 V. A second batch (FD
+batch 2) is on order: controllers, cores and units for two pods, and
+-B modules for one pod. The second pod's modules will be a later
+module revision, not designed yet and not covered here. The block
 cabling (ribbons, node cables) is drawn but not yet built; where a page
 depends on something still open, it says so.
 
-The controller firmware runs the node model (nodes on planes) and has a
-CAN FD link driver. It is tested against simulated planes on the host;
-the CAN FD link itself has not run on hardware. The plane core firmware
-(`plane-fd`, STM32G070 with the MCP2518FD) builds and is flashed over
-SWD; it has not run on a board either, and its bootloader, needed for
-updates over the link, is **not written yet**. A core without firmware
-leaves its plane on its hardware defaults: every slot on, no presses,
-nothing reported to the controller.
+The controller firmware runs the node model (nodes on planes) and the
+CAN FD link driver, on the bench against a real plane and on the host
+against simulated planes. The plane core firmware (`plane-fd`,
+STM32G070 with the MCP2518FD) is flashed over SWD, and only over SWD:
+the core stays an STM32G070, and the core variant that would take
+updates from the controller over the link is not made. A plane in the
+fluid keeps the image it was sealed with. A powered core without
+working firmware leaves every slot of its plane latched off after a
+power-up, presses nothing and reports nothing to the controller.
+
+### FD batch 1 and FD batch 2
+
+Batch 2 replaced some parts that were out of stock. The copper is the
+same, the behaviour differs in a few numbers:
+
+| | FD batch 1 | FD batch 2 |
+|---|---|---|
+| Unit input and slot UVLO, on / off | 41.3 / 38.3 V | 38.0 / 35.0 V |
+| Slot insertion delay (slot fault time) | 160 ms (10.4 ms) | about 73 ms (about 4.7 ms) |
+| Slot pass FET Q1 / Q51 | BSC070N10NS5 | CSD19532Q5B |
+| Current monitors U2 / U52 / U208 | INA237 | INA228 |
+| Controller board temperature sensor U5 | TMP1075 | TMP75 |
+| Minimum firmware | any | plane-fd built from master after 2026-11-26 on **every** core that drives a batch 2 unit; granite-fw from master after 2026-11-26 on a batch 2 controller |
+
+The boards carry no batch marking and the firmware does not report the
+monitor type, so keep the batches apart when they arrive and tag them
+(tie-on tags, no adhesive labels). An older plane image reads an INA228
+with the wrong scaling: wrong volts, amps and watts, and a wrong power
+limit. The -B module adds its own input UVLO, on at 38.5 V and off at
+35.2 V.
 
 Should a page describe behaviour the firmware stores but does not act
 on yet, it says so in a **Current firmware** note; treat such notes as
@@ -124,6 +152,11 @@ every unit slot A (the core side) comes before slot B. So the plane at
 to 64 at 0x37. Node numbers are the same everywhere a human reads them:
 in the setup page, in MQTT targets and in Modbus register names. See
 [Assembling and cabling planes](commissioning/planes.md).
+
+Planes and units are numbered from 0 in commands and the API: the plane
+at address 0x30 is `plane0`, the one at 0x37 `plane7`, and unit 1 of
+this manual (the one on the core's ribbons) is `planeN.unit0`, unit 4
+is `planeN.unit3`.
 
 The device id is `granite-` followed by the last six hex digits of the
 Ethernet MAC address, for example `granite-37adc7`. It is the hostname,

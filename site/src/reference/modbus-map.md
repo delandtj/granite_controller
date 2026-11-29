@@ -32,6 +32,13 @@ Notes on the fault word (input register 13):
   shipped rule 3 watches the lower bound as well.
 - Bit 5 stays set until the section that fell back at boot is written
   again.
+- Bit 8 is set while a configured block switch does not answer (three
+  failed polls in a row), and bit 9 while a block switch runs a firmware
+  the controller was not written against (it is then watched but never
+  written) or its MAC is not the one its section names. Both are shared
+  by `switch` and `switch2`: set while either has the condition; the
+  `switch` event says which. The generated table below stops at bit 7
+  and does not list them yet.
 
 The plane flags (offset 0 of a plane block) are: bit 0 the plane
 answers, bit 1 a sequence runs on one of its slots, bit 2 it holds
@@ -42,5 +49,12 @@ state is lost (after a power loss; see
 A node's energy (offsets 6..9) is in joules since the plane's first
 boot, with the boot count it belongs to, so a reader can tell a reset
 counter from a real drop.
+
+Discrete inputs `300 + node - 1` read 1 when the node has a front panel
+(PWR, RST and LED cabled) and 0 for a node configured with
+`front_panel: false`, whose verbs are the rail alone. They were added
+to version 2 without moving anything, so the map version is unchanged.
+Command words 9 (`force_button_off`) and 10 (`force_power_off`) were
+added the same way.
 
 {{#include ../../../firmware/docs/modbus_map.md:3:}}

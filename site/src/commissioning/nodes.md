@@ -86,15 +86,20 @@ all. An entry for an id outside 1..64 is dropped when saved.
 |---|---|---|---|
 | `node` | 1..64 | | The node id the entry is for. |
 | `name` | text | `node<N>` | Shown on the page and in the state payload. Empty means the default. |
-| `boot_policy` | `leave`, `on`, `off` | `leave` | What to send the node once after the controller starts. See below. |
+| `boot_policy` | `leave`, `on`, `off` | `leave` | What to send the node once after its plane boots (not after a controller restart). See below. |
 | `led_sense` | bool | `true` | Whether the plane's reading of the host LED is trusted. With `false`, `on`, `cycle` and `on_all` do not wait the usual 15 s for the light: the plane waits only its own minimum settle time before it presses PWR. |
-| `front_panel` | bool | `true` | Whether PWR, RST and the power LED are cabled at all. With `false` the node is switched by its rail: `on` powers it up, `off`, `force_off` and `cycle` cut it (the ack says "rail cut, no shutdown (no front panel)"), `reset` and `press` are refused, `host` stays `unknown`, and `led_sense` is ignored. For a node whose BIOS powers it on after AC loss. |
+| `front_panel` | bool | `true` | Whether PWR, RST and the power LED are cabled at all. With `false` the node is switched by its rail: `on` powers it up, `off`, `force_off` and `cycle` cut it (the ack says "rail cut, no shutdown"), `reset`, `press` and `force_button_off` are refused, `host` stays `unknown`, and `led_sense` is ignored. For a node whose BIOS powers it on after AC loss. |
 | `t_soft_off_s` | seconds, 1..3600 | 120 | How long `off` waits for the host to go dark after the short PWR press before it escalates. `0` means the default; anything above 3600 is clamped to 3600. |
-| `escalation` | `none`, `hold`, `hold_then_cut` | `hold_then_cut` | How far `off` and `force_off` go when the host stays lit. `none`: stop and fail. `hold`: hold PWR 5 s and leave the rail alone. `hold_then_cut`: hold PWR 5 s, then cut the rail if the LED is still on. |
+| `escalation` | `none`, `hold`, `hold_then_cut` | `hold_then_cut` | How far `off` goes when the host stays lit after `t_soft_off_s`, and whether `force_off` holds PWR before its cut. `none`: no hold; `off` stops and fails. `hold`: hold PWR 5 s; `off` leaves the rail alone. `hold_then_cut`: hold PWR 5 s, then `off` cuts the rail if the LED is still on or the slot still draws more than `host_running_w`. |
 
-With the default `hold_then_cut`, `force_off` always ends with the node
-off. A board that obeyed the hold keeps its standby power; only a board
-that ignored its button loses the rail.
+The escalation never keeps `force_off` from cutting. Whatever the
+setting, `force_off` ends with the rail down: with `hold` or
+`hold_then_cut` the plane holds PWR for 5 s first, with `none` there is
+no hold, and then the controller cuts the rail whenever the slot still
+reports it enabled. A board that obeyed the hold loses its standby
+power too (BMC, wake-on-LAN). `force_button_off` is the hold without
+the cut, for a node where that matters; see
+[Controlling nodes](../operation/nodes.md).
 
 `PUT /api/v1/config/nodes` replaces the whole section, and a field
 left out takes its default, so send every entry you want to keep:
@@ -124,7 +129,10 @@ with the id `boot-<node>`:
 |---|---|---|
 | `leave` | none | The node is never touched. |
 | `on` | `on` | Rail on if it is off, then a PWR press if the host stays dark. A running node is left alone. |
-| `off` | `off` | Soft shutdown of the host, escalating per the node's setting. `off` means "shut the host down": a node whose host is already dark keeps its rail up. |
+| `off` | `off` | Soft shutdown of the host, escalating per the node's setting. `off` means "shut the host down": a node whose host is already dark keeps its rail up, unless the slot still draws more than `host_running_w` with the default escalation, in which case the rail is cut. |
+
+On a node with `front_panel` false, `on` and `off` are the rail:
+boot policy `on` switches the rail on and `off` cuts it.
 
 What counts as a plane boot:
 
@@ -142,8 +150,9 @@ flag already up but an uptime of more than a minute is not treated as a
 fresh boot either - that flag stays up until the plane is reset, and
 the policies must not run again on every controller restart.
 
-A node whose plane is not there is refused like any absent node, and
-the log says so; it gets another chance when that plane boots.
+Only the nodes the booting plane reports as present get their
+command; a slot without a module is skipped, not refused. A node whose
+plane is not there gets nothing until that plane boots.
 
 Boot policy `on` is what brings a frame back after a site power loss
 without anyone logging in. Boot policy `off` shuts a host down every
@@ -157,7 +166,7 @@ version other than the one the controller carries:
 | Value | Meaning |
 |---|---|
 | `manual` (default) | Nothing happens until an update is asked for. |
-| `auto` | After the controller's own image is confirmed, every plane whose version differs is updated, one at a time, never while a sequence runs on it. |
+| `auto` | Meant to update, after the controller's own image is confirmed, every plane whose version differs, one at a time, never while a sequence runs on it. In the current firmware the setting is stored and reported but nothing acts on it yet, so `auto` behaves like `manual`. |
 
 `GET /api/v1/planes` shows the policy as `update_policy`. The update
 itself is described in [Firmware updates](../operation/firmware-updates.md).
@@ -169,10 +178,11 @@ slots. Give each a name (`inlet`, `outlet`, `plane 1 heatsink`) and the
 name travels into the state payload and the rules. The read period
 (`t_probe_s`, default 10) is shared by all probes.
 
-"Scan the 1-wire bus" (`POST /api/v1/probes/scan`) is accepted by the
-current firmware but the re-scan is not yet wired to the bus; probes
-are enumerated at boot. Plug all probes in, reboot the controller,
-and the table fills.
+"Scan the 1-wire bus" (`POST /api/v1/probes/scan`) walks the bus on
+the sensor task's next tick; what it found shows in `state.probes` and
+in the log. No reboot is needed. While no probe table is configured the
+controller also re-walks the bus by itself every 60 s, so a probe
+plugged in later appears on its own.
 
 ## Controller input voltage
 

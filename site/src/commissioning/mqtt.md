@@ -55,7 +55,10 @@ curl -sk -H "Authorization: Bearer $T" -X PUT \
   https://granite-37adc7.local/api/v1/security/mqtt-credentials
 ```
 
-Then stage the section and confirm once the broker session is up:
+Then stage the section and confirm once the broker session is up. Do
+this over HTTPS as shown, not with an MQTT `config_set`: a command must
+fit in 2048 bytes, and one carrying a CA certificate usually does not
+(it is dropped with no ack).
 
 ```sh
 curl -sk -H "Authorization: Bearer $T" -X PUT \
@@ -102,8 +105,12 @@ down or the escalation finished, which can take the node's whole
 long window is not cut short; a job that overruns it is acked with
 `ok: false` and `the action did not finish in time`, the plane carries
 on, and the outcome still lands in the node's `last_job`. A command the
-controller refuses (an absent node, a wrong target) is acked at once
-with `ok: false`.
+controller refuses (an absent node, a wrong target, a `reset`, `press`
+or `force_button_off` on a node configured with no front panel) is
+acked at once with `ok: false`. A verb that asked for a rail (`on`,
+`power_on`, `cycle`, `clear_latch`) on a slot that then reports a latch
+is acked `ok: false` with `slot latched: <latch>`: the plane took the
+write, but the rail is not carrying.
 
 ## When the broker goes away
 
@@ -114,6 +121,14 @@ input 13. The last will sets `status` to `"online":false`. Nothing
 about node power changes because the broker is gone: the planes hold
 their nodes as they are, and the controller keeps serving the HTTP API
 and Modbus.
+
+The controller keeps a persistent session at the broker (clean session
+off), so commands published to `cmd` while it is offline are delivered,
+and run, when it reconnects. Never publish `cmd` retained, and think
+twice before sending commands to a controller that is away: an `off`
+queued during an outage runs whenever the session comes back. Events
+that happen while the session is down are held (the last 64) and sent
+on reconnect; acks are not.
 
 The topic and payload reference is in
 [MQTT topics and commands](../reference/mqtt.md); a ready-made Home

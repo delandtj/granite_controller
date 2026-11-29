@@ -20,9 +20,13 @@ staged like other security changes: apply, then confirm.
 |---|---|---|
 | Enabled | off | |
 | Port | 502 | |
-| Unit id | 1 | 1..247 |
-| Max connections | 4 | 1..8 |
+| Unit id | 1 | 1..247 on the setup page |
+| Max connections | 4 | 1..8 on the setup page |
 | Allowed peers | empty | Addresses or CIDRs, for example `10.20.0.5` or `10.20.0.0/24`. Required when enabled. |
+
+The setup page holds the unit id and the connection count to those
+ranges; the API does not check them, so keep to them when you PUT the
+object yourself.
 
 ```sh
 curl -sk -H "Authorization: Bearer $T" -X PUT \
@@ -58,11 +62,15 @@ the nodes that are present.
 Each node has a block of 12 input registers at `100 + 12 x (node - 1)`:
 rail state, host state, volts, amps, watts, temperature, energy, faults
 and its place on the plane. A node that is not present reads 0
-everywhere with bit 0 of its faults register set.
+everywhere with bit 0 of its faults register set. Discrete inputs
+`100 + node - 1` and `200 + node - 1` mirror the rail and the host LED,
+and `300 + node - 1` reads 1 when the node has a front panel (0 for a
+node set to `front_panel: false`).
 
 To command a node, write its command word, holding register
 `100 + node - 1`: `1` on, `2` off, `3` force_off, `4` reset, `5` cycle,
-`6` power_on, `7` power_off, `8` clear_latch. Holding register
+`6` power_on, `7` power_off, `8` clear_latch, `9` force_button_off,
+`10` force_power_off. Holding register
 `200 + plane` takes `1` for plane_reboot and `2`..`5` for unit_reset of
 unit 0..3; holding register 8 takes `1` for on_all. Coils `100 + node - 1`
 are the simple view: read the rail, write 1 for `on` and 0 for `off`.

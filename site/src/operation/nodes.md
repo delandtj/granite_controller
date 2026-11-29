@@ -57,22 +57,46 @@ on the slot, and `faults`, a list of names:
 | Fault | Meaning |
 |---|---|
 | `absent` | No module, or no unit board. |
-| `ov_latched` | The slot's overvoltage latch is set; the rail stays off until `clear_latch`, which you send after finding the cause. |
+| `ov_latched` | The slot's overvoltage latch is set and has cut the rail. It stays set until `clear_latch`, or until the slot is switched off (see below). Find the cause before you bring the node back. |
 | `power_limit` | The slot exceeded the power limit in the plane's config. |
 | `retry_limit` | The hot-swap dropped power good too often within the plane's window, and the plane switched the slot off. |
 | `unit_latched_off` | The unit board's input hot-swap faulted and the plane is holding it off; the slots of that unit are down until `unit_reset`. |
-| `cross_check` | The LED and the rail disagree. |
+| `cross_check` | The LED and the rail disagree: the LED is lit with no current or with the rail off, or the LED wait of an `on` or `cycle` never saw it light. The last one is sticky until a later wait sees light, so an `on` sent to a slot with no host cabled leaves `cross_check` standing. Never shown for a node with `front_panel` false. |
 
-Neither latch is ever cleared automatically: an overvoltage is the
-fault that kills a node, so a person decides.
+The plane never resets a real fault behind the operator's back, but
+it does keep the slot overvoltage latch from tripping on the module's
+own start-up. The module's overvoltage comparator runs under-supplied
+for a few milliseconds each time the module gets its input, and for as
+long as its slot is off, and can set the latch for nothing then. So the plane
+clears the slot latch once when a unit board's input comes up, holds
+it clear for 100 ms across every switch-on of a slot that is not
+latched, and holds it clear for as long as a slot is switched off. The
+consequence for an operator: a slot that latched on a real overvoltage
+stays latched until `clear_latch` **or until its rail is cut** -
+`power_off`, an `off` or `force_off` that cut, the retry limit, the
+`on_all` stagger. `power_off` followed by `power_on` therefore also
+clears `ov_latched`. An overvoltage that is still there latches again
+about 100 ms after the switch-on, and the latch is reported every time
+it sets (`ov_latched` event, the plane's log). The unit board's
+hot-swap hold (`unit_latched_off`) is never cleared automatically: only
+`unit_reset` or the plane losing power drops it.
+
+**Module ID.** The plane reads each slot's module ID resistor
+(`module_class`) and refuses to switch on a slot whose ID reads open or
+is not one it knows; the command ends `failed`. A running slot whose ID
+goes open (held for about a second, so a glitch does not count) is
+switched off. A module whose auxiliary contact came loose therefore
+cannot run without supervision. This needs controller and plane
+firmware from master after 2026-11-26; older firmware does not check
+the ID before a switch-on.
 
 ## Verbs
 
 | Verb | Target | What happens | Typical duration |
 |---|---|---|---|
 | `on` | node, `all` | If the host LED is already steady: done, nothing changes. Otherwise rail on if it is off, wait up to 15 s for the LED, press PWR once if it stayed dark, and wait again. | up to about 30 s |
-| `off` | node, `all` | If the host is already dark: done, the rail stays up. Otherwise a short PWR press (the OS sees an ACPI power button and shuts down), then wait `t_soft_off_s` (default 120 s) for the LED to go dark, then **escalate** per the node's `escalation`. With the default escalation the controller then checks the slot's draw and cuts the rail if the host is still running behind a dark LED. | up to `t_soft_off_s` + 12 s |
-| `force_off` | node, `all` | No short press: hold PWR 5 s at once, then cut the rail if it is still up, whatever the LED said. Always ends with the rail down. The verb the leak and over-temperature rules use. | about 10 s |
+| `off` | node, `all` | If the host is already dark: done, and the rail stays up unless, with the default escalation, the slot still draws more than `host_running_w` (see below). Otherwise a short PWR press (the OS sees an ACPI power button and shuts down), then wait `t_soft_off_s` (default 120 s) for the LED to go dark, then **escalate** per the node's `escalation`. With the default escalation the controller then checks the slot's draw and cuts the rail if the host is still running behind a dark LED. | up to `t_soft_off_s` + 12 s |
+| `force_off` | node, `all` | No short press: hold PWR 5 s at once (not with escalation `none` or `no_escalate`, which skip the hold), then cut the rail if it is still up, whatever the LED said. Always ends with the rail down. The verb the leak and over-temperature rules use. | about 10 s |
 | `force_button_off` | node, `all` | The hold alone: PWR for 5 s, and the rail is left alone whatever the LED says. Refused on a node with no front panel. | about 6 s |
 | `force_power_off` | node, `all` | The rail alone, now: no button, no shutdown. The same thing `power_off` does, reported as the hard cut it is. | under a second |
 | `reset` | node, `all` | A 300 ms press on RST. | 0.3 s |
@@ -84,6 +108,13 @@ fault that kills a node, so a person decides.
 | `clear_latch` | node, `all` | Clear the slot's overvoltage latch. | under a second |
 | `unit_reset` | `planeN.unitU` | Let the plane's hold on a unit board's input hot-swap go after it latched off. No pulse, so a running unit keeps its nodes. Never done by `on`. | about a second |
 | `plane_reboot` | `planeN` | Reboot the plane. The slots keep their state: the plane saves it first and restores it on the way up. | a few seconds |
+
+`on` on a slot with nothing cabled behind it, or on a node that
+powers itself on from the BIOS, waits for an LED that never lights,
+presses PWR, waits again and ends `failed` after about 30 s with a
+sticky `cross_check`. The rail is up all the same. For such a slot use
+`power_on`, or set the node's `front_panel` to false so that `on` is
+the rail.
 
 `off` and `power_off` are different on purpose. `off` means "shut the
 host down" and leaves the standby rail up when the host obeyed; only
@@ -149,7 +180,7 @@ on". When every present node is already running it is answered with
 
 | Arg | Used by | Meaning |
 |---|---|---|
-| `no_escalate` | `off`, `force_off` | Escalation `none` for this command only. It takes the plane's own escalation away, not the controller's cut: `force_off` still ends with the rail down. |
+| `no_escalate` | `off`, `force_off` | Escalation `none` for this command only. On `off` that means no hold and no cut at all, the `host_running_w` cut included: the verb fails if the host stays lit. On `force_off` it removes only the hold: the controller still cuts, and `force_off` still ends with the rail down. |
 | `hard` | `on`, `cycle`, `on_all` | Do not wait for the host LED: the plane presses PWR after its minimum settle time. |
 | `switch` | `press` | `pwr` (default) or `rst`. |
 | `duration_ms` | `press` | 50..10000, clamped to that range. Default 300. |
@@ -198,6 +229,12 @@ both of which carry the same `job` number as the acceptance:
 | `link_lost` | The plane stopped answering before it reported a result. |
 | `timed_out` | The plane answered but never finished, after the longest its sequence could take with this node's settings plus a minute of margin. |
 
+A verb that should leave the rail carrying (`on`, `power_on`, `cycle`,
+`clear_latch`) is not `done` while the slot is latched. If the slot
+ends latched the outcome is `failed` with the text
+`slot latched: ov_latched`, `slot latched: power_limit_tripped` or
+`slot latched: unit_latched_off`, naming the latch to clear.
+
 The `<code>` is the plane's result code: `busy`, `bad_argument`,
 `conflict` (a sequence is already running on that slot, for example an
 `off` still waiting for the host), `not_present`, `refused` or `failed`.
@@ -219,6 +256,8 @@ before anything is written to a plane, with `ok: false` and a reason:
 | `<verb> needs a single node target` | A plane or unit target with a node verb. |
 | `this action needs a plane target`, `this action needs a unit target` | `plane_reboot` or `unit_reset` with the wrong target. |
 | `no node is present` | `on_all`, or a node verb on `all`, with no present node to act on. |
+| `node N has no front panel, so <verb> reaches nothing` | `reset`, `press` or `force_button_off` on a node with `front_panel` false. On `all` such nodes are left out of the group, and the command is refused only if no node has a front panel. |
+| `plane_log needs a planeN target` | `plane_log` sent to a node or unit. |
 
 A node on a plane that answers but has not reported its slots yet is
 let through; the plane has the last word on presence.
@@ -250,13 +289,22 @@ seconds later: `leave` by default, so by default nothing moves.
 defaults bring every slot up, and the plane flags `intended_state_lost`.
 The controller keeps the set of nodes it last commanded rail-off (in
 flash, so this also works when both rebooted): every node switched off
-with `power_off`, or by an `off` / `force_off` that ended with the rail
-cut. While the flag is up, each of those nodes whose slot reports
-itself enabled again is commanded off, once per slot report, and an
-`intended_off_reapplied` event lists them. A node is taken out of that
+with `power_off` or `force_power_off`, by `off` on a node with no front
+panel, or by an `off` / `force_off` that ended with the rail cut. A
+`force_off` that cut the rail is remembered even when the verb itself
+ended `failed` (this needs controller and plane firmware from master
+after 2026-11-26). While the flag is up, each of those nodes whose slot
+reports itself enabled again is commanded off, on every slot report,
+and an `intended_off_reapplied` event lists them. The flag stays up
+until the plane is reset with its supply kept (`plane_reboot` will do),
+so the re-apply keeps going until then. A node is taken out of that
 set by any verb that wants its rail up (`on`, `on_all`, `power_on`,
-`cycle`, `clear_latch`), so the controller never fights an operator
-who powered a node on. A power loss is also a plane boot, so the boot
+`cycle`, `clear_latch`), whatever that verb's outcome - an `on` that
+failed for want of a host still counts - so the controller never
+fights an operator who powered a node on. If a node keeps losing its
+rail some seconds after you switch it on, look for
+`intended_off_reapplied` in the events; any of those verbs takes it
+out of the set for good. A power loss is also a plane boot, so the boot
 policies of that plane's nodes run as well - that is how a frame comes
 back by itself after the site power returns, even when the controller
 lost its own power with it.
@@ -290,11 +338,17 @@ node without its plane.
   never moves a rail: no boot policy runs for it. What can move a node
   on its own is a plane boot (through the boot policies) and a rule you
   enabled.
-- Neither the overvoltage latch nor the plane's hold on a faulted unit
-  is cleared automatically. The hold survives a plane reset and is
+- A real fault is never reset behind the operator's back. The slot
+  overvoltage latch is cleared only by `clear_latch` or by cutting the
+  slot's rail, plus the start-up clears described under
+  [Node state](#node-state); the plane's hold on a faulted unit is
+  never cleared automatically. The hold survives a plane reset and is
   dropped only by `unit_reset` or by the plane losing power - a unit
   with no plane behind it carries power, which is how the hardware is
   built.
+- A slot whose module ID reads open or unknown is not switched on, and
+  is switched off if its ID goes open while it runs (firmware from
+  master after 2026-11-26).
 
 ## From scripts
 

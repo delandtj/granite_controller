@@ -32,7 +32,7 @@ sits on red; that is the honest reading.
 
 ## Plane core
 
-The plane core has one LED, LED_RUN (PB14). The plane firmware logic
+The plane core has one LED, LED_RUN (PB14). The plane firmware
 defines three patterns for it:
 
 | Pattern | Meaning |
@@ -41,7 +41,8 @@ defines three patterns for it:
 | Fast blink, 5 Hz | A firmware update is being received. |
 | Double blink, once a second | The running image is unconfirmed (on probation after an update). |
 
-The plane core firmware (`plane-fd`) drives these patterns; it has not
-run on a board yet (see
-[Recovery](recovery.md#bench-recovery-of-a-plane-core)). A core flashed
-with nothing shows nothing.
+The plane core firmware (`plane-fd`) drives these patterns. Until the
+plane bootloader exists a core runs no update and no probation, so in
+practice a running core shows the 1 Hz blink. A core flashed with
+nothing shows nothing; see
+[Recovery](recovery.md#bench-recovery-of-a-plane-core).

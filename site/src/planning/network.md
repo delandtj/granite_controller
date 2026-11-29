@@ -9,8 +9,8 @@ you use.
 - **DHCP** is the default. The controller sends its hostname
   (`granite-xxxxxx`) in the request, so a DHCP server that registers
   names in DNS makes it resolvable by name.
-- **AutoIP fallback**: after four failed DHCP attempts (about 30 s) the
-  controller takes a 169.254.x.x link-local address while DHCP keeps
+- **AutoIP fallback**: when ten DHCP requests have gone unanswered
+  (about 30 s after link-up) the controller takes a 169.254.x.x link-local address while DHCP keeps
   retrying. On a bench with no DHCP server you can still reach it
   through mDNS or a link-local address on your laptop.
 - **Static** addresses are configured on the Network page. A static

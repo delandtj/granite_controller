@@ -89,8 +89,8 @@ you cannot reach SW1 once the tank is sealed.
   the left edge, the chain output J302 and the
   link output J304 at the right edge, in the input strip. The XT60
   enters from the top edge; the node cables leave at the bottom.
-- Board sizes: core 68.0 x 72.0 mm, unit 78.6 x 72.1 mm, so a row of
-  four units is about 330 mm long with the 4 mm gaps.
+- Board sizes: core 68.0 x 72.0 mm, unit 78.5 x 72.0 mm, so a row of
+  four units is about 326 mm long with the 4 mm gaps.
 
 ## 4. Unit order and node numbers
 
@@ -108,6 +108,8 @@ position in the row alone decides which slots a unit holds.
 
 Slot A is the slot on the core side of a unit, slot B the one next to
 its input strip. In general: node = 8 x (address - 0x30) + slot + 1.
+In commands and the API units count from 0: unit 1 is `planeN.unit0`,
+unit 4 is `planeN.unit3`, with N = address - 0x30.
 
 Swapping two units' positions in the chain swaps their node numbers,
 because the node number follows the position, not the board. Keep the
@@ -178,7 +180,8 @@ accessory, two per row.
 
 ## 7. Fit the port modules
 
-- One PM-19V-250W per slot you will use. Set the module onto the slot
+- One PM-19V-250W-B per slot you will use (rev A, PM-19V-250W, is not
+  used). Set the module onto the slot
   so its 2x3 pin header goes into the aux socket (J3 on slot A, J53 on
   slot B), then fix it with four M2 x 5 stainless screws, each with a
   split lock washer under the head, into the standoffs. The screws
@@ -186,9 +189,13 @@ accessory, two per row.
   standoff's limit for M2).
 - The screw pattern is offset: turned the wrong way round the module
   does not take a single screw. Do not force it.
-- A slot without a module is reported as absent. A module whose aux
-  contact is lost also reads as no module, and the plane firmware holds
-  that slot off rather than run a module it cannot supervise.
+- A slot whose module ID reads open is reported as absent and the
+  plane firmware holds it off: an empty slot, or a module whose aux
+  contact is lost, which the plane will not run because it cannot
+  supervise it. This needs plane-fd built from master after
+  2026-11-26, the same image as the INA228 support; an older image
+  reports the slot absent but leaves it on, with the standoff SO1 at
+  bus voltage.
 
 ## 8. Connect the nodes
 
@@ -221,8 +228,7 @@ Label the node cables outside the fluid with their node number.
   reverse-polarity protection, so check every cable end before it goes
   into the tank.
 - The core's input feeds only the core: its 3.3 V supply for the core
-  and the units' logic, and the isolated 12 V for the link and the
-  controller. A unit's input feeds its own two slots through its own
+  and the units' logic, and the isolated 12 V for the link. A unit's input feeds its own two slots through its own
   hot-swap. No board passes the bus to another.
 - No fuses on these cables in the fluid. The breaker for the branch
   sits outside the tank. The core's lead is thin (0.75 mm2 is drawn):
@@ -232,7 +238,10 @@ Label the node cables outside the fluid with their node number.
 **Controller.** One 6-way ribbon (W_LINK), about 0.35 m and 1 m at
 most, IDC socket at both ends, pin n to pin n, from the controller's
 J15 to the core's J2 (LINK IN). It carries the CAN FD link and the
-controller's only power. J15 is keyed; the core's J2 is not, so mark
+12 V line (AUX_12V) that is the controller's only power input in the
+tank; whether the cores can supply it is still open (see
+[Connections](../planning/connections.md#plane-link-and-power-j15)).
+J15 is keyed; the core's J2 is not, so mark
 pin 1 at that end and check it: a cable turned round there leaves the
 controller unpowered and the link down (nothing is damaged).
 
@@ -266,18 +275,29 @@ show; the cabling for two planes on one link is not drawn yet.
       pin 3 (LINK_GND) and its XT30 pin 1 reads open.
 - [ ] Link ribbon from controller J15 to core J2, pin 1 to pin 1, pin
       1 marked at the core end.
-- [ ] Node power and front-panel cables on the right slot, labelled.
+- [ ] Node power and front-panel cables on the right slot, labelled
+      (no front-panel cable on a node that will be set to
+      `front_panel: false`).
+- [ ] Every core flashed with plane-fd built from master after
+      2026-11-26 ([Flash a plane core over SWD](flash-core.md)).
 
 Then close the branch breaker. On each core the green `3V3` and `12V`
-LEDs light, and the controller starts on the 12 V from the link; the
-slots come up on their hardware defaults (every slot with a module on,
-after its 160 ms insertion delay). Once the plane core firmware runs,
-the `RUN` LED blinks and the controller lists the plane at its address.
+LEDs light, the `RUN` LED blinks, and the controller lists the plane at
+its address (the controller's power is still open, see
+[Connections](../planning/connections.md#plane-link-and-power-j15)).
+Every unit's input comes up, and every slot with a module switches on
+after its insertion delay (160 ms on FD batch 1 units, about 73 ms on
+batch 2) - but the module's start-up sets the slot latch at every
+power-up, and it is the core firmware that clears it 100 ms after the
+unit's input is up. With a working core every slot with a module
+comes up on; with a core that has no firmware or does not run, every
+slot stays latched off (`ov_latched`). The controller then applies each
+node's boot policy ([Nodes and boot policy](nodes.md)).
 
 **Current firmware**: the plane core firmware (`plane-fd`, the
-`link-mcp` build for the STM32G070 with the MCP2518FD) is flashed once
-over SWD on the bench (J6, ARM Cortex 10-pin, or J5, Tag-Connect). It
-has not yet run on a board. Updating it from the controller over the
-link needs the plane bootloader, which is not written yet. A core
-without firmware leaves its plane on the hardware defaults: slots on,
-no presses, nothing reported to the controller.
+`link-mcp` build for the STM32G070 with the MCP2518FD, for both FD
+batches) is flashed over SWD on the bench (J6, ARM Cortex 10-pin, or
+J5, Tag-Connect), and only that way: plane cores are not updated over
+the link. A core runs nothing else, so a core without firmware leaves
+its plane with every slot latched off, no presses and nothing reported
+to the controller.
