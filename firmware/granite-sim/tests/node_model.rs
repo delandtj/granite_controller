@@ -182,7 +182,10 @@ fn the_plane_shows_up_as_nodes_one_to_four() {
         plane_logic::drivers::idadc::table_counts(22_000),
         "the raw ID counts of the scenario's PM-19V-250W"
     );
-    assert!(node.telemetry.module_class > 0, "and a class the table knows");
+    assert!(
+        node.telemetry.module_class > 0,
+        "and a class the table knows"
+    );
     assert!(!node.id_fault, "so no ID fault");
 
     // And every node reported its state once.

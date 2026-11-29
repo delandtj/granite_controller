@@ -175,16 +175,13 @@ fn a_rail_edge_is_one_event_and_a_cut_that_changes_nothing_is_none() {
         ResultCode::Ok
     );
     sim.advance(400);
-    assert_eq!(
-        sim.events()
-            .iter()
-            .filter(|e| e.kind == EventKind::SlotOff
-                && e.target == granite_proto::EventTarget::Slot(3))
-            .count(),
-        1,
-        "one rail edge, one event: {:?}",
-        sim.events()
-    );
+    let slot3 = granite_proto::EventTarget::Slot(3);
+    let offs = sim
+        .events()
+        .into_iter()
+        .filter(|e| e.kind == EventKind::SlotOff && e.target == slot3)
+        .count();
+    assert_eq!(offs, 1, "one rail edge, one event: {:?}", sim.events());
 
     // And a second cut of the same slot, now off, raises nothing: the
     // rail did not move.

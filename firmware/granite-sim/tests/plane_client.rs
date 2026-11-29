@@ -1042,7 +1042,10 @@ fn a_rail_off_job_is_not_answered_by_a_re_apply_of_its_own_cut() {
     );
     harness.run(2_000);
     assert!(harness.client.intended_off().is_empty());
-    assert!(harness.status(9).contains(SlotStatus::ENABLED), "node 9 is up");
+    assert!(
+        harness.status(9).contains(SlotStatus::ENABLED),
+        "node 9 is up"
+    );
     harness.clear();
 
     // The operator cuts node 9's rail. That is one job and one cut: the

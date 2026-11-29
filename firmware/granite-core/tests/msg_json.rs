@@ -730,7 +730,11 @@ fn state_payload_shape() {
     // verdict is a field of its own: absent when there is nothing to
     // say, and never in `faults` (an empty slot reads an open ID too).
     assert_eq!(v["nodes"][0]["module_id_raw"], json!(738));
-    assert!(v["nodes"][0].get("id_fault").is_none(), "{:?}", v["nodes"][0]);
+    assert!(
+        v["nodes"][0].get("id_fault").is_none(),
+        "{:?}",
+        v["nodes"][0]
+    );
     assert_eq!(v["nodes"][1]["module_id_raw"], json!(1_700));
     assert_eq!(v["nodes"][1]["id_fault"], json!(true));
     assert_eq!(v["nodes"][1]["name"], json!("node2"));

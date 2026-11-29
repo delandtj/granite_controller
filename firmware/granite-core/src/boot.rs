@@ -266,7 +266,9 @@ mod tests {
         );
         assert!(watch.is_pending());
         assert_eq!(
-            watch.due(1_000 + BOOT_POLICY_SETTLE_MS, &after, &cfg, &[]).apply,
+            watch
+                .due(1_000 + BOOT_POLICY_SETTLE_MS, &after, &cfg, &[])
+                .apply,
             alloc::vec![(1, BootPolicy::On), (2, BootPolicy::Off)]
         );
         assert!(!watch.is_pending());
@@ -295,11 +297,7 @@ mod tests {
         let mut later = BootPolicyWatch::new();
         let old = snapshot(0, 1, true, 3_600);
         assert!(later.due(0, &old, &cfg, &[]).is_empty());
-        assert!(
-            later
-                .due(BOOT_POLICY_SETTLE_MS, &old, &cfg, &[])
-                .is_empty()
-        );
+        assert!(later.due(BOOT_POLICY_SETTLE_MS, &old, &cfg, &[]).is_empty());
     }
 
     #[test]
@@ -344,7 +342,9 @@ mod tests {
         after.nodes.extend(rebooted.nodes);
         assert!(watch.due(1_000, &after, &cfg, &[]).is_empty());
         assert_eq!(
-            watch.due(1_000 + BOOT_POLICY_SETTLE_MS, &after, &cfg, &[]).apply,
+            watch
+                .due(1_000 + BOOT_POLICY_SETTLE_MS, &after, &cfg, &[])
+                .apply,
             alloc::vec![(9, BootPolicy::On)],
             "node 1 and 2 are on the plane that kept running"
         );
