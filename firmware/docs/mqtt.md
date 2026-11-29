@@ -80,8 +80,10 @@ subscribed at the same QoS.
   the current picture at once - including a crash that happened before
   it subscribed. `online:false` on `status` means the
   controller is gone (LWT) or left on purpose (reboot, broker change).
-- `state` is not republished for noise: `ts` and `uptime_s` are
-  ignored, and `vin_v` has to move 0.05 V before it counts.
+- `state` is not republished for noise: `ts`, `uptime_s` and a block
+  switch's own `uptime_s` are ignored, and `vin_v` has to move 0.05 V
+  from the published figure before it counts (a slow drift still goes
+  out once it adds up).
 - Events that happen while there is no broker session are held (the
   last 64) and sent on reconnect. Acks are not held: an ack that falls
   due while the session is down is lost (logged on the console).
@@ -190,11 +192,11 @@ Time limits:
   `the controller task did not answer in time`.
 - A plane job gets the longest its sequence can take with that node's
   settings, plus 75 s (60 s plane-client margin, 15 s grace). With the
-  defaults that is about 110 s for `on`, 213 s for `off`, 90 s for
-  `force_off` (both include the controller's own look at the slot
-  afterwards, section 5.2), 115 s for `cycle`, 85 s for
-  `force_button_off`, 80 s for `reset`, `power_on`, `power_off`,
-  `force_power_off`, `clear_latch`, `unit_reset` and
+  defaults that is about 113 s for `on`, 212 s for `off`, 90 s for
+  `force_off` (all three include the controller's own look at the slot
+  afterwards, sections 5.2 and 5.5), 118 s for `cycle`, 85 s for
+  `force_button_off`, 83 s for `power_on` and `clear_latch`, 80 s for
+  `reset`, `press`, `power_off`, `force_power_off`, `unit_reset` and
   `plane_reboot`. A larger
   `t_soft_off_s` makes the `off` wait longer. On `all` the slowest
   configured node sets the limit. Normally the plane client gives up
@@ -863,7 +865,7 @@ shown as `null` are present with a null value; fields marked
 | `switch` | `what`; optional `switch` (`2`, left out for the first switch), `port`, `node`, `detail` | `docs/switch.md` sections 9 and 12. |
 | `rule_fired` | `rule`, `name`, `action` (`"event"` or the verb), `target`, `value` (null when it tripped on a missing value), `needs_ack` | A rule fired. |
 | `ota` | `phase`, `progress` (percent or null), `detail` | Section 6.3. |
-| `config` | `section` (null for "every staged section"), `change`, `detail` | `set`, `staged`, `confirmed`, `reverted` (detail `reverted on request` / `not confirmed in time`), `fallback` (a stored section was unreadable at boot and fell back to defaults; detail says why), `imported` (HTTPS import). |
+| `config` | `section` (null for "every staged section"), `change`, `detail` | `set`, `staged`, `confirmed`, `reverted` (detail `reverted on request` / `not confirmed in time`), `fallback` (a stored section was unreadable at boot and fell back to defaults; detail says why), `imported` (HTTPS import). The vocabulary also has `factory_reset` (section null), which only the simulator publishes: a board reboots before it could go out. |
 | `security` | `what`, `detail`, `peer` | HTTPS logins, failed logins, lockouts, password / token / key changes. Not caused by MQTT. |
 | `sys` | `what`; optional `detail` | The controller itself (ADR 0001 component 27, ADR 0007): `heap_low` and `heap_ok` on a threshold crossing (32 KB free, 16 KB largest block, hysteresis a quarter of that, sampled every 10 s), and once on the first session after an unplanned restart `coredump` (a dump is in flash) or `crash` (there is none: a brown-out, or a watchdog that wrote no dump). The `detail` is the crash record in one line: reason, panic message, task, pc / ra / cause / mtval, firmware, image hash, uptime before the crash, boot counter. |
 | `fault` | `fault`, `node`, `id` | Defined in the vocabulary; the current firmware does not emit it. |

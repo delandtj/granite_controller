@@ -27,7 +27,9 @@ transmitted frame, RX timestamps off, one 8-deep TX FIFO and one 8-deep
 RX FIFO with 64-byte payloads (1152 of the 2048 bytes of message RAM).
 `Config` carries only the acceptance filter: a standard-id match value
 and mask, with `Config::for_node(n)` for the `id = (type << 4) | node`
-scheme of ADR 0005 decision 2.
+scheme of ADR 0005 decision 2 (mask `0x00F`: every message type for one
+node) and `Config::promiscuous()` for the controller, which talks to
+every node and sends SYNC.
 
 The bit timing is derived, not typed in: `split()` computes TSEG1/TSEG2
 from a bit rate and a sample point at BRP 1, and the tests assert that it
@@ -36,18 +38,27 @@ TSEG2 16, SJW 16; 2 Mbit/s -> 20 TQ, TSEG1 14, TSEG2 5, SJW 5, TDCO 14).
 
 ## API
 
-`Mcp2518fd::new(spi)`, `reset()`, `init(&Config, delay)`,
-`send(id, data)`, `receive() -> Option<Frame>`, `interrupt_flags()`,
-`error_counters() -> (tec, rec)`, `is_bus_off()`, `inner()` for the
-wrapped driver, `release()` for the SPI device back.
+`Mcp2518fd::new(spi)`, `reset()`, `init(&Config, delay)` (which resets,
+configures, puts the chip in CAN FD normal mode and returns the variant
+the driver detected), `send(id, data)`, `receive() -> Option<Frame>`,
+`interrupt_flags()`, `error_counters() -> (tec, rec)`, `is_bus_off()`,
+`inner()` for the wrapped driver, `release()` for the SPI device back.
+The fixed configuration is public too (`SYSCLK_HZ`, `NOMINAL`, `DATA`,
+`CHIP_CONFIG`, `LAYOUT`, `TX_FIFO`, `RX_FIFO`, `RX_FILTER`), and so are
+`nominal_timing` / `data_timing` for another bit rate.
 
 `send` sets the DLC from the payload length and zero-pads up to the next
 valid CAN FD length; a full transmit FIFO is `Error::WouldBlock` and
 nothing was queued, so the call can simply be retried. `receive` returns
-`Ok(None)` on an empty FIFO rather than an error.
+`Ok(None)` on an empty FIFO rather than an error. The other errors are
+`InvalidId` (not an 11-bit id), `PayloadTooLong` (over 64 bytes),
+`ExtendedId` (an extended-id frame came out of the FIFO, so the filter
+was changed behind the facade's back) and `Driver(_)` for anything
+`mcp251xfd` reports.
 
 `Frame` is `{ id: u16, len: u8, data: [u8; 64] }` with `payload()` for
-the first `len` bytes.
+the first `len` bytes. A classic (non-FD) frame on the bus comes back as
+one too.
 
 ## Deliberate omissions
 
@@ -81,9 +92,11 @@ no timestamps, no second filter: nothing on the link needs them yet.
 
 **All of it.** No MCP2518FD has run this code: as of this commit the FD
 boards (`power/pp-48-core-fd`, `pp-48-unit-fd`, `controller-fd`) are
-schematics only, not ordered. Every test here runs against a mock SPI
-device, which proves the bytes the driver puts on the wire and nothing
-about what the chip does with them.
+schematics only, not ordered. The unit tests in `src/lib.rs` check the
+derived bit timing, the message-RAM layout and the filter arithmetic;
+`tests/facade.rs` checks what `send` and `receive` put on the wire
+against a mock SPI device. Neither says anything about what the chip
+does with those bytes, and `init` itself has no test of either kind.
 
 Specifically unverified, and worth checking first on the bench:
 

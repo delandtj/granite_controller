@@ -27,8 +27,11 @@ and commit `dist/` with the change. `./build.sh --check` fails when
 `dist/` is stale, which is what CI should call.
 
 The script also enforces the 100 KB uncompressed budget from ADR 0001
-("the HTTP assets (gzip'd, under 100 KB)"). Current size: 71 KB raw,
-21 KB gzipped.
+("the HTTP assets (gzip'd, under 100 KB)"). Current size: 72697 bytes
+raw, 21162 gzipped (`index.html` 21333 -> 6161, `app.js` 46844 ->
+13506, `style.css` 4520 -> 1495). `--check` still writes the fresh
+`dist/`; what it adds is a non-zero exit when what was committed did
+not match.
 
 ## Running it against the simulator
 
@@ -40,7 +43,10 @@ cargo run -p granite-sim -- serve --port 8443 --assets web
 `granite-sim` serves these same files, so the page can be developed
 without a board. `--assets <dir>` serves them from disk, so an edit
 needs no `build.sh` and no rebuild; without it the simulator serves the
-gzipped copies that were in `dist/` when it was compiled. The path is
-relative to the working directory, so it is `web` from `firmware/` and
-`../web` from `firmware/granite-sim/`. See `granite-sim/README.md` for
-the first-setup curl sequence.
+uncompressed copies of these three files that were compiled into it
+(`granite-sim/src/assets.rs` embeds `web/*`, not `web/dist/*.gz`: only
+the firmware serves the gzipped ones). The path is relative to the
+working directory, so it is `web` from `firmware/` and `../web` from
+`firmware/granite-sim/`. Add `--no-tls` to drop the self-signed
+certificate warning while working over `http://127.0.0.1:8443`. See
+`granite-sim/README.md` for the first-setup curl sequence.

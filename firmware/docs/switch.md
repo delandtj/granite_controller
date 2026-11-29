@@ -330,17 +330,22 @@ mosquitto_pub -h 127.0.0.1 -t granite/bench/granite-cb374b/cmd \
            "vlan_mode":"access","vlan":300,"node":7,"macs":["..."]}]}
 ```
 
-`drift` (what differs from `desired`) and `mgmt_exposed` (the ports in
-VLAN 1 that should not be, section 6) are left out when empty. A second
-switch is `switch2` next to it, same shape, left out while the
-`switch2` section is off (section 12).
+`drift` (what differs from `desired`), `mgmt_exposed` (the ports in
+VLAN 1 that should not be, section 6) and `last_reconcile` are left out
+when empty, as are the flags `managed`, `mismatch` and `fw_unknown`
+when false. A second switch is `switch2` next to it, same shape, left
+out while the `switch2` section is off (section 12).
 
 `.../switch/counters` (the second switch: `.../switch2/counters`; not
-retained, every `poll.counters_s`): per port
-`tx_packets`, `rx_packets`, `tx_bytes`, `rx_bytes` (totals since the
-switch's last clear) and `tx_pps`, `rx_pps`, `tx_bps`, `rx_bps` over the
-interval. The switch counts good frames only; there are no error or
-drop counters.
+retained, every `poll.counters_s`) is
+`{"v":1,"ts":<ms>,"interval_ms":N,"ports":[...]}`, and each port entry
+has `tx_packets`, `rx_packets`, `tx_bytes`, `rx_bytes` (totals since the
+switch's last clear) plus `tx_pps`, `rx_pps`, `tx_bps`, `rx_bps` over
+the interval. The rate keys are left out when there is nothing to
+compare with (the first reading, `interval_ms` 0) and for a port whose
+counter went down, which is a counter reset and not a negative rate.
+The switch counts good frames only; there are no error or drop
+counters.
 
 Events (`.../event`, `kind:"switch"`, the name in `what`):
 
@@ -349,6 +354,7 @@ Events (`.../event`, `kind:"switch"`, the name in `what`):
 | `switch_port` | A port's link went up or down, or its speed changed. |
 | `switch_reachable` / `switch_unreachable` | First good poll / three failed polls in a row. |
 | `switch_reboot` | The switch rebooted (asked for, or seen from its uptime). |
+| `switch_factory_reset` | A `switch_factory_reset` went through; the controller drops everything it knew about the unit. |
 | `switch_reconciled` | A change was applied; `detail` lists the ops. |
 | `switch_saved` | Written to the switch's flash. |
 | `switch_reverting` / `switch_reverted` | An undo is applied / done (`undo` or `reboot`). |
@@ -438,8 +444,10 @@ mosquitto_pub -h 127.0.0.1 -t granite/bench/granite-cb374b/cmd \
 
 Without it, a command that names a `node` goes to the switch whose
 `desired.ports` labels that node, and any other command goes to switch
-1. `"switch":2` while `switch2` is disabled is refused, as is a node
-neither switch labels (name a port with `args.port` instead).
+1. `"switch":2` while `switch2` is disabled is refused
+(`the switch2 section is not enabled`). A node neither switch labels
+goes to switch 1, where the verb refuses it (`no switch port is bound
+to node N`): name a port with `args.port` instead.
 
 **Reports**: `state.switch2` beside `state.switch`, same shape, left
 out while the section is off; counters on `.../switch2/counters`; and

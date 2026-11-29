@@ -1,28 +1,36 @@
 # granite-sim
 
 The Granite controller, on the host. It runs the real `granite-core` -
-node state machine, actuator queue, rule engine, dispatcher and the HTTP
-route table - against a fake board described by a scenario file, and
-serves the real setup page (`firmware/web/`) over HTTPS with a
+the plane client, the job log, the rule engine, the dispatcher and the
+HTTP route table - against fake hardware described by a scenario file,
+and serves the real setup page (`firmware/web/`) over HTTPS with a
 self-signed certificate. The browser experience and the API contract are
 therefore the same ones the firmware serves, without a board.
 
 ## Commands
 
+Run from `firmware/`, so the paths below are the ones that work:
+
 ```
-granite-sim serve [--port 8443] [--bind 127.0.0.1] [--scenario file.toml]
-                  [--no-tls] [--assets ../web]
+cargo run -p granite-sim -- serve [--port 8443] [--bind 127.0.0.1]
+                  [--scenario granite-sim/scenarios/two-planes.toml]
+                  [--no-tls] [--assets web]
                   [--link i2c|can] [--drop-every N]
-granite-sim recover [--key ~/.config/granite/fleet-recovery.key] [--port N]
-                    [--no-tls] <host>
-granite-sim keygen [--key ~/.config/granite/fleet-recovery.key]
-granite-sim modbus-map > ../docs/modbus_map.md
+cargo run -p granite-sim -- recover [--key ~/.config/granite/fleet-recovery.key]
+                  [--port N] [--no-tls] <host>
+cargo run -p granite-sim -- keygen [--key ~/.config/granite/fleet-recovery.key]
+cargo run -p granite-sim -- modbus-map > docs/modbus_map.md
 ```
 
-- `serve` prints the device id, MAC, certificate fingerprint and the
-  recovery token, then listens. The certificate is generated per run, so
-  the browser warns once; `--assets ../web` serves the page from disk so
-  edits need no rebuild.
+- `serve` prints the device id, MAC, certificate fingerprint, the
+  recovery token, the planes on the link with their unit count, the
+  transport and the scenario file, then listens. The certificate is
+  generated per run, so the browser warns once. `--assets <dir>` serves
+  the page from disk so edits need no rebuild: the path is relative to
+  the working directory, so it is `web` from `firmware/` and `../web`
+  from `firmware/granite-sim/`. Without it the simulator serves the
+  copies of `firmware/web/` compiled into it (uncompressed: the
+  gzipped `dist/` is the firmware's business).
 - `recover` is the fleet recovery tool from ADR 0001 component 13: it
   fetches `/id`, signs `device || nonce || "factory-reset"` with the
   fleet ECDSA P-256 private key and posts `/recover`. TLS is not trusted
@@ -44,44 +52,60 @@ curl -sk -b jar $B/api/v1/status
 curl -sk -b jar -X POST -d '{}' $B/api/v1/nodes/3/on
 ```
 
+The node verbs answer `accepted` with a job number and the plane reports
+the outcome later; `?wait=1` waits for it. `GET /api/v1/status` carries
+the whole snapshot under `state` (`state.nodes`, `state.planes`,
+`state.probes`), which is where a node's `power` and `host` axes are.
+
 ## Scenario file
 
-Everything is optional; see `granite-sim/src/scenario.rs` for the full
-set and the defaults (8 nodes off, one probe at 40 C, 19 V on the bus).
+Everything is optional, and a key that is left out takes the default of
+`granite-sim/src/scenario.rs`: device `granite-510000`, MAC
+`02:00:00:51:00:00`, firmware `sim-<crate version>`, 12 V in (the planes
+feed the controller on rev D), the board at 32 C, one probe at 40 C, and
+one plane at 0x30 with its four unit boards and a module in every slot -
+nodes 1 to 8, their rails up the way a plane boots them, every host off.
+
+There is no node section: a node is a slot on a plane (controller
+ADR 0004 decision 2), so what a scenario describes is the board's own
+sensors and the planes.
 
 ```toml
 device_id = "granite-510000"
+mac = "02:00:00:51:00:00"
+fw = "sim-0.1.0"
+recovery_token = ""        # empty: a generated one
 
 [hardware]
-vin_mv = 19000
+vin_mv = 12000
 board_temp_c = 32.5
 dry_in = [false, false, false, false]
-vin_ramp_mv_per_min = 0
+link_up = true
+vin_ramp_mv_per_min = 0    # drift, so the low-voltage rule can fire
 
 [[probes]]
 rom = "28ff000000000001"
 name = "inlet"
 temp_c = 40.0
 ramp_c_per_min = 0.0
-
-[[nodes]]
-node = 1
-powered = false
-respond = "normal"     # normal | never | slow
-on_delay_ms = 1500
-off_delay_ms = 4000
-sense_broken = false
 ```
 
-`respond = "never"` is the hung node: `on` times out, `off` escalates to
-`force_off`, `press` still works. A PWR press held 4 s or longer cuts
-power in the model, which is what makes the actuator's hardware deadline
-observable. `sense_broken` is a broken LED wire: the node reads dark even
-while it is powered, which is the failure mode ADR 0001 warns about and
-the reason for the per-node `led_sense: false` setting. Marking every
-node broken makes the whole U15 read fail instead, and then every node is
-`unknown` and the state-dependent actions are refused unless the command
-carries `"force": true`.
+A `[crash]` section is the crash record the controller boots with
+(ADR 0007): on the host there is nothing to crash, so the scenario
+states what the board would have read out of RTC memory and the coredump
+partition, and the status banner, `GET /api/v1/crash`, the retained
+`.../crash` payload and the registers can be checked against it.
+`reason` is `panic`, `task_watchdog`, `int_watchdog`, `brown_out` or
+`unknown`; leaving the section out is a controller with no record, which
+is the normal case. `scenarios/crashed.toml` is a worked example.
+
+Scenario keys that no longer exist are ignored without a word, because
+the loader fills missing fields from the defaults and does not reject
+unknown ones. `scenarios/hot-and-hung.toml` still carries rev C
+`[[nodes]]` blocks for that reason: its sensors (a probe climbing 2 C a
+minute, VIN falling) are what it still exercises, and its hung and
+blind-LED nodes are not - those live on a plane now (`respond` and
+`blink_period_ms` in `[[plane.slot]]`).
 
 ## Planes
 
@@ -96,11 +120,13 @@ the I2C link `event_nodes()` answers 0xFF while any plane's
 `event_pending()` holds, because EXP_INT is their wired OR and cannot
 say which plane pulled it (ADR 0005 decision 6).
 
-Every plane runs at its own 20 Hz from the simulator's main loop, so a
-sequence finishes and an event shows up on EXP_INT with nobody polling.
+Every plane runs at its own 20 Hz (`plane_logic::model::POLL_PERIOD_MS`,
+50 ms) from the simulator's main loop, so a sequence finishes and an
+event shows up on EXP_INT with nobody polling.
 `scenarios/two-planes.toml` is a full frame on the plane at 0x30 (four
 unit boards, eight slots, one of them empty, one sleeping host, one that
-ignores its PWR button) plus a single-unit plane at 0x31.
+ignores its PWR button) plus a single-unit plane at 0x31, with faults
+arriving from 20 s in.
 
 ```toml
 [[plane]]
@@ -133,12 +159,16 @@ needs: `drop_transactions` (NAK the next `count`), `corrupt_answer`
 and the plane latches the unit off) with `unit_hot_swap_clear` to take
 the overload away again, `ov_latch`, `pgd_loss`, `power_limit_trip`,
 `ignore_pwr` and `load`.
-The same knobs are methods on `FakePlane`, which is how
-`tests/plane_link.rs` drives them.
+The same knobs are methods on `FakePlane` (plus `set_standby`, a host
+that keeps drawing behind a dark LED), which is how the tests drive
+them.
 
-Nothing in `granite-core` reads the link yet: the plane client is the
-next step (ADR 0004 decision 5), and `tests/plane_link.rs` is a
-hand-written stand-in for it.
+`granite_core::plane::PlaneClient` is what reads the link here: the
+simulator polls it every tick, exactly as the firmware does (ADR 0004
+decision 5), and the dispatcher's node verbs become its jobs.
+`blink_window_ms` is worth setting in any scenario a test waits on: a
+real plane ships with 200 / 4000 ms, which makes every wait on a host
+LED at least five seconds long.
 
 ## The CAN FD link
 
@@ -168,14 +198,33 @@ ADR 0003's retries are what recovers: `tests/can_link.rs` runs the
 client over a bus losing one frame in twelve and asserts it keeps both
 planes, their telemetry and its verbs.
 
+## Tests
+
+`cargo test -p granite-sim`; the clock is fake in all but `flow.rs`, so
+a soft off that waits two minutes takes a millisecond.
+
+| File | What it holds to account |
+|---|---|
+| `tests/flow.rs` | the first-boot flow over real HTTP: password, login, `on`, the host behind the slot answering, the node state changing |
+| `tests/node_model.rs` | a command from each surface (dispatcher, HTTP, Modbus register write) becomes a plane job and acks on its own id |
+| `tests/plane_client.rs` | `PlaneClient` against the simulated planes: discovery, the poll schedule, every verb of ADR 0004 decision 4, resends, reboots, updates |
+| `tests/plane_link.rs` | a hand-written client over `PlaneLink`, asserting through the wire rather than the hardware |
+| `tests/can_link.rs` | the same client over the fake CAN FD bus, including a bus losing one frame in twelve |
+| `tests/crash.rs` | the `[crash]` scenario against the API, the retained payload and the registers (ADR 0007) |
+
 ## What is not simulated
 
 - Pull OTA (`{"url":..,"sha256":..}`) is logged and ignored; pushed
   images are checked for the ESP image magic byte only.
 - MQTT: the broker summary is static. The topic contract is exercised
   through the `Command`/`Reply` JSON, which is the same code path.
-- Modbus TCP: the map and the command translation are in the core and
-  unit tested there; the simulator does not open port 502.
+- Modbus TCP: `tests/node_model.rs` puts frames through
+  `granite_core::modbus_server` directly, so the map and the command
+  translation are covered; the simulator does not open port 502.
+- The block switch (ADR 0006): a switch verb is dispatched, and the
+  `SideEffect::Switch` it becomes is logged and recorded in
+  `Sim::switch_requests` instead of being carried out. There is no fake
+  switch serving the captured pages.
 - Plane link timing: a transaction is instant and never stretches the
   clock, so the ~20 ms per plane per second of ADR 0003 decision 5 is
   not something the simulator can show. Dropped and corrupted
