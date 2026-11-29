@@ -1125,7 +1125,7 @@ credentials, device certificate, fleet key) are HTTPS-only. Details:
   with many nodes, or `config_get` without a section, may be larger;
   how the client handles that has not been tested.
 - Home Assistant discovery for the dynamic node set
-  (`docs/home-assistant.md` describes the rev C controller).
+  (`docs/home-assistant.md` has hand-written YAML instead).
 
 ### Where the code and the ADRs differ
 

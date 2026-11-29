@@ -105,7 +105,7 @@ corruption.
    `link-canfd` image (MAC, token, password, fleet key).
 3. Import the export; the device id and topic base change with the
    MAC unless you override `sys.device_id`, so update the broker ACLs,
-   the Home Assistant topics and the Modbus master.
+   the MQTT subscribers and the Modbus master.
 4. Move the link ribbon (J15), the probe and dry-contact cables and
    the Ethernet cable, check that every plane is found again, seal.
    The new controller is powered from the link as soon as the ribbon
@@ -155,7 +155,7 @@ A brown-out is the useful negative: a record with no dump and no panic
 message is power, not software.
 
 Acknowledge it once you have the detail - that is what drops the
-banner, the Home Assistant problem sensor and fault bit 10, and it
+banner, `unacked` on the retained `crash` topic and fault bit 10, and it
 keeps the history:
 
 ```sh

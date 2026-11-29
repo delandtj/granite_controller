@@ -133,5 +133,4 @@ that happen while the session is down are held (the last 64) and sent
 on reconnect; acks are not.
 
 The topic and payload reference is in
-[MQTT topics and commands](../reference/mqtt.md); a ready-made Home
-Assistant configuration is in [Home Assistant](../operation/home-assistant.md).
+[MQTT topics and commands](../reference/mqtt.md).

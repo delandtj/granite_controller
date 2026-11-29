@@ -61,7 +61,7 @@ link over JST PH cables) was never built and is not covered here.
   in what order to bring everything up. Start with
   [What you need](planning/what-you-need.md).
 - **Operators** running frames: controlling nodes, reading state,
-  integrating with MQTT, Home Assistant or a Modbus master, updating
+  integrating with MQTT or a Modbus master, updating
   firmware and recovering a board. Start with
   [Controlling nodes](operation/nodes.md).
 - **Developers** building the firmware: the
