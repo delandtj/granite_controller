@@ -1140,6 +1140,64 @@ fn a_failed_on_still_takes_the_node_out_of_the_intended_off_set() {
 }
 
 #[test]
+fn a_failed_force_off_that_cut_the_rail_stays_in_the_intended_off_set() {
+    // ADR 0004, "`force_off` always ends with the rail down": `rail_cut`
+    // is about the attempt, and "a job that ended with the rail cut is
+    // also inserted directly, so the re-apply can never bring such a
+    // node back". With escalation `none` that is every force_off: the
+    // plane's sequence is `failed` by definition - it never saw the host
+    // go dark - and the controller's own cut stage is what took the
+    // rail. The outcome check used to come first, so the node never
+    // reached the set and the re-apply after `intended_state_lost`
+    // brought it back up.
+    let mut harness = Harness::new(&scenario());
+    // Node 9 is plane 0x31, slot 0: a host that feels no press at all,
+    // so nothing the plane does can make it go dark.
+    harness.fake(0x31).slot_mut(0).expect("slot 0").node.min_press_ms = u32::MAX;
+    harness.run(2_000);
+    assert!(harness.status(9).contains(SlotStatus::ENABLED));
+
+    let job = harness.do_verb(
+        NodeCommand::force_off(9).with_opts(granite_core::plane::NodeOptions {
+            escalate: granite_proto::Escalate::None,
+            ..granite_core::plane::NodeOptions::DEFAULT
+        }),
+        30_000,
+    );
+    assert_eq!(
+        job.outcome,
+        JobOutcome::Failed,
+        "the plane's own sequence cannot end well here"
+    );
+    assert!(job.rail_cut, "and the controller cut the rail itself");
+    assert!(
+        harness.run_until(3_000, |h| !h.status(9).contains(SlotStatus::ENABLED)),
+        "force_off always ends with the rail down"
+    );
+    assert!(
+        harness.run_until(2_000, |h| h.client.intended_off() == [9]),
+        "intended off: {:?}",
+        harness.client.intended_off()
+    );
+
+    // The plane loses its state: the re-apply has to take the rail away
+    // again rather than leave a node the operator cut running.
+    harness.clear();
+    harness.fake(0x31).power_loss();
+    assert!(
+        harness.run_until(20_000, |h| h.saw(|e| matches!(
+            e,
+            ClientEvent::IntendedOffReapplied { address: 0x31, .. }
+        ))),
+        "the client never re-applied OFF"
+    );
+    assert!(
+        harness.run_until(5_000, |h| !h.status(9).contains(SlotStatus::ENABLED)),
+        "the node came back up and stayed up"
+    );
+}
+
+#[test]
 fn a_persisted_intended_off_set_is_re_applied_to_a_plane_that_lost_its_state() {
     // The controller rebooted too: the set comes from NVS and the
     // planes are found fresh, flagging "intended state lost" because

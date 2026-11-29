@@ -1747,7 +1747,10 @@ impl PlaneClient {
     /// `rail_cut` says the controller sent the cut stage itself, which
     /// is a certainty where the verb alone is not: such a job has to
     /// leave the node in the set, or the re-apply of ADR 0004 would let
-    /// a plane that lost its intended state bring the rail back.
+    /// a plane that lost its intended state bring the rail back. It is
+    /// about the attempt and not the outcome (ADR 0004), so it is read
+    /// before the outcome is: a `force_off` that cut the rail and still
+    /// ended `failed` is intended off.
     fn note_intent(
         &mut self,
         command: &Command,
@@ -1770,6 +1773,23 @@ impl PlaneClient {
             }
             return;
         }
+        if rail_cut {
+            // The cut went out, so the node is remembered as intended
+            // off whatever the job's outcome was (ADR 0004,
+            // "`force_off` always ends with the rail down": "a job that
+            // ended with the rail cut is also inserted directly, so the
+            // re-apply can never bring such a node back"). A
+            // `force_off` whose node-off sequence failed is the normal
+            // case, not the odd one: with escalation `none` the
+            // sequence always ends `failed` - the host never went dark
+            // for it - and the controller's own cut stage is what took
+            // the rail away. Leaving such a node out of the set let the
+            // re-apply after `intended_state_lost` bring it back up.
+            for node in node_command.nodes() {
+                self.intent.insert(node);
+            }
+            return;
+        }
         if !outcome.is_ok() {
             // A rail-off that did not happen is not a state to
             // remember. The re-apply of ADR 0004 needs nothing of us
@@ -1777,7 +1797,7 @@ impl PlaneClient {
             // made again on the next STATUS.
             return;
         }
-        if node_command.intends_rail_off() || rail_cut {
+        if node_command.intends_rail_off() {
             for node in node_command.nodes() {
                 self.intent.insert(node);
             }
