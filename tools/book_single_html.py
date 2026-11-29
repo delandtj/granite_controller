@@ -61,7 +61,26 @@ nav.book-toc h2 { margin-top: 0; }
   nav.book-toc a:hover { color: var(--sidebar-active, inherit); }
   .page-wrapper { margin-inline-start: 270px !important; }
 }
-@media print { nav.book-toc { break-after: page; } }
+/* Title page: printed only; on screen the introduction's banner and
+   the cover line do that job. */
+.title-page { display: none; }
+@media print {
+  .title-page { display: block; text-align: center; padding-top: 32vh;
+    break-after: page; }
+  .title-page h1 { font-size: 2.6em; margin: 0 0 0.3em; }
+  .title-page .sub { font-size: 1.2em; margin: 0 0 3em; }
+  .title-page .meta { font-size: 0.85em; opacity: 0.7; }
+  .book-cover { display: none; }
+  nav.book-toc { break-after: page; }
+  nav.book-toc a { color: inherit; }
+  /* Keep small blocks whole and headings with what follows them. */
+  pre, figure, .img-wrapper, img, tr, blockquote { break-inside: avoid; }
+  h1, h2, h3, h4 { break-after: avoid; }
+  /* Coloured table heads and the banner print as on screen. */
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* Links read as text on paper, but stay clickable in the PDF. */
+  main a { color: inherit; text-decoration: none; }
+}
 """
 
 
@@ -161,7 +180,12 @@ def main() -> None:
         cover = ('<div class="book-cover"><p class="meta">Single-file edition, built '
                  f'{datetime.date.today().isoformat()} from commit {html.escape(rev)}.</p></div>')
         page = page.replace("<main>", "<main>\n" + cover, 1)
-        page = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + toc_html(h1_ids), page, count=1)
+        title_page = ('<div class="title-page"><h1>Granite controller</h1>'
+                      '<p class="sub">Installer and operator manual</p>'
+                      f'<p class="meta">Built {datetime.date.today().isoformat()} from commit '
+                      f'{html.escape(rev)}.</p></div>')
+        page = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + title_page + toc_html(h1_ids),
+                      page, count=1)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
