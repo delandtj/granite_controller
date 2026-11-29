@@ -139,7 +139,8 @@ MQTT ack reports.
 `/api/v1/planes/<n>` and `/api/v1/planes/<n>/units` return the
 controller's model of the plane as it reads it from the link, not the
 rounded state payload: `volts` in 10 mV, `amps` in mA, `watts` in 0.1 W,
-`temperature` and `core_temperature` in 0.1 C, `energy_joules` with the
+`temperature` and `core_temperature` in 0.1 C (`core_temperature` is
+`null` when the plane core sends no reading), `energy_joules` with the
 `energy_boot_count` it belongs to, plus bookkeeping such as `ts_ms`,
 `config_hash`, `serial`, `bootloader`, `segment_errors` and
 `times_lost`. For dashboards use `/api/v1/state` or `/api/v1/planes`,

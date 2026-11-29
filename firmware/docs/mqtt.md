@@ -827,6 +827,7 @@ the first. The simulator's HTTP route prints `a` as
 | `nodes[].faults` | Present only when something is set: `absent`, `ov_latched`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. |
 | `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms` and `result`. |
 | `planes[]` | Every plane that answers: `plane`, I2C `address` (48 = 0x30), `type`, `firmware`, `bus_v`, `temp_c`, `boot_count`, `uptime_s`, `image_state`. `sequence_running` and `intended_state_lost` appear only when true. |
+| `planes[].temp_c` | Core (MCU) temperature, whole degrees, `null` when the plane sends no reading: it leaves STATUS 0x11 out when its sensor has no factory calibration or stops answering. A plane whose firmware predates the sensor reads `null` too, never 0. |
 | `planes[].units[]` | `unit`, `present`, input `v` / `a` / `w` / `temp_c`; `latched_off` appears only when the unit's hot-swap latched off. |
 | `probes[]` | `slot` (1-based), `rom`, `name`, `temp_c` (`null` when the probe did not answer). |
 | `board_temp_c` | Controller board temperature, `null` if not read. |

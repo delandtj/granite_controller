@@ -96,6 +96,12 @@ does not answer is left out. Do not index it by position; select by
 `unit`, `present`, `latched_off` (left out when false) and the unit's
 input `v`, `a`, `w`, `temp_c`.
 
+A plane's `temp_c` is its core (MCU) temperature in whole degrees, and
+it is `null` when the plane sends no reading - the core leaves the
+record out of its status block when its temperature sensor has no
+factory calibration or stops answering, and firmware older than the
+sensor never sends it. It is never 0 for "unknown".
+
 The rest:
 
 - `probes[i].temp_c` is `null` when the probe did not answer.

@@ -625,7 +625,12 @@ pub const PLANE_FIELDS: &[BlockField] = &[
         "major << 8 | minor",
     ),
     field(2, "bus_volts", "Core input voltage", "10 mV"),
-    field(3, "core_temp", "Core temperature", "0.1 C, signed"),
+    field(
+        3,
+        "core_temp",
+        "Core temperature",
+        "0.1 C, signed, 0x8000 = missing",
+    ),
     field(
         4,
         "units_present",
@@ -1015,7 +1020,9 @@ impl<'a> Image<'a> {
             }
             1 => packed_version(&p.firmware),
             2 => p.bus_volts,
-            3 => p.core_temperature as u16,
+            // A plane with no core reading reads the map's "missing"
+            // code, the one the probe and board temperatures use.
+            3 => p.core_temperature.unwrap_or(TEMP_MISSING) as u16,
             4 => u16::from(p.units_present),
             5 => u16::from(p.nodes_present),
             6 => (p.boot_count >> 16) as u16,

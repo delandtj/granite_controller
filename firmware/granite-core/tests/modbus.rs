@@ -26,7 +26,7 @@ fn snapshot() -> Observed {
     let mut plane = PlaneObs::of_plane(&Plane::new(0x30));
     plane.firmware = String::from("1.2.3");
     plane.bus_volts = 1_205;
-    plane.core_temperature = 355;
+    plane.core_temperature = Some(355);
     plane.boot_count = 0x0001_0002;
     plane.uptime_s = 0x0003_0004;
     plane.units_present = 0b0001;
@@ -334,6 +334,17 @@ fn a_plane_block_carries_the_board() {
     assert_eq!(
         img.word(RegKind::HoldingRegister, PLANE_CMD_BASE + 1),
         Some(0)
+    );
+
+    // A plane that answers but has no core temperature reads the map's
+    // missing code, not 0 (which is 0.0 C).
+    let mut no_temp = o.clone();
+    no_temp.planes[0].core_temperature = None;
+    let img = image(&no_temp);
+    assert_eq!(
+        img.word(RegKind::InputRegister, PLANE_BASE + 3),
+        Some(TEMP_MISSING as u16),
+        "a core with no reading"
     );
 }
 

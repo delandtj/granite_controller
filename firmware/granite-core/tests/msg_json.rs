@@ -632,7 +632,7 @@ fn state_payload_shape() {
     plane.plane_type = "pp48_chained".into();
     plane.firmware = "0.2.1".into();
     plane.bus_volts = 1_204;
-    plane.core_temperature = 352;
+    plane.core_temperature = Some(352);
     plane.boot_count = 3;
     plane.uptime_s = 77;
     plane.image_state = "confirmed".into();
@@ -765,6 +765,28 @@ fn state_payload_shape() {
     assert_eq!(v["link_up"], json!(true));
     assert_eq!(v["mqtt_connected"], json!(true));
     assert_eq!(v["uptime_s"], json!(99));
+}
+
+#[test]
+fn plane_temp_c_is_null_when_the_core_has_no_reading() {
+    let mut o = Observed::new();
+    let mut with = PlaneObs::of_plane(&Plane::new(0x30));
+    with.core_temperature = Some(-45);
+    let mut without = PlaneObs::of_plane(&Plane::new(0x31));
+    without.core_temperature = None;
+    o.planes.push(with);
+    o.planes.push(without);
+
+    let state = State::from_observed(&o, &NodesCfg::default(), 0);
+    let v: Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
+
+    // A reading rounds to whole degrees, negatives away from zero.
+    assert_eq!(v["planes"][0]["temp_c"], json!(-5));
+    // No reading keeps the key and sets it to null, the way a probe
+    // that did not answer does: granite view renders that as "-", while
+    // a 0 would read as 0 C.
+    assert_eq!(v["planes"][1]["temp_c"], Value::Null);
+    assert!(v["planes"][1].as_object().unwrap().contains_key("temp_c"));
 }
 
 #[test]

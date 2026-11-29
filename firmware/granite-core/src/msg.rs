@@ -1134,8 +1134,9 @@ pub struct PlanePayload {
     pub firmware: String,
     /// Core input (bus) volts.
     pub bus_v: f32,
-    /// Core temperature in degrees Celsius.
-    pub temp_c: i16,
+    /// Core temperature in degrees Celsius, `null` when the plane sends
+    /// no reading. The key is always there, like `probes[].temp_c`.
+    pub temp_c: Option<i16>,
     /// Boot count.
     pub boot_count: u32,
     /// Seconds since the plane booted.
@@ -1341,7 +1342,7 @@ fn plane_payload(p: &PlaneObs) -> PlanePayload {
         plane_type: p.plane_type.clone(),
         firmware: p.firmware.clone(),
         bus_v: f32::from(p.bus_volts_tenths()) / 10.0,
-        temp_c: div_round_i16(p.core_temperature, 10),
+        temp_c: p.core_temperature.map(|t| div_round_i16(t, 10)),
         boot_count: p.boot_count,
         uptime_s: p.uptime_s,
         image_state: p.image_state.clone(),

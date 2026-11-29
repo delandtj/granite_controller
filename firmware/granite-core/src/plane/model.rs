@@ -516,8 +516,10 @@ pub struct Plane {
     pub flags: StatusFlags,
     /// Core input voltage \[10 mV\].
     pub core_volts: u16,
-    /// Core (MCU) temperature \[0.1 C\].
-    pub core_temperature: i16,
+    /// Core (MCU) temperature \[0.1 C\], `None` when the plane sends no
+    /// reading (STATUS 0x11 absent): an uncalibrated part or a sensor
+    /// that stopped answering, which is not 0 C.
+    pub core_temperature: Option<i16>,
     /// Uptime \[s\].
     pub uptime_s: u32,
     /// The next event sequence number the plane will use.
@@ -564,7 +566,7 @@ impl Plane {
             image_state: ImageState::Confirmed,
             flags: StatusFlags::NONE,
             core_volts: 0,
-            core_temperature: 0,
+            core_temperature: None,
             uptime_s: 0,
             event_head: 0,
             update: UpdateProgress::new(UpdateState::Idle, 0),
@@ -651,10 +653,15 @@ impl Plane {
     /// them straight off the payload ([`granite_proto::Status`]) rather
     /// than through the model, so nothing is copied twice.
     pub fn apply_status(&mut self, now_ms: u64, payload: &[u8]) {
+        // The block is one snapshot, so a value whose tag is not in it
+        // has no reading *now*: the core temperature goes back to
+        // unknown rather than keeping what the plane said before it
+        // rebooted onto firmware with no sensor.
+        self.core_temperature = None;
         for record in Status::records(payload).flatten() {
             match record {
                 Status::CoreInputVoltage(v) => self.core_volts = v,
-                Status::CoreTemperature(t) => self.core_temperature = t,
+                Status::CoreTemperature(t) => self.core_temperature = Some(t),
                 Status::Uptime(s) => self.uptime_s = s,
                 Status::Flags(f) => self.flags = f,
                 Status::CommandResult(_) => {}

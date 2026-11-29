@@ -69,7 +69,7 @@ One address per node 1-64 at 300..363: Node front panel, 1 = PWR / RST / LED are
 | +0 | `flags` | Plane flags, see plane_flag_bits | bitmap |
 | +1 | `firmware` | Plane firmware version | major << 8 | minor |
 | +2 | `bus_volts` | Core input voltage | 10 mV |
-| +3 | `core_temp` | Core temperature | 0.1 C, signed |
+| +3 | `core_temp` | Core temperature | 0.1 C, signed, 0x8000 = missing |
 | +4 | `units_present` | Bit n = unit n is on the chain | bitmap |
 | +5 | `nodes_present` | Bit n = slot n holds a module | bitmap |
 | +6 | `boot_count_hi` | Boot count, high word | integer |

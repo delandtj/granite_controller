@@ -380,8 +380,9 @@ pub struct PlaneObs {
     pub serial: u32,
     /// Core input voltage \[10 mV\].
     pub bus_volts: u16,
-    /// Core (MCU) temperature \[0.1 C\].
-    pub core_temperature: i16,
+    /// Core (MCU) temperature \[0.1 C\], `null` when the plane sends no
+    /// reading (STATUS 0x11 absent).
+    pub core_temperature: Option<i16>,
     /// Boot count.
     pub boot_count: u32,
     /// Seconds since the plane booted.
