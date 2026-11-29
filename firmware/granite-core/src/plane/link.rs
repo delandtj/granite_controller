@@ -12,6 +12,9 @@
 //!   [`READ_TRIES`] times (ADR 0003: "default 100 kHz and 3 retries");
 //! - a NAK is *not* retried: it means no plane is strapped there,
 //!   which is how discovery reads absence (ADR 0004 decision 5);
+//! - a discovery read ([`Transactions::probe`]) is tried once: on CAN an
+//!   empty address answers nothing, so retrying it only costs link
+//!   time, and a plane missed by one scan is found by the next;
 //! - CRC failures with a valid length are counted on their own,
 //!   because that is the signature of two planes answering one
 //!   address: nothing in software can fix it, so after
@@ -180,11 +183,44 @@ impl Transactions {
         index: u8,
         buf: &mut [u8],
     ) -> Result<usize, PlaneLinkError> {
+        self.read_tries(link, address, block, index, buf, false)
+    }
+
+    /// The discovery scan's read of an address that has no plane yet:
+    /// one try, through [`PlaneLink::probe`]. Failures are counted on
+    /// the address as for [`Self::read`], so a CRC run still flags a
+    /// collision.
+    pub fn probe<L: PlaneLink>(
+        &mut self,
+        link: &mut L,
+        address: u8,
+        block: u8,
+        index: u8,
+        buf: &mut [u8],
+    ) -> Result<usize, PlaneLinkError> {
+        self.read_tries(link, address, block, index, buf, true)
+    }
+
+    fn read_tries<L: PlaneLink>(
+        &mut self,
+        link: &mut L,
+        address: u8,
+        block: u8,
+        index: u8,
+        buf: &mut [u8],
+        probe: bool,
+    ) -> Result<usize, PlaneLinkError> {
+        let tries = if probe { 1 } else { READ_TRIES };
         let request = frame::read_request(block, index);
         let mut last = PlaneLinkError::Link(LinkError::Timeout);
-        for _ in 0..READ_TRIES {
+        for _ in 0..tries {
             self.reads = self.reads.saturating_add(1);
-            let outcome = match link.write_read(address, &request, buf) {
+            let answer = if probe {
+                link.probe(address, &request, buf)
+            } else {
+                link.write_read(address, &request, buf)
+            };
+            let outcome = match answer {
                 Ok(n) => match frame::check_answer(address, &request, &buf[..n]) {
                     Ok(payload) => {
                         let len = payload.len();
@@ -265,6 +301,44 @@ mod tests {
         // One good answer and the suspicion is gone.
         e.good();
         assert!(!e.collision_suspected && e.crc_run == 0);
+    }
+
+    /// A link nobody answers on, counting what was asked of it.
+    #[derive(Default)]
+    struct Silent {
+        reads: u32,
+        probes: u32,
+    }
+
+    impl PlaneLink for Silent {
+        fn write_read(&mut self, _: u8, _: &[u8], _: &mut [u8]) -> Result<usize, LinkError> {
+            self.reads += 1;
+            Err(LinkError::Timeout)
+        }
+        fn probe(&mut self, _: u8, _: &[u8], _: &mut [u8]) -> Result<usize, LinkError> {
+            self.probes += 1;
+            Err(LinkError::Timeout)
+        }
+        fn write(&mut self, _: u8, _: &[u8]) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn event_nodes(&mut self) -> u8 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_read_is_retried_but_a_discovery_probe_is_tried_once() {
+        let mut tx = Transactions::new();
+        let mut link = Silent::default();
+        let mut buf = [0u8; frame::MAX_ANSWER];
+        assert!(tx.read(&mut link, 0x30, 1, 0xFF, &mut buf).is_err());
+        assert_eq!((link.reads, link.probes), (READ_TRIES, 0));
+        assert!(tx.probe(&mut link, 0x31, 1, 0xFF, &mut buf).is_err());
+        assert_eq!((link.reads, link.probes), (READ_TRIES, 1));
+        // The failure is still counted on the address.
+        assert_eq!(tx.errors(0x31).failed, 1);
+        assert_eq!(tx.errors(0x31).link, 1);
     }
 
     #[test]

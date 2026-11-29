@@ -542,7 +542,7 @@ impl PlaneClient {
             *budget -= 1;
             match self
                 .tx
-                .read(link, address, BLK_INFO, INDEX_NONE, &mut self.buf[..])
+                .probe(link, address, BLK_INFO, INDEX_NONE, &mut self.buf[..])
             {
                 Ok(n) => {
                     let payload_len = n;

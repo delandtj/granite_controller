@@ -47,7 +47,7 @@ commands:
 | `crash ack` / `crash clear` | `ack` zeroes `unacked`, which drops the setup page's red banner and Modbus fault bit 10 and keeps the history; `clear` zeroes the counter and drops the record. Both print the record as it now stands, and both are in the security log |
 | `log [n]` | Last `n` lines of the 16 KB log ring, then `-- N lines kept` |
 | `stacks` | Per-task stack headroom, the task closest to its limit first |
-| `link` | The image's plane link kind (`canfd` on controller-fd) and whether its marker is sound; on a CAN FD image the transport's counters: frames in and out, blocked sends, timeouts, EVENTs, reassembly drops by reason, TEC / REC error counters and the bus-off count |
+| `link` | The image's plane link kind (`canfd` on controller-fd) and whether its marker is sound; on a CAN FD image the transport's counters: frames in and out, blocked sends, timeouts (planes that are there and did not answer: should stay 0), the discovery scan's probes and unanswered probes (one per empty address every 10 s: normal), EVENTs, reassembly drops by reason, TEC / REC error counters and the bus-off count |
 | `i2c scan` / `read` / `rreg` / `write` | A bench tool for add-on boards on the external I2C bus (J8/J9): `scan` lists the addresses that answer; `read <a> <n>` reads `n` bytes, `rreg <a> <r> <n>` writes register `r` and reads `n` bytes back, `write <a> <b>...` writes bytes. Addresses 0x08..0x77, `n` 1..32, numbers hex with `0x` or decimal. Answers `ok: ...` or `err: ...` |
 
 `?` is an alias for `help`. Lines are limited to 512 characters;

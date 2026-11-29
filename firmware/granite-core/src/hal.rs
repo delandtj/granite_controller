@@ -141,6 +141,15 @@ pub trait PlaneLink {
     /// report how many bytes came back.
     fn write_read(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError>;
 
+    /// [`Self::write_read`] to an address that may have no plane at
+    /// all: the discovery scan. Silence there is the normal answer, not
+    /// a fault, so a link that counts its timeouts counts this one
+    /// apart. The default is a plain [`Self::write_read`], which is
+    /// right for I2C, where an empty address NAKs at once.
+    fn probe(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError> {
+        self.write_read(addr, req, resp)
+    }
+
     /// Write one frame to `addr`. A write has no answer; its outcome is
     /// read back from STATUS.
     fn write(&mut self, addr: u8, frame: &[u8]) -> Result<(), LinkError>;

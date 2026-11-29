@@ -212,8 +212,15 @@ pub struct CanCounters {
     pub transactions: u32,
     /// Writes sent (no answer is expected, ADR 0003 decision 1).
     pub writes: u32,
-    /// Transactions that got no answer in time.
+    /// Transactions with a plane that is there and got no answer in
+    /// time. The discovery scan's silent addresses are not in here: see
+    /// [`Self::probe_misses`]. Anything above zero is worth a look.
     pub timeouts: u32,
+    /// Discovery reads of an address with no plane found yet.
+    pub probes: u32,
+    /// Discovery reads nobody answered: every empty address, every
+    /// scan. Normal, and not a fault.
+    pub probe_misses: u32,
     /// EVENT frames received (ADR 0005 decision 6).
     pub events: u32,
     /// Frames for somebody else: another controller's SYNC or REQ, an
@@ -443,11 +450,24 @@ impl<D: CanFrames> CanPlaneLink<D> {
     }
 }
 
-impl<D: CanFrames> PlaneLink for CanPlaneLink<D> {
-    fn write_read(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError> {
+impl<D: CanFrames> CanPlaneLink<D> {
+    /// One read transaction. `probe` is the discovery scan's: it is
+    /// counted in `probes` / `probe_misses` instead of `transactions` /
+    /// `timeouts`.
+    fn transact(
+        &mut self,
+        addr: u8,
+        req: &[u8],
+        resp: &mut [u8],
+        probe: bool,
+    ) -> Result<usize, LinkError> {
         let block = *req.first().ok_or(LinkError::Bus)?;
         let (req_id, rsp_id) = self.ids(addr, block)?;
-        bump(&mut self.counters.transactions);
+        if probe {
+            bump(&mut self.counters.probes);
+        } else {
+            bump(&mut self.counters.transactions);
+        }
 
         // Whatever is in the FIFO is from before this transaction.
         self.pump();
@@ -465,12 +485,26 @@ impl<D: CanFrames> PlaneLink for CanPlaneLink<D> {
                 }
             }
             if self.driver.now_ms() >= deadline {
-                bump(&mut self.counters.timeouts);
+                if probe {
+                    bump(&mut self.counters.probe_misses);
+                } else {
+                    bump(&mut self.counters.timeouts);
+                }
                 self.refresh_bus_state();
                 return Err(LinkError::Timeout);
             }
             self.driver.idle();
         }
+    }
+}
+
+impl<D: CanFrames> PlaneLink for CanPlaneLink<D> {
+    fn write_read(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError> {
+        self.transact(addr, req, resp, false)
+    }
+
+    fn probe(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError> {
+        self.transact(addr, req, resp, true)
     }
 
     fn write(&mut self, addr: u8, frame: &[u8]) -> Result<(), LinkError> {
@@ -504,7 +538,7 @@ mod tests {
     use alloc::collections::VecDeque;
     use alloc::vec::Vec;
     use granite_proto::can::SEG_LAST;
-    use granite_proto::{BLK_FW, BLK_LOG, BLK_STATUS, BLK_SUMMARY, INDEX_NONE, frame};
+    use granite_proto::{BLK_FW, BLK_INFO, BLK_LOG, BLK_STATUS, BLK_SUMMARY, INDEX_NONE, frame};
 
     /// A driver over two queues: what the link sent, and what the bus
     /// will hand it back. Time moves only when the link idles, so a
@@ -744,6 +778,22 @@ mod tests {
         // It waited the ADR's 20 ms and no longer.
         assert!(link.driver().now_ms() >= TRANSACTION_TIMEOUT_MS);
         assert!(link.driver().now_ms() <= TRANSACTION_TIMEOUT_MS + link.driver().tick);
+    }
+
+    #[test]
+    fn a_probe_nobody_answers_is_a_miss_not_a_timeout() {
+        // The discovery scan of an empty address: seen on the bench as
+        // `timeouts` climbing 2 per second with a healthy plane.
+        let mut link = CanPlaneLink::new(FakeBus::new());
+        let request = frame::read_request(BLK_INFO, INDEX_NONE);
+        let mut resp = [0u8; frame::MAX_ANSWER];
+        let err = link
+            .probe(can::node_addr(3), &request, &mut resp)
+            .unwrap_err();
+        assert_eq!(err, LinkError::Timeout);
+        let c = link.counters();
+        assert_eq!((c.probes, c.probe_misses), (1, 1));
+        assert_eq!((c.transactions, c.timeouts), (0, 0));
     }
 
     #[test]

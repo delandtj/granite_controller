@@ -252,6 +252,12 @@ impl PlaneLink for CanLink {
         out
     }
 
+    fn probe(&mut self, addr: u8, req: &[u8], resp: &mut [u8]) -> Result<usize, LinkError> {
+        let out = self.0.probe(addr, req, resp);
+        self.publish(true);
+        out
+    }
+
     fn write(&mut self, addr: u8, frame: &[u8]) -> Result<(), LinkError> {
         let out = self.0.write(addr, frame);
         self.publish(true);
@@ -321,6 +327,10 @@ pub fn lines() -> Vec<String> {
     out.push(format!(
         "messages  reads {} writes {} timeouts {} events {}",
         c.transactions, c.writes, c.timeouts, c.events
+    ));
+    out.push(format!(
+        "scan      probes {} unanswered {} (empty addresses, normal)",
+        c.probes, c.probe_misses
     ));
     out.push(format!(
         "dropped   foreign {} unknown-id {} tx-err {} rx-err {}",

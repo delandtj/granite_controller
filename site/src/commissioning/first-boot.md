@@ -86,7 +86,10 @@ console and the network stay up.
 (`plane link: canfd (marker ok)`) and, when it finds the MCP2518FD on
 the SPI bus, a `can: MCP2518FD ... up on SPI` line. The `link` console
 command prints the link kind and the CAN counters (frames in and out,
-timeouts, error counters, bus-off count). A line that says the marker
+timeouts, the discovery scan's unanswered probes, error counters,
+bus-off count). `timeouts` should stay at 0: it counts only planes that
+are there and did not answer. The scan's `unanswered` climbs by one per
+empty address every 10 s, which is normal. A line that says the marker
 is wrong or malformed means the build is wrong: flash the right one.
 
 **Current firmware.** The CAN FD link has run on the bench since
