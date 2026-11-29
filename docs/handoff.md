@@ -14,7 +14,7 @@ docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
 
-## 2026-11-29: site review, empty-slot guard, force_off intent (not flashed)
+## 2026-11-29: site review, empty-slot guard, boot policy, flashed
 
 - site/ (installer and operator book) reviewed against code, sources and
   ADRs (120 findings) and rewritten (13f5021). Controller power from the
@@ -29,12 +29,27 @@ production prints are with the contact.**
 - Controller: a `force_off` that cut the rail stays intended off even
   when it ended `failed` (2478ddd); failed acks carry `rail_cut` /
   `hard_cut`; Modbus map lists fault bits 8 / 9 (9efc452).
-- [ ] Flash the bench core over the pogo, then check `module_id_raw` on
-  all four slots against the windows before trusting it with running
-  nodes (unit 0 slot A had an empty ID read low on 2026-11-25).
-- [ ] OTA the bench controller-fd (granite-fw builds, clippy clean).
-- [ ] Open: surface ID_FAULT as a node field (MQTT / Modbus); today only
-  the event and the raw count show it.
+- Boot policy vs intended-off (user, 2026-11-29): a 48 V cycle brought
+  58-60 back on (re-apply cut them, then boot policy `on` switched them
+  on again). Now the intended-off set wins: boot policy skips those nodes
+  (log `boot policy on skipped, node N intended off`) (1acdaf6). Also:
+  the re-apply no longer answers its own cut (500 ms hold after every
+  finished job, 1f4ccd1); the plane sends slot_on / slot_off only on the
+  rail's edge, not as a command echo (4536a72); node state carries
+  `module_id_raw` and `id_fault` (f335956, not in Modbus: node block full).
+- [x] Controller-fd OTA pull 2026-11-29 (master 8f7b5d1), `valid`.
+  `module_id_raw` 2796-2832 on all four slots (22k nominal 2815, window
+  +/-200): no slot near the 7e guard.
+- [x] Bench core flashed over the pogo 2026-11-29 (master 8f7b5d1, boot
+  count 2): 7e guard and the event change live; nodes kept their state
+  (57 on, 58-60 off). First attempt failed with JtagGetIdcodeError until
+  the pogo was reseated.
+- [ ] Core temperature: plane-fd never read the G070 sensor, so plane
+  `temp_c` shows 0; being implemented (branch feat/core-temperature,
+  plus "no reading" as null end to end). Needs another core flash and
+  controller OTA.
+- [ ] Check on the next 48 V cycle: 58-60 stay off, no duplicate
+  slot_on / slot_off or extra power_off jobs.
 
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
