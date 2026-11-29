@@ -8,19 +8,7 @@ makes and fits the ribbons, terminates the link, mounts the port
 modules, and connects the power and the node cables. Do it with the
 48 V bus **off** (its breaker outside the fluid open) and the lid open.
 
-```
- 48 V distribution block (breaker outside the fluid)
-   |XT30                 |XT60            |XT60            |XT60
- +------+  W_CHAIN    +-----------+     +-----------+     +-----------+
- | core |============>| unit 1    |====>| unit 2    | ... | unit 4    |
- | SW1  |  W_CORELINK | slot A  B |     | slot A  B |     | slot A  B |
- +------+============>+-----------+     +-----------+     +-----------+
-  J2                    slots 0, 1        slots 2, 3        JP301: 2 caps
-   |
-   W_LINK (6-way ribbon, CAN FD + 12 V)
-   |
- controller J15                         ==> board to board, no cable
-```
+![A plane: the core feeds unit 1 over W_CHAIN and W_CORELINK, units 1 to 4 plug into each other, each board has its own 48 V feed, and W_LINK runs from core J2 to controller J15](../images/plane-cabling.svg)
 
 ## 1. Plan the addresses
 
