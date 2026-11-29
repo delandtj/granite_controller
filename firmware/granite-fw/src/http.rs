@@ -308,8 +308,16 @@ fn finished_reply(event: &Event, id: &str) -> Option<Reply> {
                 .with_rail_cut(*rail_cut),
         ),
         EventKind::ActionFailed {
-            id: failed, error, ..
-        } if failed == id => Some(Reply::err(id, error.clone())),
+            id: failed,
+            error,
+            hard_cut,
+            rail_cut,
+            ..
+        } if failed == id => Some(
+            Reply::err(id, error.clone())
+                .with_hard_cut(*hard_cut)
+                .with_rail_cut(*rail_cut),
+        ),
         _ => None,
     }
 }
@@ -1053,6 +1061,8 @@ mod tests {
                 node: Some(1),
                 action: CommandKind::On,
                 error: error.into(),
+                hard_cut: false,
+                rail_cut: false,
             },
         )
     }

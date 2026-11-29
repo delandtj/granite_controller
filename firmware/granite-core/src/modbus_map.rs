@@ -1300,6 +1300,14 @@ address = {} + {} x ({} - {}) + offset:\n\n",
         ),
         (fault_bits::MQTT_DOWN, "broker configured but not connected"),
         (fault_bits::NO_PLANE, "no plane answers"),
+        (
+            fault_bits::SWITCH_UNREACHABLE,
+            "a block switch is configured but not answering",
+        ),
+        (
+            fault_bits::SWITCH_UNSUPPORTED,
+            "a block switch runs a firmware these parsers do not know, or its MAC is not the one its section names",
+        ),
     ] {
         s.push_str(&format!("| {} | {} |\n", bit.trailing_zeros(), meaning));
     }

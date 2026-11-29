@@ -644,6 +644,22 @@ pub enum EventKind {
         action: CommandKind,
         /// Why ("failed: not_present", "absent", "link_lost", ...).
         error: String,
+        /// True when the verb cut the node's rail with no shutdown, as
+        /// in [`EventKind::ActionDone`].
+        #[serde(default, skip_serializing_if = "is_false")]
+        hard_cut: bool,
+        /// True when the controller cut the slot's rail itself
+        /// (ADR 0004, "`force_off` always ends with the rail down").
+        ///
+        /// A failed job carries this as much as a done one does, and it
+        /// matters more: a `force_off` with escalation `none` always
+        /// ends `failed` - the plane never saw the host go dark - and
+        /// the rail is down all the same. The transports build the final
+        /// ack of an accepted command out of this event, so a flag that
+        /// is not here is lost (`mqtt::resolve_from_event`,
+        /// `http::finished_reply`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        rail_cut: bool,
     },
     /// Something the plane client learned: a plane found, lost or
     /// rebooted, a slot or unit event the plane raised, a config set

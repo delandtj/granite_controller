@@ -21,6 +21,8 @@ One address per node 1-64 at 100..163: Node rail, 1 = on (0/1, r).
 
 One address per node 1-64 at 200..263: Node host LED, 1 = on (0/1, r).
 
+One address per node 1-64 at 300..363: Node front panel, 1 = PWR / RST / LED are cabled (0/1, r).
+
 ## Input registers
 
 | Address | Name | Meaning | Scale | Access |
@@ -88,7 +90,7 @@ One address per node 1-64 at 200..263: Node host LED, 1 = on (0/1, r).
 | 8 | `on_all` | Write 1 to run the staggered on_all over every present node | w: 1 trigger; r: 0 | rw |
 | 9 | `last_result` | Result of the last command word | 0 idle, 1 ok, 2 accepted, 3 refused, 4 failed, 5 absent | rw |
 
-One address per node 1-64 at 100..163: Node command word; reads the rail state (w: 1 on, 2 off, 3 force_off, 4 reset, 5 cycle, 6 power_on, 7 power_off, 8 clear_latch; r: see the node block's power field, rw).
+One address per node 1-64 at 100..163: Node command word; reads the rail state (w: 1 on, 2 off, 3 force_off, 4 reset, 5 cycle, 6 power_on, 7 power_off, 8 clear_latch, 9 force_button_off, 10 force_power_off; r: see the node block's power field, rw).
 
 One address per plane 0-7 at 200..207: Plane command word (w: 1 plane_reboot, 2..5 unit_reset of unit 0..3; r: 0, rw).
 
@@ -108,6 +110,8 @@ One address per node 1-64 at 100..163: Node rail: read the state, write 1 = on, 
 | 5 | a config section fell back to defaults |
 | 6 | broker configured but not connected |
 | 7 | no plane answers |
+| 8 | a block switch is configured but not answering |
+| 9 | a block switch runs a firmware these parsers do not know, or its MAC is not the one its section names |
 
 ## Node faults (node block offset 10)
 

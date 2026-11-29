@@ -842,6 +842,19 @@ Choices this section left open, and what was decided:
 - **`action_failed` carries no flag.** The ADR names the ack, the HTTP
   job result and `action_done`; the ack of a failed job carries
   `rail_cut` too (it is a `Reply` field), so nothing is lost.
+  - **Amended 2026-11-26: it does carry both flags.** The reasoning
+    above held only for a command whose ack is built where the job
+    finishes. A command that was answered `accepted` has its final ack
+    built out of the *event* by each transport
+    (`mqtt::resolve_from_event`, `http::finished_reply`), and
+    `JobLog::finish`'s own `Reply` is dropped by the firmware's main
+    loop, so a flag that was not on `action_failed` never reached the
+    operator - for the commonest case of all, a `force_off` with
+    escalation `none`, which always ends `failed` with the rail down.
+    `EventKind::ActionFailed` now carries `hard_cut` and `rail_cut` like
+    `ActionDone`, both `#[serde(default, skip_serializing_if)]`, so a
+    consumer that never saw them is unaffected and the JSON of a job
+    that cut nothing is unchanged.
 - **`HARD_CUT_TEXT` lost its parenthetical.** It now reads `rail cut,
   no shutdown`: `force_power_off` reports the same text on a node that
   does have a front panel, which made "(no front panel)" untrue.

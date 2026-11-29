@@ -216,6 +216,8 @@ impl SimCore {
                             node: f.target.node(),
                             action: cmd.action,
                             error: reply.error.unwrap_or_default(),
+                            hard_cut: false,
+                            rail_cut: false,
                         });
                     }
                 }
@@ -297,6 +299,8 @@ impl SimCore {
                     node: Some(node),
                     action,
                     error: reply.error.unwrap_or_default(),
+                    hard_cut: false,
+                    rail_cut: false,
                 });
             }
         }

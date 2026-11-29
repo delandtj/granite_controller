@@ -969,6 +969,10 @@ fn dispatcher<L: PlaneLink>(
                                 node: cmd.target.node(),
                                 action: cmd.action,
                                 error: out.reply.error.unwrap_or_default(),
+                                // A rule that could not even dispatch
+                                // cut nothing.
+                                hard_cut: false,
+                                rail_cut: false,
                             },
                         ));
                     }

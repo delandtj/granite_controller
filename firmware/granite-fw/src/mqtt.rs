@@ -1278,7 +1278,19 @@ fn resolve_from_event(
         } => Reply::ok(id, result.clone())
             .with_hard_cut(*hard_cut)
             .with_rail_cut(*rail_cut),
-        EventKind::ActionFailed { id, error, .. } => Reply::err(id, error.clone()),
+        // A failed job carries the cut flags too: a `force_off` with
+        // escalation `none` ends `failed` with the rail down, and the
+        // ack is the only place the operator sees it (ADR 0004,
+        // "`force_off` always ends with the rail down").
+        EventKind::ActionFailed {
+            id,
+            error,
+            hard_cut,
+            rail_cut,
+            ..
+        } => Reply::err(id, error.clone())
+            .with_hard_cut(*hard_cut)
+            .with_rail_cut(*rail_cut),
         // An `ota` pull ends in `verified` (then a reboot) or `failed`;
         // neither event carries the command id, and only one pull runs.
         EventKind::Ota { phase, detail, .. } if phase == "verified" || phase == "failed" => {

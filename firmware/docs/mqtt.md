@@ -846,7 +846,7 @@ shown as `null` are present with a null value; fields marked
 | `node_state` | `node`, `power`, `host` | A node's power or host state changed (and once per node when the controller first sees it). |
 | `accepted` | `id`, `action`, `target`, `job` | A node, unit or plane verb became a plane job. |
 | `action_done` | `id`, `node` (null for a group, unit or plane), `action`, `result`; optional `hard_cut`, `rail_cut` | That job (or the last of a group) finished as asked. `hard_cut`: the rail went away with no shutdown tried (section 8.3, `force_power_off`). `rail_cut`: the controller had to cut the rail to finish an `off` or a `force_off` (section 5.2). On a group, either flag is set when any node of it needed that. |
-| `action_failed` | `id`, `node`, `action`, `error` | It did not; also a rule that could not act. |
+| `action_failed` | `id`, `node`, `action`, `error`; optional `hard_cut`, `rail_cut` | It did not; also a rule that could not act. The two flags mean what they do on `action_done`, and a failed job carries them for the case they were made for: a `force_off` with escalation `none` ends `failed` - the plane never saw the host go dark - with the rail cut. |
 | `plane` | `what`; optional `address`, `node`, `unit`, `detail` | The plane client learned something (below). |
 | `switch` | `what`; optional `switch` (`2`, left out for the first switch), `port`, `node`, `detail` | `docs/switch.md` sections 9 and 12. |
 | `rule_fired` | `rule`, `name`, `action` (`"event"` or the verb), `target`, `value` (null when it tripped on a missing value), `needs_ack` | A rule fired. |
@@ -863,7 +863,9 @@ shown as `null` are present with a null value; fields marked
 `update_failed`, `intended_off_reapplied` (detail: the node ids); from
 the plane `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`,
 `power_limit_trip`, `retry_limit_reached`, `led_changed`,
-`sequence_done`, `sequence_failed`, `unit_present`, `unit_lost`,
+`sequence_done`, `sequence_failed`, `slot_id_fault` (the slot's module
+ID read open, shorted or out of the ID table and the plane cut the slot;
+plane ADR 0002 decision 7e), `unit_present`, `unit_lost`,
 `unit_reset_seen`, `unit_hot_swap_latched_off`, `plane_boot`,
 `config_stored`, `update_state_changed`, `image_confirmed`,
 `rolled_back`.

@@ -319,6 +319,7 @@ impl JobLog {
         } else {
             Reply::err(&command_id, text.clone())
                 .with_job(job)
+                .with_hard_cut(hard_cut)
                 .with_rail_cut(rail_cut)
         };
         let event = if outcome.is_ok() {
@@ -336,6 +337,8 @@ impl JobLog {
                 node,
                 action,
                 error: text,
+                hard_cut,
+                rail_cut,
             }
         };
         JobDone {
@@ -608,6 +611,50 @@ mod tests {
             .expect("the command is finished");
         assert!(!reply.hard_cut);
         assert_eq!(reply.result.as_deref(), Some("done"));
+    }
+
+    /// A `force_off` whose node-off sequence failed and whose rail the
+    /// controller cut anyway: both the ack and the event say the rail is
+    /// down (ADR 0004, "`force_off` always ends with the rail down").
+    ///
+    /// The event matters as much as the ack: an accepted command's final
+    /// ack is built out of it by `granite-fw`'s MQTT and HTTP paths, so
+    /// a flag that is not on the event never reaches the operator.
+    #[test]
+    fn a_failed_job_that_cut_the_rail_says_so() {
+        use crate::plane::NodeOptions;
+
+        let mut log = JobLog::new();
+        log.note(
+            "c-force",
+            CommandKind::ForceOff,
+            Target::Node(3),
+            &one(7, 3),
+            100,
+        );
+        let cut = FinishedJob {
+            command: PlaneJobCommand::Node(NodeCommand::force_off(3).with_opts(NodeOptions {
+                escalate: granite_proto::Escalate::None,
+                ..NodeOptions::DEFAULT
+            })),
+            rail_cut: true,
+            ..finished(7, JobOutcome::Failed)
+        };
+        let done = log.finish(&cut, 500);
+        let reply = done.reply.expect("the command is finished");
+        assert!(!reply.ok, "the sequence really did fail");
+        assert!(reply.rail_cut, "and the rail is down");
+        match done.event {
+            Some(EventKind::ActionFailed {
+                rail_cut,
+                hard_cut,
+                ..
+            }) => {
+                assert!(rail_cut, "the event carries the cut");
+                assert!(!hard_cut, "a node with a front panel is no hard cut");
+            }
+            other => panic!("expected action_failed, got {other:?}"),
+        }
     }
 
     #[test]

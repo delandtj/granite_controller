@@ -363,10 +363,31 @@ fn event_fixtures() {
                 node: Some(4),
                 action: CommandKind::ForceOff,
                 error: "failed: failed".into(),
+                hard_cut: false,
+                rail_cut: false,
             },
         ),
         json!({"v":1,"ts":1300,"kind":"action_failed","id":"c-2","node":4,
                "action":"force_off","error":"failed: failed"}),
+    );
+    // A force_off whose sequence failed and whose rail the controller
+    // cut anyway: the flag travels on the failed event too, so the ack
+    // the transports build from it keeps it (ADR 0004, "`force_off`
+    // always ends with the rail down").
+    roundtrip_event(
+        &Event::new(
+            1_350,
+            EventKind::ActionFailed {
+                id: "c-3".into(),
+                node: Some(9),
+                action: CommandKind::ForceOff,
+                error: "failed: failed".into(),
+                hard_cut: false,
+                rail_cut: true,
+            },
+        ),
+        json!({"v":1,"ts":1350,"kind":"action_failed","id":"c-3","node":9,
+               "action":"force_off","error":"failed: failed","rail_cut":true}),
     );
     roundtrip_event(
         &Event::new(

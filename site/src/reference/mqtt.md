@@ -251,7 +251,7 @@ Common fields `v`, `ts` (milliseconds since boot), `kind`.
 | `node_state` | `node`, `power`, `host` (published when either axis changes) |
 | `accepted` | `id`, `action`, `target`, `job` |
 | `action_done` | `id`, `node` (null for a unit, plane or group job), `action`, `result` (`done`, or `rail cut, no shutdown`); `hard_cut` and `rail_cut` when true |
-| `action_failed` | `id`, `node`, `action`, `error` |
+| `action_failed` | `id`, `node`, `action`, `error`; optional `hard_cut`, `rail_cut` (a `force_off` with escalation `none` ends `failed` with the rail cut) |
 | `plane` | `what`, and when they apply `address`, `node`, `unit`, `detail`; see below |
 | `switch` | `what` (`switch_port`, `switch_reboot`, `switch_unreachable`, `switch_reachable`, `switch_drift`, `switch_reconciled`, `switch_reverted`, `switch_refused`, `switch_mismatch`, `switch_fw_unknown`, `switch_saved`, `switch_mgmt_exposed`, `switch_mgmt_closed`), and when they apply `switch` (`2` for the second switch), `port`, `node`, `detail`; see `firmware/docs/switch.md` |
 | `rule_fired` | `rule`, `name`, `action`, `target`, `value`, `needs_ack` |
@@ -285,7 +285,7 @@ planes report. `what` is one of:
 | `config_pushed`, `config_refused` | controller | The plane config was written, or the plane did not take it. |
 | `update_confirmed`, `update_failed` | controller | A plane firmware update ended. |
 | `intended_off_reapplied` | controller | After a plane power loss, these nodes (`detail`, comma-separated ids) were commanded off again. |
-| `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed` | plane, per node | What the slot did. |
+| `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed`, `slot_id_fault` | plane, per node | What the slot did. `slot_id_fault`: the module ID read open, shorted or out of the ID table, so the plane cut the slot and will not switch it on again until a module answers. |
 | `unit_present`, `unit_lost`, `unit_reset_seen`, `unit_hot_swap_latched_off` | plane, per unit | What a unit board did. `unit_hot_swap_latched_off` is the plane holding a faulted unit off, once per fault. |
 | `plane_boot`, `config_stored`, `update_state_changed`, `image_confirmed`, `rolled_back` | plane | What the plane itself did. |
 
