@@ -88,7 +88,7 @@ pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 /// an `on` or a `reset` with room to spare but well under a
 /// `t_soft_off_ms` of two minutes. A longer action keeps running and the
 /// reply falls back to `accepted`; the outcome is in
-/// `state.nodes[i].last_action` either way.
+/// `state.nodes[i].last_job` either way.
 pub const WAIT_CAP: Duration = Duration::from_secs(30);
 
 /// Control port of the HTTPS server. The plain server needs its own.

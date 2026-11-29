@@ -9,9 +9,7 @@
 # dropped transactions, a corrupted answer, a unit whose chain cable
 # comes out and goes back in, a power limit trip and, on the second
 # plane, a power loss that makes it flag "intended state lost".
-#
-# The rev C node section is left at its defaults; nothing joins the two
-# models yet (the plane client is the next step).
+
 device_id = "granite-510003"
 mac = "02:00:00:51:00:03"
 

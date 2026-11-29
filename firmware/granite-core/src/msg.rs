@@ -319,7 +319,7 @@ pub struct Args {
     /// `switch_*` command is for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub switch: Option<SwitchArg>,
-    /// Raw `press` duration, 100 ms to 10 s.
+    /// Raw `press` duration, 50 ms to 10 s (`press_ms` clamps).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u32>,
     /// Rule id for `rule_ack`.

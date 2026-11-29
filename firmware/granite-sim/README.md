@@ -101,11 +101,12 @@ is the normal case. `scenarios/crashed.toml` is a worked example.
 
 Scenario keys that no longer exist are ignored without a word, because
 the loader fills missing fields from the defaults and does not reject
-unknown ones. `scenarios/hot-and-hung.toml` still carries rev C
-`[[nodes]]` blocks for that reason: its sensors (a probe climbing 2 C a
-minute, VIN falling) are what it still exercises, and its hung and
-blind-LED nodes are not - those live on a plane now (`respond` and
-`blink_period_ms` in `[[plane.slot]]`).
+unknown ones, so check a scenario against this README rather than
+trusting that it loaded. `scenarios/hot-and-hung.toml` has a probe
+climbing 2 C a minute, VIN falling and, on a plane at 0x30, a hung host
+(`ignores_hold`) and one that ignores the short press. A host whose LED
+wire is broken (running, reading dark) cannot be modelled: the LED
+follows the host state.
 
 ## Planes
 

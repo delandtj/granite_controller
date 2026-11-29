@@ -55,10 +55,6 @@ wifi-dev = []
 # GRANITE_RGB_GPIO when set. The controller board has no RGB LED, so
 # this is bench-only. Off in a shipped image.
 rgb-led = []
-# Stall every relay release for 8 s, as if the actuator task hung, so the
-# esp_timer press deadline is what opens the relay (src/hw/relays.rs).
-# Bench-only. Off in a shipped image.
-deadline-test = []
 # Hang at boot while on probation, so only the RTC watchdog can recover
 # the board (src/main.rs, platform/ota.rs). Bench-only. Off in a shipped
 # image.

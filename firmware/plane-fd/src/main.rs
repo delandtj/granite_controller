@@ -136,7 +136,8 @@ pub type PlaneMutex = Mutex<CriticalSectionRawMutex, Plane>;
 static PLANE: StaticCell<PlaneMutex> = StaticCell::new();
 
 /// 8 MHz HSE crystal (the pin map's `hse_hz`) to a 64 MHz SYSCLK: PLL
-/// with M = 1, N = 16 (128 MHz VCO, inside the G0's 64-344 MHz range)
+/// with M = 1, N = 16 (128 MHz VCO, inside the 96-344 MHz range
+/// embassy-stm32 checks for the G0)
 /// and R = 2.
 ///
 /// The HSI stays on as the ADC's clock: the G0's ADC takes at most
@@ -180,7 +181,7 @@ fn clocks() -> embassy_stm32::Config {
 ///
 /// The G070 build's 128 MHz VCO cannot do it: Q divides by 2 to 8, so
 /// 128 MHz gives 64, 42.7, 32 ... and never 40. 320 MHz is inside the
-/// 96-344 MHz VCO range, R = 5 lands exactly on the 64 MHz SYSCLK
+/// same 96-344 MHz VCO range, R = 5 lands exactly on the 64 MHz SYSCLK
 /// maximum and Q = 8 exactly on 40 MHz, with no fractional parts
 /// anywhere: the bit timing of ADR 0005 decision 8 (80 TQ nominal,
 /// 20 TQ data) needs the clock to be exact, not close.

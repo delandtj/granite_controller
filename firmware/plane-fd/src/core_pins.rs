@@ -255,7 +255,7 @@ impl CorePins for Pins {
         // controller would publish as 0 C.
         let cal = self.temp_cal?;
         // Two 10 us samples per call, which the plane logic makes every
-        // 50 ms cycle next to the VIN_SNS read. 0.04 % of the cycle, so
+        // 10 ms tick next to the VIN_SNS read. 0.2 % of the tick, so
         // there is nothing to rate limit: the sensor is a log value and
         // nothing decides on it.
         let ts = self

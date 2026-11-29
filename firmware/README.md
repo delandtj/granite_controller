@@ -291,11 +291,6 @@ of them in a shipped image:
   `crash test-wdt` (ADR 0007 "Verification"). Both were used on the
   bench on 2026-11-29 to check the crash record.
 
-`granite-fw/Cargo.toml` still declares `deadline-test`, which stalled a
-photoMOS release so the `esp_timer` press deadline had to open the
-relay. Nothing is compiled under it any more: the relays went with the
-rev C node section and `src/hw/relays.rs` does not exist.
-
 `link` on the console prints the link kind and, on an FD build, the
 transport's counters: frames in and out and blocked sends, message
 reads / writes / timeouts / events, the discovery scan (`scan probes N

@@ -16,7 +16,7 @@
 //! | `Heartbeat` | green, cyan-tinted while the broker session is up | breathing, 1 Hz |
 //! | `NoLink` | amber | 0.25 Hz |
 //! | `OtaPending` | blue | 4 Hz |
-//! | `Press` | white | solid |
+//! | `Busy` | white | solid |
 //! | `Fault` | red | 2 Hz |
 //! | `Off` | dark | - |
 //!

@@ -6,11 +6,11 @@
 //!      panic hook that keeps the message for the next boot (ADR 0007),
 //!   2. install the log ring in front of the ESP-IDF logger, so the first
 //!      lines of the boot are already in the ring and on the console,
-//!   3. **drive GPIO10 (U14/U15 reset) and GPIO4 (header expander reset)
-//!      low before any other GPIO is touched.** While GPIO10 is low every
-//!      photoMOS relay output is open, whatever the firmware does next.
-//!      The pin has a pull-down, so this also survives a chip reset. No
-//!      line of code may move anything above this one.
+//!   3. park GPIO10 and GPIO4 as inputs with pull-downs. They were the
+//!      rev C expander resets (U14/U15 and the header expander); the
+//!      controller-fd has no relays (ADR 0004 decision 1), and parking
+//!      them keeps a rev C board under this image with its relays open
+//!      and no pin floating. Keep it ahead of any other GPIO use.
 //!   4. platform layer: NVS, config, identity, OTA probation, network,
 //!   5. shared state: the `Observed` snapshot, the command channel, the
 //!      event bus, and the dispatcher thread that joins them,

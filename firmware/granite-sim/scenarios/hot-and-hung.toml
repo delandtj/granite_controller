@@ -1,8 +1,12 @@
-# A frame with trouble: node 2 is hung (its LED never answers a press),
-# node 5 is powered but its LED wire is broken (it reads dark), the inlet
-# probe climbs 2 C a minute
+# A frame with trouble: on the plane at 0x30 node 2 is hung (it ignores
+# its PWR button, short press and hold alike) and node 5 ignores the
+# short press, the inlet probe climbs 2 C a minute
 # so the over-temperature rule can be made to fire, and the leak float on
 # dry input 1 is open.
+#
+# The rev C version also had a node with a broken LED wire (running but
+# reading dark) and a slow one. The plane simulation ties the LED to the
+# host state and has no "slow" host, so neither is modelled here.
 device_id = "granite-510002"
 mac = "02:00:00:51:00:02"
 
@@ -24,20 +28,29 @@ rom = "28ff000000000002"
 name = "outlet"
 temp_c = 55.0
 
-[[nodes]]
-node = 1
-powered = true
+[[plane]]
+address = 0x30
+units = [0, 1, 2]
+blink_window_ms = [100, 500]
 
-[[nodes]]
-node = 2
-powered = true
-respond = "never"
+# Node 1: a cooperative host, running.
+[[plane.slot]]
+slot = 0
+host_on = true
+load_ma = 1200
 
-[[nodes]]
-node = 5
-powered = true
-sense_broken = true
+# Node 2: hung. It ignores the short press and the 5 s hold, so `off`
+# ends in a rail cut and `force_off` is the only clean way down.
+[[plane.slot]]
+slot = 1
+host_on = true
+load_ma = 1500
+respond = "ignores_hold"
 
-[[nodes]]
-node = 6
-respond = "slow"
+# Node 5: an operating system that will not shut down on a short press,
+# so `off` has to escalate to the hold.
+[[plane.slot]]
+slot = 4
+host_on = true
+load_ma = 1000
+respond = "ignores_short_press"
