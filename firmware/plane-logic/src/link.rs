@@ -379,7 +379,13 @@ impl Plane {
 
     fn encode_status(&self, w: &mut RecordWriter) {
         let _ = Status::CoreInputVoltage(self.core_volts).encode(w);
-        let _ = Status::CoreTemperature(self.core_temperature).encode(w);
+        // STATUS 0x11 only when the core has a reading: the block is a
+        // TLV record list, so a tag that is not there is "no value"
+        // (the same way 0x1D is absent on the I2C link). The controller
+        // reads it as unknown and publishes `null`; a 0 would be 0 C.
+        if let Some(t) = self.core_temperature {
+            let _ = Status::CoreTemperature(t).encode(w);
+        }
         let _ = Status::Uptime(self.uptime_s()).encode(w);
         let _ = Status::Flags(self.status_flags()).encode(w);
         for held in self.results.iter() {

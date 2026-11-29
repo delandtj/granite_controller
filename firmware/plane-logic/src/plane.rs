@@ -195,8 +195,11 @@ pub struct Plane {
     pub(crate) now_ms: u64,
     /// The core's 48 V input \[10 mV\].
     pub(crate) core_volts: u16,
-    /// The MCU's own temperature \[0.1 C\].
-    pub(crate) core_temperature: i16,
+    /// The MCU's own temperature \[0.1 C\], or `None` while the core has
+    /// no reading: an uncalibrated part, or a sensor that stopped
+    /// answering. It is left out of the STATUS block then (`link.rs`),
+    /// because a 0 there is -0.0 C to the controller and not "unknown".
+    pub(crate) core_temperature: Option<i16>,
     /// Why the plane last reset.
     pub(crate) reset_cause: u8,
     /// The core lost power: OFF slots came back ON and the controller
@@ -266,7 +269,7 @@ impl Plane {
             update: Update::new(),
             now_ms: 0,
             core_volts: 0,
-            core_temperature: 0,
+            core_temperature: None,
             reset_cause: reset_cause::UNKNOWN,
             intended_state_lost: false,
             watchdog_credit: false,
@@ -585,9 +588,10 @@ impl Plane {
         if let Some(v) = dev.pins().core_input_10mv() {
             self.core_volts = v;
         }
-        if let Some(t) = dev.pins().core_temperature_decidegrees() {
-            self.core_temperature = t;
-        }
+        // Taken as it comes, `None` included: a core that stops reading
+        // its sensor says "unknown" rather than holding the last value
+        // it had forever.
+        self.core_temperature = dev.pins().core_temperature_decidegrees();
 
         // Re-scan the channels that have no unit, and recover the ones
         // whose bus is stuck.

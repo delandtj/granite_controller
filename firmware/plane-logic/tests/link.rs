@@ -77,6 +77,26 @@ fn status_carries_the_counters_and_the_flags() {
 }
 
 #[test]
+fn status_carries_the_core_temperature_only_when_there_is_one() {
+    let mut sim = settled(1);
+    // The fake core reads 25.0 C, so the record is there.
+    let payload = sim.read_block(BLK_STATUS, INDEX_NONE);
+    let records: Vec<Status> = Status::records(&payload).map(Result::unwrap).collect();
+    assert!(records.contains(&Status::CoreTemperature(250)));
+
+    // A core with no reading (an uncalibrated part) leaves the tag out
+    // rather than sending a 0, which the controller would publish as
+    // 0 C. Everything else in the block is still there.
+    sim.dev.pins.core_temperature = None;
+    sim.tick();
+    let payload = sim.read_block(BLK_STATUS, INDEX_NONE);
+    let records: Vec<Status> = Status::records(&payload).map(Result::unwrap).collect();
+    assert!(!records.iter().any(|r| matches!(r, Status::CoreTemperature(_))));
+    assert!(records.contains(&Status::CoreInputVoltage(4_800)));
+    assert!(records.iter().any(|r| matches!(r, Status::Uptime(_))));
+}
+
+#[test]
 fn summary_is_one_record_per_present_slot() {
     let mut sim = settled(2);
     let payload = sim.read_block(BLK_SUMMARY, INDEX_NONE);

@@ -175,6 +175,12 @@ pub const TAG_BOOTLOADER_VERSION: u8 = 0x0B;
 /// Core input voltage \[u16, 10 mV\].
 pub const TAG_CORE_INPUT_V: u8 = 0x10;
 /// Core temperature \[i16, 0.1 C\] from the MCU sensor.
+///
+/// Absent from the block when the core has no reading (an MCU whose
+/// factory calibration words are not programmed, or a sensor that
+/// stopped answering): the record is left out rather than sent as 0,
+/// which would be 0.0 C. A reader keeps "unknown" for as long as the
+/// tag does not come back.
 pub const TAG_CORE_TEMPERATURE: u8 = 0x11;
 /// Uptime \[u32 s\].
 pub const TAG_UPTIME: u8 = 0x12;

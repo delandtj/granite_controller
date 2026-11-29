@@ -24,8 +24,9 @@ pub struct FakePins {
     pub expander_resets: u32,
     /// The core's input \[10 mV\].
     pub core_volts: u16,
-    /// The MCU's temperature \[0.1 C\].
-    pub core_temperature: i16,
+    /// The MCU's temperature \[0.1 C\], or `None` for a core with no
+    /// reading (a part whose calibration words are not programmed).
+    pub core_temperature: Option<i16>,
     /// The time [`CorePins::toggle_press_trigger`] should record; the
     /// harness keeps it in step with the plane's clock.
     pub now_ms: u64,
@@ -36,7 +37,7 @@ impl FakePins {
     pub fn new() -> Self {
         FakePins {
             core_volts: 4_800,
-            core_temperature: 250,
+            core_temperature: Some(250),
             ..FakePins::default()
         }
     }
@@ -71,7 +72,7 @@ impl CorePins for FakePins {
     }
 
     fn core_temperature_decidegrees(&mut self) -> Option<i16> {
-        Some(self.core_temperature)
+        self.core_temperature
     }
 }
 
