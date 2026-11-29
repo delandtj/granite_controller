@@ -887,7 +887,18 @@ fn dispatcher<L: PlaneLink>(
             // node change state? No"). A node whose plane is not there
             // is refused like any other absent node, which the log
             // says.
-            for (node, policy) in boot_policies.due(now, &snapshot, &cfg.nodes) {
+            //
+            // A node in the intended-OFF set is left alone whatever its
+            // policy says, and the skip is logged: the operator's last
+            // rail-off command outlives a power loss (ADR 0004, "Boot
+            // policy and the intended-OFF set"). The set is read here,
+            // when the policies run, so a restore from NVS or a slot
+            // report that was still on its way cannot be missed.
+            let run = boot_policies.due(now, &snapshot, &cfg.nodes, plane.intended_off());
+            for (node, policy) in &run.skipped {
+                log::info!("boot policy {policy} skipped, node {node} intended off");
+            }
+            for (node, policy) in run.apply {
                 let action = match policy {
                     BootPolicy::Leave => continue,
                     BootPolicy::On => granite_core::msg::CommandKind::On,

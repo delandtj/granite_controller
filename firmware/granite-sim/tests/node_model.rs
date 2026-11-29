@@ -580,6 +580,103 @@ fn an_intended_off_survives_a_plane_power_loss() {
     assert_eq!(rig.power(1), PowerState::On, "the others were left alone");
 }
 
+/// Bench, 2026-11-29: the 48 V went away and came back, taking the
+/// controller and the plane with it. The plane defaulted its slots on,
+/// the controller's intended-OFF re-apply cut the nodes the operator had
+/// commanded off, and three seconds later the boot policies switched
+/// them back on again - `on` is a rail-on verb, so it also took them out
+/// of the set and the operator's decision was gone. The intended-OFF set
+/// wins now (ADR 0004, "Boot policy and the intended-OFF set").
+#[test]
+fn a_boot_policy_does_not_override_the_intended_off_set() {
+    let mut config = Config::default();
+    // Both nodes come up at a plane boot.
+    for node in [2u8, 3] {
+        config.nodes.nodes.push(NodeSettings {
+            node,
+            boot_policy: BootPolicy::On,
+            ..NodeSettings::for_node(node)
+        });
+    }
+    let mut rig = Rig::with_scenario(scenario(), config.clone());
+    // The frame came up cold, so the policies ran: both hosts are up.
+    assert!(
+        rig.run_until(90_000, |core| {
+            core.observed.node_host(2) == HostState::On
+                && core.observed.node_host(3) == HostState::On
+        }),
+        "the first plane boot never ran the policies"
+    );
+    // Both policy jobs have to be finished before the operator speaks:
+    // a rail-on verb that ends later takes its node out of the set.
+    assert!(
+        rig.run_until(30_000, |core| {
+            core.finished_reply("boot-2").is_some() && core.finished_reply("boot-3").is_some()
+        }),
+        "a boot policy job never finished"
+    );
+
+    // The operator cuts node 3's rail.
+    let reply = rig.verb("c-off3", CommandKind::PowerOff, Target::Node(3));
+    assert!(reply.ok, "{:?}", reply.error);
+    assert!(rig.ack("c-off3", 30_000).ok);
+    assert!(rig.run_until(5_000, |core| {
+        core.observed.node_power(3) == PowerState::Off
+    }));
+    assert_eq!(rig.core.plane.intended_off(), &[3]);
+
+    // Now the 48 V goes away: the plane loses its backup registers and
+    // defaults its slots on, and the controller restarts with the set
+    // read back from NVS.
+    let intended = rig.core.plane.intended_off().to_vec();
+    rig.core.planes.inject(
+        0x30,
+        PlaneFault {
+            kind: FaultKind::PowerLoss,
+            ..PlaneFault::default()
+        },
+    );
+    rig.run(TICK_MS);
+    let planes = std::mem::replace(&mut rig.core.planes, granite_sim::FakePlaneLink::new());
+    let mut core = SimCore::new(&scenario(), &config);
+    core.planes = planes;
+    core.plane.load_intended_off(&intended);
+    rig.core = core;
+
+    // The plane says it lost its intended state and has just booted, so
+    // this is the site power loss boot policy `on` exists for: node 2
+    // comes back up.
+    assert!(
+        rig.run_until(90_000, |core| {
+            core.observed.node_host(2) == HostState::On
+        }),
+        "the boot policy of the node nobody cut never ran"
+    );
+    // And node 3, which the operator had cut, goes back off and stays
+    // there: the re-apply takes the rail the plane defaulted on, and no
+    // `boot-3` command is submitted behind it.
+    assert!(
+        rig.run_until(30_000, |core| {
+            core.observed.node_power(3) == PowerState::Off
+        }),
+        "node 3 never went back off: {:?}",
+        rig.power(3)
+    );
+    assert!(
+        rig.core.finished_reply("boot-3").is_none(),
+        "a boot policy ran on a node the operator commanded off"
+    );
+    assert_eq!(
+        rig.core.plane.intended_off(),
+        &[3],
+        "and it is still remembered as intended off"
+    );
+    // It stays off: nothing comes along later to undo it.
+    rig.run(30_000);
+    assert_eq!(rig.power(3), PowerState::Off);
+    assert_eq!(rig.core.plane.intended_off(), &[3]);
+}
+
 #[test]
 fn a_controller_restart_moves_no_node() {
     let mut rig = Rig::new();
@@ -753,26 +850,33 @@ fn a_node_without_a_front_panel_is_switched_by_its_rail() {
 fn a_boot_policy_on_a_node_without_a_front_panel_is_its_rail() {
     let mut rig = Rig::with_scenario(scenario(), no_front_panel_config(2, BootPolicy::On));
 
-    // Take the rail down by hand first.
+    // The frame came up cold, which is a plane boot: the policy ran on
+    // node 2 and ended well, with its rail up and nothing pressed - a
+    // node with no front-panel cable has no button to press.
+    let ack = rig.ack("boot-2", 60_000);
+    assert!(ack.ok, "{:?}", ack.error);
+    assert_eq!(rig.power(2), PowerState::On);
+    assert_eq!(last_press_ms(&mut rig, 1), 0, "and it pressed nothing");
+
+    // The operator cuts the rail by hand, so node 2 is in the
+    // intended-OFF set. A plane boot does not undo that: the set wins
+    // over the policy (ADR 0004, "Boot policy and the intended-OFF
+    // set"), front panel or no front panel.
     let reply = rig.verb("c-off2", CommandKind::PowerOff, Target::Node(2));
     assert!(reply.ok, "{:?}", reply.error);
     rig.ack("c-off2", 30_000);
     assert!(rig.run_until(10_000, |core| {
         core.observed.node_power(2) == PowerState::Off
     }));
-
-    // The plane reboots on command: the boot count moves, which is what
-    // the policies run on, and an OFF slot stays off across it (ADR
-    // 0002 decision 3) - so the policy is what brings node 2 back.
     let reply = rig.verb("c-rb", CommandKind::PlaneReboot, Target::Plane(0));
     assert!(reply.ok, "{:?}", reply.error);
     assert!(
-        rig.run_until(120_000, |core| {
+        !rig.run_until(120_000, |core| {
             core.observed.node_power(2) == PowerState::On
         }),
-        "the boot policy never brought the rail up"
+        "the boot policy brought back a rail the operator had cut"
     );
-    assert_eq!(last_press_ms(&mut rig, 1), 0, "and it pressed nothing");
+    assert_eq!(last_press_ms(&mut rig, 1), 0, "and still pressed nothing");
 }
 
 // --- the rail force_off ends with ---------------------------------------

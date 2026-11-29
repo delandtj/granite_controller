@@ -196,11 +196,25 @@ impl SimCore {
         self.read_sensors(now_ms);
         self.note_state_changes();
 
-        // 5. Boot policies: on a plane boot, never on this start
-        //    (ADR 0004, "What an Expert Would Ask").
-        let policies = self.boot.due(now_ms, &self.observed, &self.config.nodes);
-        if !policies.is_empty() {
-            self.apply_boot_policies(&policies);
+        // 5. Boot policies: on a plane boot, never on this start, and
+        //    never on a node the operator commanded rail-off (ADR 0004,
+        //    "What an Expert Would Ask" and "Boot policy and the
+        //    intended-OFF set").
+        let run = self.boot.due(
+            now_ms,
+            &self.observed,
+            &self.config.nodes,
+            self.plane.intended_off(),
+        );
+        for (node, policy) in &run.skipped {
+            self.logs.push((
+                "info",
+                String::from("boot"),
+                format!("boot policy {policy} skipped, node {node} intended off"),
+            ));
+        }
+        if !run.apply.is_empty() {
+            self.apply_boot_policies(&run.apply);
         }
 
         // 6. Rules, once a second.
