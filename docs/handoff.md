@@ -98,6 +98,25 @@ production prints are with the contact.**
   optout.py to keep it, or find where hero-blueprint still loads from.
 - Book server (`mdbook serve site -p 3000`) running for review fixes.
 
+## 2026-11-29 (night): bench plane re-addressed to 0x30, intent clear
+
+- Controller power settled (user): fed through the first core on the
+  link; book updated (11199e4). Board connector drawings in the book,
+  generated from the PCBs by tools/board_map_svg.py.
+- Bench plane SW1 set all ON: plane 0x30, nodes 1-4 (was 0x37, 57-60).
+  Node settings moved to 1-4 (boot_policy on, front_panel false), old
+  entries gone; 2-4 power_off. Book: "Changing a plane's address" in
+  commissioning/nodes.md.
+- Dispatch refused every verb for an absent plane, so old intended-off
+  ids (58-60) could not be cleared. Now a rail-on verb (`on`,
+  `power_on`, `cycle`, `clear_latch`) on an absent node that is in the
+  set takes it out and answers `cleared`, no plane job (c6394fd). OTA
+  ota-1129d `valid`; 58-60 cleared on the bench, a second try is
+  refused as before.
+- granite-sim `first_boot_then_power_a_node_on` is flaky on master too
+  (about 1 in 3-4 runs, alone): its `action_done` log-tail check races.
+  Not fixed.
+
 ## Bench services on the workstation (temporary, remove when bench work ends)
 
 Two systemd user units, both marked temporary in their unit files. Linger
