@@ -30,14 +30,18 @@ on top of granite_controller's history, so both histories are here.
   mech/halo-clamp: the Strix Halo cooler bridge; mech/assembly: the
   8-port plane assembly. Handoff in docs/handoff-frames.md. Moved in
   from ~/Granite/Hardware on 2026-11-26.
-- site: installer / operator manual (mdBook). Still describes rev C
-  (relays, expanders, 19 V input); to be reworked for rev D and the plane.
+- site: installer / operator manual (mdBook) for the CAN FD generation
+  (controller-fd, core-fd, unit-fd). tools/book_single_html.py builds it
+  as one self-contained HTML file.
 - firmware: Rust workspace. granite-core (no_std: dispatcher, commands,
-  MQTT / HTTP / Modbus surfaces, rules, config), granite-sim (host
-  simulator), granite-fw (ESP32-C6 binary, still the rev C hardware
-  layer), web UI.
-- docs: ADRs 0001-0007, plane requirements, module interface, controller
-  specs, handoff. Firmware ADRs in firmware/docs/adr.
+  plane client, MQTT / HTTP / Modbus surfaces, rules, config,
+  crash record), granite-proto (the plane protocol), plane-logic and
+  plane-fd (plane core firmware), mcp2518fd (CAN FD driver), granite-sim
+  (host simulator), granite-fw (the controller-fd ESP32-C6 binary), web
+  (setup page). See firmware/README.md.
+- docs: hardware ADRs 0001-0008, plane requirements, module interface,
+  controller specs, handoff. Firmware ADRs 0001-0007 in
+  firmware/docs/adr.
 - attic: superseded designs, kept for reference, not maintained.
   - attic/power/pp-48-2s: the first 2-slot plane (ADR 0001 / 0002).
   - attic/power/pm-19v-200w: the first port module (obsolete since
@@ -59,20 +63,24 @@ on top of granite_controller's history, so both histories are here.
   (power/pp-48-2s, power/pm-19v-200w, power/pp-48/pp-48.kicad_*,
   controller, power/pp-48-core, power/pp-48-unit).
 
-## Direction (decided 2026-10-29)
+## Direction
 
-- Plane core firmware on the STM32G070 (embassy), I2C slave to the
-  controller, master to the units through the TCA9548A.
-- Plane firmware updated from the controller over the link: own A/B
-  bootloader (embassy-boot) that keeps the plane's strapped address,
-  rollback on a failed self-test. ST's ROM bootloader only as a bench
-  recovery path.
-- The plane core owns node sequencing (press deadlines, power-cycle,
-  retry / latch policy, stagger); the controller does policy, rules and
-  the network.
-- One controller serves several planes over isolated I2C (ISO1640 +
-  EXP_INT, daisy chain, plane addresses 0x30-0x37).
-- One TLV protocol crate used by the plane firmware, the controller and
-  the simulator.
-- Controller rev D: rev C minus the relays, expanders, LED sense and
-  19 V input; 12 V from the plane's isolated aux.
+Decided 2026-10-29 and revised since; the ADRs carry the detail.
+
+- Plane core firmware on the STM32G070 (embassy). It owns node
+  sequencing (press deadlines, power-cycle, retry / latch policy,
+  stagger); the controller does policy, rules and the network.
+- The plane link is isolated CAN FD (2026-11-10, hardware ADR 0006,
+  firmware ADR 0005), replacing the isolated I2C of rev D: one
+  controller serves up to eight planes, plane addresses 0x30-0x37 set
+  on the core's SW1. The core reaches its units over I2C through the
+  TCA9548A.
+- Plane firmware is flashed over SWD on the bench, before the core goes
+  into the plane, and later images go the same way. Updating planes from
+  the controller over the link is **off** for the G070 cores: the image
+  (~54 KB) no longer fits an A/B layout in 128 KB. It stays possible on
+  a G0B1 core (256 KB) with a bootloader that does not exist yet.
+- One protocol crate (granite-proto) used by the plane firmware, the
+  controller and the simulator.
+- The controller is controller-fd: no relays, expanders, LED sense or
+  19 V input; 12 V from the isolated aux of the first core on the link.
