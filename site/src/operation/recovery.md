@@ -284,7 +284,7 @@ what tripped.
 
 | Event | What happened | Clear with |
 |---|---|---|
-| `ov_latched` | The slot's overvoltage latch cut the node. | `clear_latch` on the node, or any cut of its rail (`power_off`, then `power_on`) |
+| `tripped` | The slot's trip latch cut the node (three causes, below). | `clear_latch` on the node, then `on`; or any cut of its rail (`power_off`, then `power_on`) |
 | `power_limit_trip` | The slot's power limit tripped its latch. | `clear_latch` on the node |
 | `retry_limit_reached` | The slot's hot-swap kept dropping out; the plane set the slot OFF. | `on` or `power_on` on the node |
 | `unit_hot_swap_latched_off` | A unit board's input hot-swap faulted and the plane is holding it off; both of its nodes are dark. `latched_off` is set on the unit in the state payload. | `unit_reset` on the unit |
@@ -306,16 +306,40 @@ The same over MQTT:
 Units are numbered 0-3 in the order of the chain: `plane0.unit0` is
 the first unit board on plane 0.
 
+### A tripped slot
+
+`tripped` does not mean "overvoltage". One latch per slot cuts the rail
+and three things set it, and the plane cannot tell the first and the
+last apart:
+
+- **A short or an overload on the node port.** The module lost its
+  power-good while the slot was armed, and the slot cut. This is the
+  common one: a shorted or miswired node cable, a motherboard that
+  pulls far more than the module can give, or a module that died.
+- **The slot's power limit.** The slot monitor's alert pulls the same
+  line, so the node reports `power_limit` as well as `tripped` and the
+  power figures say what it drew.
+- **A real overvoltage.** The module's own kill output. It looks exactly
+  like the first case to the plane, so nothing in the report tells them
+  apart: the module's output voltage, measured at the port, does.
+
+Recovery is the same for all three: find the cause, then `clear_latch`
+on the node and `on`. A fault that is still there trips the slot again
+within about 100 ms of the switch-on and is reported again. The
+controller called this fault `ov_latched` until 2026-11-30, which read
+as "overvoltage" and was misleading - the latch, the bit and the
+command are unchanged.
+
 The two latches behave differently:
 
-- **The slot overvoltage latch** is cleared by `clear_latch`, and
+- **The slot trip latch** is cleared by `clear_latch`, and
   also by the plane in three cases that are start-up artifacts of the
   module, not fault resets: once each time a unit board's input comes
   up, held for 100 ms across every switch-on of a slot that is not
   latched, and held for as long as a slot is switched off. So any cut
   of a latched slot's rail clears it, and the next switch-on comes up
-  clear. An overvoltage that is still there latches again about
-  100 ms later and is reported again.
+  clear. A fault that is still there trips it again about 100 ms later
+  and is reported again.
 - **The unit hot-swap hold** is never cleared automatically. Only
   `unit_reset` or the plane losing power drops it.
 
@@ -357,7 +381,7 @@ and did: a latch, a hot-swap that dropped out, a sequence that failed,
 its own boot. This is the place to look for why a unit or slot latched.
 
 The controller reads the ring by itself after a plane reports trouble
-(`ov_latched`, `unit_hot_swap_latched_off`, `retry_limit_reached`,
+(`tripped`, `unit_hot_swap_latched_off`, `retry_limit_reached`,
 `power_limit_trip`, `sequence_failed`, `pgd_lost`, `plane_boot`,
 `rolled_back`) and after a plane reboots, at most once per plane every
 3 s. Each new line goes to the controller's log and so to the MQTT

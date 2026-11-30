@@ -38,7 +38,7 @@ addresses live on the planes' DIP switches and nowhere else.
   unit gets power, the port modules' start-up sets each slot's latch,
   and the plane core firmware clears it. After a bus power-up behind a
   core with no firmware, or a crashed one, every slot stays latched off
-  (`ov_latched`) until the firmware runs. A separated chain joint takes
+  (`tripped`) until the firmware runs. A separated chain joint takes
   the core's 3.3 V away from the units behind it: their slots stay on,
   but with no control and no overvoltage cut.
 - **Nothing moves a node on its own.** A controller reboot, a crash or

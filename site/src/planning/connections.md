@@ -218,7 +218,7 @@ the input strip.
   Three things set the slot's latch in hardware and cut the rail: an
   overvoltage on the module output, the slot's power limit (if one is
   configured), and the module's power-good dropping while the slot
-  runs. The node then reports `ov_latched` (with `power_limit` as well
+  runs. The node then reports `tripped` (with `power_limit` as well
   for a power-limit trip), and `clear_latch` switches it back on once
   the cause is found; see [Recovery](../operation/recovery.md). Nothing
   else is needed between the terminal and the node.

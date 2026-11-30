@@ -281,7 +281,7 @@ batch 2) - but the module's start-up sets the slot latch at every
 power-up, and it is the core firmware that clears it 100 ms after the
 unit's input is up. With a working core every slot with a module
 comes up on; with a core that has no firmware or does not run, every
-slot stays latched off (`ov_latched`). The controller then applies each
+slot stays latched off (`tripped`). The controller then applies each
 node's boot policy ([Nodes and boot policy](nodes.md)).
 
 **Current firmware**: the plane core firmware (`plane-fd`, the

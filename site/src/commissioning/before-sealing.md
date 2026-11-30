@@ -49,7 +49,7 @@ that is much cheaper to find now.
       and has a name.
 - [ ] Dry contacts read closed when their float or switch is operated.
 - [ ] After a full power cycle of the bus (breaker off, then on), every
-      slot with a module comes back on: no node reads `ov_latched` and
+      slot with a module comes back on: no node reads `tripped` and
       no unit `unit_hot_swap_latched_off`. Check again a few minutes
       later.
 - [ ] No fault shown for any plane, unit or node, or only the MQTT one

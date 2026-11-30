@@ -19,7 +19,7 @@ A node has two state axes, the rail and the host, plus telemetry.
 | `off` | The rail is switched off: by a command, by the plane's retry limit, or by an escalated `off`. |
 | `on` | The hot-swap reports power good; the slot carries the node. |
 | `starting` | The rail is enabled and waiting for power good. |
-| `fault` | The overvoltage latch is set, the power limit tripped, the retry limit was reached, or the unit board's input hot-swap faulted and the plane is holding it off. |
+| `fault` | The slot's trip latch is set, the power limit tripped, the retry limit was reached, or the unit board's input hot-swap faulted and the plane is holding it off. |
 | `absent` | No module in the slot, or no unit board on that part of the chain. |
 | `unknown` | The plane is not answering, or has not answered yet. |
 
@@ -57,27 +57,27 @@ on the slot, and `faults`, a list of names:
 | Fault | Meaning |
 |---|---|
 | `absent` | No module, or no unit board. |
-| `ov_latched` | The slot's overvoltage latch is set and has cut the rail. It stays set until `clear_latch`, or until the slot is switched off (see below). Find the cause before you bring the node back. |
+| `tripped` | The slot's trip latch is set and has cut the rail. Three things set it: a short or an overload on the node port (the module lost power good - the common one), the slot's power limit (`power_limit` is set as well), or a real overvoltage from the module itself, which looks the same to the plane. It stays set until `clear_latch`, or until the slot is switched off (see below). Find the cause before you bring the node back. Called `ov_latched` until 2026-11-30. |
 | `power_limit` | The slot exceeded the power limit in the plane's config. |
 | `retry_limit` | The hot-swap dropped power good too often within the plane's window, and the plane switched the slot off. |
 | `unit_latched_off` | The unit board's input hot-swap faulted and the plane is holding it off; the slots of that unit are down until `unit_reset`. |
 | `cross_check` | The LED and the rail disagree: the LED is lit with no current or with the rail off, or the LED wait of an `on` or `cycle` never saw it light. The last one is sticky until a later wait sees light, so an `on` sent to a slot with no host cabled leaves `cross_check` standing. Never shown for a node with `front_panel` false. |
 
 The plane never resets a real fault behind the operator's back, but
-it does keep the slot overvoltage latch from tripping on the module's
+it does keep the slot trip latch from setting on the module's
 own start-up. The module's overvoltage comparator runs under-supplied
 for a few milliseconds each time the module gets its input, and for as
 long as its slot is off, and can set the latch for nothing then. So the plane
 clears the slot latch once when a unit board's input comes up, holds
 it clear for 100 ms across every switch-on of a slot that is not
 latched, and holds it clear for as long as a slot is switched off. The
-consequence for an operator: a slot that latched on a real overvoltage
+consequence for an operator: a slot that tripped on a real fault
 stays latched until `clear_latch` **or until its rail is cut** -
 `power_off`, an `off` or `force_off` that cut, the retry limit, the
 `on_all` stagger. `power_off` followed by `power_on` therefore also
-clears `ov_latched`. An overvoltage that is still there latches again
+clears `tripped`. A fault that is still there trips the slot again
 about 100 ms after the switch-on, and the latch is reported every time
-it sets (`ov_latched` event, the plane's log). The unit board's
+it sets (`tripped` event, the plane's log). The unit board's
 hot-swap hold (`unit_latched_off`) is never cleared automatically: only
 `unit_reset` or the plane losing power drops it.
 
@@ -105,7 +105,7 @@ the ID before a switch-on.
 | `on_all` | all | Staggered start of the present nodes that are off, see below. | 2 s per slot, then the `on` waits |
 | `power_on` | node, `all` | The rail only: enable the slot. No button. | under a second |
 | `power_off` | node, `all` | The rail only: disable the slot. No button; the host loses power at once. | under a second |
-| `clear_latch` | node, `all` | Clear the slot's overvoltage latch. | under a second |
+| `clear_latch` | node, `all` | Clear the slot's trip latch. | under a second |
 | `unit_reset` | `planeN.unitU` | Let the plane's hold on a unit board's input hot-swap go after it latched off. No pulse, so a running unit keeps its nodes. Never done by `on`. | about a second |
 | `plane_reboot` | `planeN` | Reboot the plane. The slots keep their state: the plane saves it first and restores it on the way up. | a few seconds |
 
@@ -232,7 +232,7 @@ both of which carry the same `job` number as the acceptance:
 A verb that should leave the rail carrying (`on`, `power_on`, `cycle`,
 `clear_latch`) is not `done` while the slot is latched. If the slot
 ends latched the outcome is `failed` with the text
-`slot latched: ov_latched`, `slot latched: power_limit_tripped` or
+`slot latched: tripped`, `slot latched: power_limit_tripped` or
 `slot latched: unit_latched_off`, naming the latch to clear.
 
 The `<code>` is the plane's result code: `busy`, `bad_argument`,
@@ -363,7 +363,7 @@ outcome. So "make this node behave normally again" is one `on`.
   on its own is a plane boot (through the boot policies) and a rule you
   enabled.
 - A real fault is never reset behind the operator's back. The slot
-  overvoltage latch is cleared only by `clear_latch` or by cutting the
+  trip latch is cleared only by `clear_latch` or by cutting the
   slot's rail, plus the start-up clears described under
   [Node state](#node-state); the plane's hold on a faulted unit is
   never cleared automatically. The hold survives a plane reset and is

@@ -26,7 +26,7 @@ it is a line of that plane's log ring, read out of the plane (see
 `plane_log` below) and filtered by `sys.log_level` like any other. Its
 `ts` is when the controller read it; the plane's own clock is in the
 text as `[plane <ms> ms]`. The controller reads a plane's ring by
-itself after a plane event that says something went wrong (`ov_latched`,
+itself after a plane event that says something went wrong (`tripped`,
 `unit_hot_swap_latched_off`, `retry_limit_reached`, `power_limit_trip`,
 `sequence_failed`, `pgd_lost`, `plane_boot`, `rolled_back`) and after a
 plane reboot, at most once every 3 s per plane, and publishes only the
@@ -101,7 +101,7 @@ does not answer is left out. Do not index it by position; select by
 | `module_class` | Which module the plane read off the slot's ID resistor: `0` none, `1` a shorted ID pin (a module fault), `2` the 2.2k entry, `3` the 4.7k, `4` the 10k (PM-19V-200W rev 0.1), `5` the 22k (PM-19V-250W), `6` the 47k. The table is in the module aux interface document. |
 | `module_id_raw` | The same ID as the plane's ADC read it, in counts of 4096 full scale - the raw figure the class was decided from, which is what you check a module against the table's window with. Full scale is an open ID, which is what an empty slot reads. |
 | `id_fault` | `true` when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch the slot on and cuts it if it is on. Left out when false, and deliberately not one of the `faults` below: an empty slot reads an open ID too, and that is `absent`. |
-| `faults` | Names of the faults that are set: `absent`, `ov_latched`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. Left out when there are none. |
+| `faults` | Names of the faults that are set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. Left out when there are none. `tripped` is the slot trip latch, which has three sources (a short or an overload on the node port, the power limit, or a real overvoltage); it was called `ov_latched` until 2026-11-30. |
 | `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms` and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`, `slot latched: <latch>`). A hard cut reads `done` here; the ack and the event carry the hard-cut flag. Left out until the first command. |
 
 `planes[]` lists every plane that answers: `plane` (0..7), `address`,
@@ -161,7 +161,7 @@ actions, and targets outside those forms, are rejected.
 | `on_all` | `all` (any target is ignored) | `hard` | Staggered start of the present nodes that are off, 2 s apart |
 | `power_on` | node, `all` | | Rail only |
 | `power_off` | node, `all` | | Rail only |
-| `clear_latch` | node, `all` | | Clear the slot's overvoltage latch |
+| `clear_latch` | node, `all` | | Clear the slot trip latch |
 | `unit_reset` | `planeN.unitU` | | Let the plane's hold on the unit board's hot-swap go |
 | `plane_reboot` | `planeN` | | Reboot the plane; slots keep their state |
 | `plane_log` | `planeN` (required) | | Read the plane's own log ring; the ack carries `data`: `{"plane", "stale", "lines": [{"uptime_ms", "level", "text"}]}`, see below |
@@ -254,7 +254,7 @@ finish an `off` or a `force_off`. `error` values for a plane job:
 `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`,
 `slot latched: <latch>`, where `<code>` is the plane's result code
 (`busy`, `bad_argument`, `conflict`, `not_present`, `refused`,
-`failed`) and `<latch>` is `ov_latched`, `power_limit_tripped` or
+`failed`) and `<latch>` is `tripped`, `power_limit_tripped` or
 `unit_latched_off`: a verb that asked for a rail (`on`, `power_on`,
 `cycle`, `clear_latch`) on a slot that then reports a latch. The plane
 took the write, but the rail is not carrying.
@@ -311,7 +311,7 @@ planes report. `what` is one of:
 | `config_pushed`, `config_refused` | controller | The plane config was written, or the plane did not take it. |
 | `update_confirmed`, `update_failed` | controller | A plane firmware update ended. |
 | `intended_off_reapplied` | controller | After a plane power loss, these nodes (`detail`, comma-separated ids) were commanded off again. |
-| `slot_on`, `slot_off`, `pgd_lost`, `ov_latched`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed`, `slot_id_fault` | plane, per node | What the slot did. `slot_on` and `slot_off` are the rail's own edge, whatever moved it, and come once per edge: a command that changes nothing is silent, and a slot commanded on whose module never powers good never reports `slot_on` (plane firmware from master after 2026-11-29; before that every rail command echoed one of them as well). `slot_id_fault`: the module ID read open, shorted or out of the ID table, so the plane cut the slot and will not switch it on again until a module answers. |
+| `slot_on`, `slot_off`, `pgd_lost`, `tripped`, `power_limit_trip`, `retry_limit_reached`, `led_changed`, `sequence_done`, `sequence_failed`, `slot_id_fault` | plane, per node | What the slot did. `slot_on` and `slot_off` are the rail's own edge, whatever moved it, and come once per edge: a command that changes nothing is silent, and a slot commanded on whose module never powers good never reports `slot_on` (plane firmware from master after 2026-11-29; before that every rail command echoed one of them as well). `slot_id_fault`: the module ID read open, shorted or out of the ID table, so the plane cut the slot and will not switch it on again until a module answers. |
 | `unit_present`, `unit_lost`, `unit_reset_seen`, `unit_hot_swap_latched_off` | plane, per unit | What a unit board did. `unit_hot_swap_latched_off` is the plane holding a faulted unit off, once per fault. |
 | `plane_boot`, `config_stored`, `update_state_changed`, `image_confirmed`, `rolled_back` | plane | What the plane itself did. |
 

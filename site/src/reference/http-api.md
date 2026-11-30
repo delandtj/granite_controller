@@ -113,8 +113,8 @@ reasons.
 answers with the outcome instead of the queue ack: 200 with
 `"result":"done"` (or `rail cut, no shutdown` for a hard cut), or 400
 with `"error":"failed: conflict"`, `"absent: not_present"`,
-`"link_lost"`, `"slot latched: ov_latched"` and so on, `job` set in
-both. `slot latched: <latch>` (`ov_latched`, `power_limit_tripped`,
+`"link_lost"`, `"slot latched: tripped"` and so on, `job` set in
+both. `slot latched: <latch>` (`tripped`, `power_limit_tripped`,
 `unit_latched_off`) is a verb that asked for a rail (`on`, `power_on`,
 `cycle`, `clear_latch`) on a slot that then reports a latch: the plane
 took the write, but the rail is not carrying. It
