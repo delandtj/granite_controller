@@ -1059,7 +1059,7 @@ fn plane_log_answers_from_a_fresh_read_and_not_from_the_cache() {
         .planes
         .plane_mut(0x30)
         .expect("the plane at 0x30")
-        .latch_ov(1);
+        .trip_slot(1);
     rig.run(200);
 
     let reply = rig.verb("c-log2", CommandKind::PlaneLog, Target::Plane(0));
@@ -1073,7 +1073,7 @@ fn plane_log_answers_from_a_fresh_read_and_not_from_the_cache() {
         .map(|l| l["text"].as_str().unwrap_or_default().to_string())
         .collect();
     assert!(
-        lines.iter().any(|t| t == "ov latched 1"),
+        lines.iter().any(|t| t == "slot tripped 1"),
         "the line the plane wrote after the last read is in the first reply: {lines:?}"
     );
 
@@ -1092,7 +1092,7 @@ fn plane_log_answers_from_a_fresh_read_and_not_from_the_cache() {
             .as_array()
             .expect("an array")
             .iter()
-            .any(|l| l["text"] == "ov latched 1"),
+            .any(|l| l["text"] == "slot tripped 1"),
         "and the cache is what the last read brought: {data}"
     );
 }

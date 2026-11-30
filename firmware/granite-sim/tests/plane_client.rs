@@ -942,7 +942,7 @@ fn a_tripped_power_limit_shows_as_a_fault_with_its_event() {
     assert!(
         harness
             .status(3)
-            .contains(SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::TRIPPED)
     );
     assert_eq!(
         harness.node(3).host,
@@ -1103,8 +1103,8 @@ fn a_rail_on_whose_slot_ends_latched_fails_and_names_the_latch() {
         job.code
     );
     assert_eq!(job.code, Some(ResultCode::Ok), "the plane took the write");
-    assert_eq!(job.latched, Some(SlotLatch::OvLatched));
-    assert!(harness.status(3).contains(SlotStatus::OV_LATCHED));
+    assert_eq!(job.latched, Some(SlotLatch::Tripped));
+    assert!(harness.status(3).contains(SlotStatus::TRIPPED));
     // The bookkeeping is unchanged: a rail-on verb leaves the set,
     // whatever its outcome.
     assert!(harness.client.intended_off().is_empty());
@@ -1748,13 +1748,13 @@ fn a_latched_unit_puts_the_planes_log_lines_through_once() {
 /// A latched overvoltage is read out the same way, and a plane that
 /// reboots starts a new ring whose lines all come through.
 #[test]
-fn an_ov_latch_and_a_reboot_are_read_out_of_the_log() {
+fn a_slot_trip_and_a_reboot_are_read_out_of_the_log() {
     let mut harness = Harness::new(&scenario());
     harness.clear();
 
-    harness.fake(0x30).latch_ov(1);
+    harness.fake(0x30).trip_slot(1);
     assert!(
-        harness.run_until(15_000, |h| h.log_count(0x30, "ov latched 1") >= 1),
+        harness.run_until(15_000, |h| h.log_count(0x30, "slot tripped 1") >= 1),
         "the plane's own line about the latch: {:?}",
         harness.log_lines(0x30)
     );

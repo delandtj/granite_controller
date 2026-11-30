@@ -160,7 +160,7 @@ mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/crash" | jq .
 
 A verb that asked for a rail and got it, on a slot that then reports a
 latch, is a failure and says which latch:
-`"error":"slot latched: ov_latched"` (also `power_limit_tripped`,
+`"error":"slot latched: tripped"` (also `power_limit_tripped`,
 `unit_latched_off`). The plane answered `ok` to the write - it reached
 the expander - but the rail is not carrying, so the ack may not say
 `done`. See section 5.5.
@@ -232,7 +232,7 @@ through; the plane has the last word.
 | `press` | node or `all` | `switch` (`"pwr"` default / `"rst"`), `duration_ms` (default 300, clamped to 50..10000) | One raw button press. |
 | `power_on` | node or `all` | - | Rail on. No buttons. |
 | `power_off` | node or `all` | - | Rail off. No buttons: the host loses power without a shutdown. |
-| `clear_latch` | node or `all` | - | Clear the slot's overvoltage latch (`ov_latched`). Does not power the node on. |
+| `clear_latch` | node or `all` | - | Clear the slot trip latch (`tripped`). Does not power the node on. |
 | `on_all` | ignored | - | Staggered `on` of every present node whose host is dark (section 5.3). |
 | `unit_reset` | `planeN.unitU` | - | Release the plane's hold on a unit whose hot-swap latched off. Answer about 1 s later: `done` when the unit carries power again, `failed` when the fault is still there. Harmless on a unit that is not latched. |
 | `plane_reboot` | `planeN` | - | Reboot the plane. The slots keep their state. Acked `done` as soon as the write is delivered (the plane resets before it can answer); watch for the `plane` event `plane_rebooted`. |
@@ -339,7 +339,7 @@ reboot moves nothing. The commands use the id `boot-<node>`.
 `on`, `power_on`, `cycle` and `clear_latch` ask for a rail that
 carries. The plane answers `ok` to the write that releases the slot -
 the write reached the expander - so that answer alone is not the rail:
-a slot whose overvoltage latch is set, whose power limit tripped, or
+a slot whose trip latch is set, whose power limit tripped, or
 whose whole unit the plane holds off stays dark with the command
 reported as `done`.
 
@@ -349,7 +349,7 @@ ends the job `failed` with the latch's name instead:
 
 | Error text | What to do |
 |---|---|
-| `slot latched: ov_latched` | `clear_latch` on the node, then `on` again. If it latches again, the overvoltage is real: `plane_log` (section 6.8) has the plane's account. |
+| `slot latched: tripped` | The slot's trip latch is set: most often a short or an overload on the node port (the module dropped PGOOD), otherwise the power limit (`power_limit` is set as well) or a real overvoltage from the module's OV_KILL, which looks the same to the plane. `clear_latch` on the node, then `on` again. If it trips again, the fault is real: `plane_log` (section 6.8) has the plane's account. |
 | `slot latched: power_limit_tripped` | The slot drew more than `nodes[].power_limit_w`. `clear_latch` clears the trip with the latch. |
 | `slot latched: unit_latched_off` | The unit's own hot-swap is held off by the plane and no node verb can lift it: `unit_reset` on `planeN.unitU`. |
 
@@ -507,7 +507,7 @@ The ack is `ok` at once with `data`:
   twice there.
 
 The controller also reads the ring on its own, without being asked,
-after a plane event that says something went wrong (`ov_latched`,
+after a plane event that says something went wrong (`tripped`,
 `unit_hot_swap_latched_off`, `retry_limit_reached`,
 `power_limit_trip`, `sequence_failed`, `pgd_lost`, `plane_boot`,
 `rolled_back`) and after a plane reboot. That is where the lines on
@@ -835,7 +835,7 @@ the first. The simulator's HTTP route prints `a` as
 | `nodes[].module_class` | The plane's module class code: the entry of the ID table in docs/pm-interface.md. 0 no module, 1 a shorted ID pin (module fault), 2 the 2.2k, 3 the 4.7k, 4 the 10k (PM-19V-200W rev 0.1), 5 the 22k (PM-19V-250W), 6 the 47k. |
 | `nodes[].module_id_raw` | The module ID as the plane's ADC read it, in counts of 4096 full scale: the raw figure `module_class` was decided from, for a bench check against the ID table's window. Full scale is an open ID, which is what an empty slot reads. |
 | `nodes[].id_fault` | Present and `true` only when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch it on and cuts it if it is on (plane ADR 0002 decision 7e). Not in `faults`: an empty slot reads an open ID too, and that is `absent`. |
-| `nodes[].faults` | Present only when something is set: `absent`, `ov_latched`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. |
+| `nodes[].faults` | Present only when something is set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. `tripped` is the slot trip latch, which has three sources (section 5.5); it was called `ov_latched` until 2026-11-30, when the name was changed because a short on the node port sets it too. |
 | `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms` and `result`. |
 | `planes[]` | Every plane that answers: `plane`, I2C `address` (48 = 0x30), `type`, `firmware`, `bus_v`, `temp_c`, `boot_count`, `uptime_s`, `image_state`. `sequence_running` and `intended_state_lost` appear only when true. |
 | `planes[].temp_c` | Core (MCU) temperature, whole degrees, `null` when the plane sends no reading: it leaves STATUS 0x11 out when its sensor has no factory calibration or stops answering. A plane whose firmware predates the sensor reads `null` too, never 0. |
@@ -877,7 +877,7 @@ shown as `null` are present with a null value; fields marked
 `update_failed`, `intended_off_reapplied` (detail: the node ids); from
 the plane `slot_on`, `slot_off` (the rail's own edge, once per edge,
 whatever moved it: a command that changes nothing raises neither, and
-plane ADR 0002 decision 8 says why), `pgd_lost`, `ov_latched`,
+plane ADR 0002 decision 8 says why), `pgd_lost`, `tripped`,
 `power_limit_trip`, `retry_limit_reached`, `led_changed`,
 `sequence_done`, `sequence_failed`, `slot_id_fault` (the slot's module
 ID read open, shorted or out of the ID table and the plane cut the slot;
@@ -894,7 +894,7 @@ Examples (from the payload tests in `granite-core/tests/msg_json.rs`):
 {"v":1,"ts":1200,"kind":"action_done","id":"c-1","node":3,"action":"on","result":"done"}
 {"v":1,"ts":1300,"kind":"action_failed","id":"c-2","node":4,"action":"force_off","error":"failed: failed"}
 {"v":1,"ts":1400,"kind":"plane","what":"plane_lost","address":49}
-{"v":1,"ts":1,"kind":"plane","what":"ov_latched","address":48,"node":3,"detail":"ov_latched"}
+{"v":1,"ts":1,"kind":"plane","what":"tripped","address":48,"node":3,"detail":"tripped"}
 {"v":1,"ts":2000,"kind":"rule_fired","rule":2,"name":"leak float closed","action":"force_off","target":"all","value":1,"needs_ack":true}
 {"v":1,"ts":1700,"kind":"ota","phase":"downloading","progress":42,"detail":null}
 {"v":1,"ts":1800,"kind":"config","section":"nodes","change":"fallback","detail":"parse error"}
@@ -987,7 +987,7 @@ Not listed at all = not present. For changes as they happen, filter
 
 **Clear a latched fault**:
 
-- `faults` has `ov_latched` (power `fault`):
+- `faults` has `tripped` (power `fault`):
   `cmd '{"v":1,"id":"cl3","action":"clear_latch","target":3}'`, then
   `on`. Find out why it latched first.
 - `unit_latched_off` (a `plane` event `unit_hot_swap_latched_off`): the
@@ -1087,7 +1087,7 @@ to `valid`. How to build the `.bin`: `README.md`, "Making the .bin".
 | `off` took the rail down and the host lost its standby power | Section 5.2: the slot kept drawing more than `nodes.host_running_w` with its LED dark, so the host looked like it was still running. An unplugged front-panel cable does that; so does a threshold set below what this host draws in standby. Raise `nodes.host_running_w`, or set it to `0` to turn the check off. |
 | `off` left a running host running | The reverse: its draw is under `nodes.host_running_w`, or its escalation is `none` / `hold`. `force_off` always ends with the rail down. |
 | An ack says `"rail_cut":true` | The controller cut the rail itself, because the plane's sequence left it up (section 5.2). Expected on every `force_off`, and on an `off` whose host kept drawing. |
-| `slot latched: ov_latched` (or `power_limit_tripped`, `unit_latched_off`) | Section 5.5: the plane took the write but the slot is latched, so the rail is not carrying. `clear_latch`, or `unit_reset` for the unit latch, then try again; `plane_log` has the plane's account. |
+| `slot latched: tripped` (or `power_limit_tripped`, `unit_latched_off`) | Section 5.5: the plane took the write but the slot is latched, so the rail is not carrying. `clear_latch`, or `unit_reset` for the unit latch, then try again; `plane_log` has the plane's account. |
 | `timed_out` / `the action did not finish in time` | The plane did not report. Check the plane link; the job may still have run. |
 | A node or a unit went off and nothing says why | The plane's own account is on `.../log` under `target` `planeN`, and `plane_log` (section 6.8) asks for it again. |
 | `state.probes` is `[]` with a probe plugged in | Check the probe's wire order: the board's JST PH pins are 1 = 3V3, 2 = DQ, 3 = GND. A reversed probe holds the bus low; the log shows `1-wire reset pulse receive timeout`. |

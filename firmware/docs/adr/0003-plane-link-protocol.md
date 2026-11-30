@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-10-29
-**Updated**: 2026-10-29 (review asks answered by the user: EV_ACK, SUMMARY, asynchronous command outcome); 2026-10-30 (0x4A and the "hot-swap latched off" bit now mean the firmware's own unit latch, ADR 0002 decision 7a; the wire is unchanged); 2026-11-25 (0x22 module class renumbered to the ID table of docs/pm-interface.md; the wire is unchanged)
+**Updated**: 2026-10-29 (review asks answered by the user: EV_ACK, SUMMARY, asynchronous command outcome); 2026-10-30 (0x4A and the "hot-swap latched off" bit now mean the firmware's own unit latch, ADR 0002 decision 7a; the wire is unchanged); 2026-11-25 (0x22 module class renumbered to the ID table of docs/pm-interface.md; the wire is unchanged); 2026-11-30 (naming only: SLOT 0x20 bit 4 and EVENTS kind 4 are `tripped` instead of "OV latched", and CTRL 0x41 is "clear the slot trip latch": the latch has three sources - the module's OV_KILL, the slot monitor's ALERT and the PGOOD-loss trip - and only one is an overvoltage; the wire is unchanged)
 
 Related: docs/adr/0001-48v-power-plane.md ("Message format": the first
 draft of this protocol), firmware/docs/adr/0002-plane-core-firmware.md
@@ -134,8 +134,8 @@ Value types in brackets. Units: V in 10 mV, I in mA, P in 0.1 W, T in
 
 **SLOT (0x20-0x2F, 0x70-0x7F)**
 - 0x20 slot status [u16 bits: present (module ID), enabled (OFF
-  released), PGD, module PGOOD, OV latched, power limit tripped,
-  retrying, sequence running, module run off, disarmed]
+  released), PGD, module PGOOD, tripped (the slot trip latch), power
+  limit tripped, retrying, sequence running, module run off, disarmed]
 - 0x21 retry count [u16]
 - 0x22 module class [u8]: the entry of the ID table in
   docs/pm-interface.md the slot's ID resistor reads as. 0 no module
@@ -183,7 +183,7 @@ Value types in brackets. Units: V in 10 mV, I in mA, P in 0.1 W, T in
   with a seq it has seen is not executed again, only its result kept.
   The controller retries a write with the same seq.
 - 0x40 enable [u8 slot, u8 0/1]
-- 0x41 clear OV latch [u8 slot]
+- 0x41 clear the slot trip latch [u8 slot]
 - 0x42 retry policy [u8 slot, u8 max, u16 window, u8 action] (also a
   config record, see CONFIG)
 - 0x43 reserved (was the boot stagger delay; dropped, ADR 0002)
@@ -223,7 +223,7 @@ unlike a read where it is skipped.
 - 0x60 event [u16 seq, u8 target (slot 0-7, unit 0x10-0x13, plane
   0xFF), u8 kind, u32 uptime s]
 - 0x61 events lost [u16 count] (ring overflowed)
-- Kinds: 1 slot on, 2 slot off, 3 PGD lost, 4 OV latched, 5 power
+- Kinds: 1 slot on, 2 slot off, 3 PGD lost, 4 tripped, 5 power
   limit trip, 6 retry limit reached (slot set OFF), 7 LED changed, 8
   sequence done, 9 sequence failed, 16 unit present, 17 unit lost, 18
   unit reset seen, 19 unit hot-swap latched off, 32 boot, 33 config

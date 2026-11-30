@@ -176,7 +176,7 @@ impl Plane {
         match command {
             Command::Seq(_) => ResultCode::Ok,
             Command::Enable { slot, on } => self.cmd_enable(dev, slot, on),
-            Command::ClearOvLatch { slot } => self.cmd_clear_ov(dev, slot, cmd_seq),
+            Command::ClearLatch { slot } => self.cmd_clear_latch(dev, slot, cmd_seq),
             Command::RetryPolicy(p) => {
                 if (p.slot as usize) >= SLOT_COUNT {
                     return ResultCode::BadArgument;

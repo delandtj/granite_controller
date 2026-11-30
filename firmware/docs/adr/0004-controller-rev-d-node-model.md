@@ -2,6 +2,12 @@
 
 **Status**: Accepted (implemented 2026-10-29; see "As built" below)
 **Date**: 2026-10-29
+**Updated**: 2026-11-30 (naming only: the node fault and plane event
+`ov_latched` is `tripped`, and the job error is `slot latched: tripped`;
+the latch has three sources - the module's OV_KILL, the slot monitor's
+ALERT (the power limit) and the PGOOD-loss trip, which is what a short
+on a node port sets - and only one of them is an overvoltage. Wire
+values, bits and tags are unchanged)
 
 Related: firmware/docs/adr/0001-firmware-architecture.md (the rev C
 controller firmware this builds on), 0002-plane-core-firmware.md,
@@ -57,9 +63,9 @@ This repo's firmware targets rev D only.
 
 3. **Node state has two axes.**
    - Power (the rail): `off` (OFF set), `on` (PGD), `starting`,
-     `fault` (OV latched, power limit trip, retry limit, unit hot-swap
-     latched off), `absent` (no module or no unit), `unknown` (plane
-     not answering).
+     `fault` (the slot trip latch, power limit trip, retry limit, unit
+     hot-swap latched off), `absent` (no module or no unit), `unknown`
+     (plane not answering).
    - Host (the motherboard, from the LED): `off`, `on`, `sleep`
      (blinking), `unknown` (rail off, LED sense disabled, or no data).
      Since 2026-11-25 `off` also needs standby-power evidence that a
@@ -390,7 +396,7 @@ is untouched).
   simulator.
 - **Events.** The plane's own events and the client's findings are one
   new event kind, `"kind": "plane"`, keyed by `what` (`plane_found`,
-  `slot_on`, `ov_latched`, `intended_off_reapplied`, ...). `node_state`
+  `slot_on`, `tripped`, `intended_off_reapplied`, ...). `node_state`
   carries `power` and `host` instead of rev C's `state` and `led`;
   `soft_off_timeout` is gone, because the plane runs the wait and reports
   the sequence itself.
@@ -667,7 +673,7 @@ A read is *armed*, and an armed read happens on the next poll that has
 budget left:
 
 - by a plane event that says something did not work, taken from the
-  EVENTS block the client already reads: `ov_latched`,
+  EVENTS block the client already reads: `tripped`,
   `unit_hot_swap_latched_off`, `retry_limit_reached`,
   `power_limit_trip`, `sequence_failed`, `pgd_lost`, `plane_boot`,
   `rolled_back`;
@@ -887,7 +893,7 @@ Decided by the user and implemented 2026-11-25, as described here.
 
 **What was wrong.** The plane answers `ok` to CTRL 0x40 as soon as the
 write reaches the expander, and that is all it promises: the OFF line
-is released. A slot whose OV latch is set, whose power limit tripped,
+is released. A slot whose trip latch is set, whose power limit tripped,
 or whose whole unit the plane holds off (ADR 0005 decision 3) then
 carries nothing - and the job reported `done` on a node that is dark.
 On the bench that is exactly the case an operator meets: a module that
@@ -895,10 +901,10 @@ latches at switch-on (ADR 0002 decisions 7c and 7d).
 
 **The rule.** After the stage that brings a rail up, the client looks
 at the slot once more before it reports: on the first SUMMARY newer
-than that stage (one second at most), `SlotStatus::OV_LATCHED`,
+than that stage (one second at most), `SlotStatus::TRIPPED`,
 `SlotStatus::POWER_LIMIT_TRIPPED` or the unit's
 `UnitStatus::HOT_SWAP_LATCHED_OFF` ends the job `JobOutcome::Failed`
-with the latch's name - `slot latched: ov_latched`,
+with the latch's name - `slot latched: tripped`,
 `power_limit_tripped`, `unit_latched_off` - whatever the plane's own
 result code said. The four verbs that end with a rail that should be
 carrying are checked: `on`, `power_on`, `cycle` and `clear_latch`
@@ -930,15 +936,15 @@ Choices this section left open, and what was decided:
   watch cannot answer for a set; its nodes are judged by their state
   and their faults in `state`. A per-node watch would be a second
   mechanism for the same thing and was not written.
-- **The OV latch is named before the power-limit trip.** A trip pulls
+- **The trip latch is named before the power-limit trip.** A trip pulls
   OV_KILL through the INA238's ALERT, so both bits are usually set
   together; the latch is what has to be cleared, so it is the name the
   operator gets.
 
 **Tests.** granite-core: the ack, the `action_failed` event and the
-node's own record carry `slot latched: ov_latched` and not the plane's
+node's own record carry `slot latched: tripped` and not the plane's
 `ok`. granite-sim (`plane_client.rs`): a `power_on` on a slot whose
-module holds OV_KILL low ends `failed` with `ov_latched` and the node
+module holds OV_KILL low ends `failed` with `tripped` and the node
 stays out of the intended-off set; a `power_on` on a node of a unit the
 plane holds off ends `failed` with `unit_latched_off`; a clean slot
 still reports `done`.

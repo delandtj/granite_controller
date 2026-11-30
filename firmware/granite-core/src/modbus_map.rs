@@ -158,8 +158,10 @@ pub mod node_fault_bits {
     /// No module in the slot, or no unit board on that half of the
     /// chain. An absent node reads 0 everywhere else.
     pub const ABSENT: u16 = 1 << 0;
-    /// The slot's overvoltage latch is set.
-    pub const OV_LATCHED: u16 = 1 << 1;
+    /// The slot's trip latch is set: an overvoltage, the power limit or
+    /// a PGOOD loss (a short or an overload on the node port) cut the
+    /// rail, and it stays cut until `clear_latch`.
+    pub const TRIPPED: u16 = 1 << 1;
     /// The slot's power limit tripped.
     pub const POWER_LIMIT: u16 = 1 << 2;
     /// The plane gave up retrying the hot-swap.
@@ -1391,7 +1393,11 @@ address = {} + {} x ({} - {}) + offset:\n\n",
     s.push_str("| Bit | Meaning |\n|---|---|\n");
     for (bit, meaning) in [
         (node_fault_bits::ABSENT, "no module, or no unit board"),
-        (node_fault_bits::OV_LATCHED, "overvoltage latch set"),
+        (
+            node_fault_bits::TRIPPED,
+            "slot trip latch set (short or overload on the node port, \
+             power limit, or overvoltage)",
+        ),
         (node_fault_bits::POWER_LIMIT, "power limit tripped"),
         (node_fault_bits::RETRY_LIMIT, "hot-swap retry limit reached"),
         (

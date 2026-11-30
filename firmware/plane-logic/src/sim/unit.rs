@@ -401,7 +401,7 @@ pub struct FakeSlot {
     pub pgd: bool,
     /// The OV latch's Q: set while OV_KILL is low, cleared by LCLR once
     /// OV_KILL is high again, and sticky in between.
-    pub ov_latched: bool,
+    pub tripped: bool,
     /// The module's PGOOD.
     pub module_pgood: bool,
     /// A module is screwed down (its ID resistor answers).
@@ -457,7 +457,7 @@ impl Default for FakeSlot {
             ina: FakeIna::default(),
             adc: FakeIdAdc::default(),
             pgd: false,
-            ov_latched: false,
+            tripped: false,
             module_pgood: false,
             module: false,
             node: FakeNode::default(),
@@ -748,7 +748,7 @@ impl FakeUnit {
             }
             set(expander::in_line(b, In::Pgd), slot.pgd);
             set(expander::in_line(b, In::Pg), slot.module_pgood);
-            set(expander::in_line(b, In::Lq), slot.ov_latched);
+            set(expander::in_line(b, In::Lq), slot.tripped);
             // The OV_KILL node idles high and is pulled low by any of
             // its three open-drain sources; the latch holds the slot
             // down afterwards.
@@ -809,7 +809,7 @@ impl FakeUnit {
             // The module has VIN while the slot's hot-swap conducts: the
             // latch's Q and the OFF line both cut it, and this is read
             // from the state the step starts in.
-            let vin = unit_rail && !off && !slot.ov_latched && slot.module;
+            let vin = unit_rail && !off && !slot.tripped && slot.module;
             slot.step_comparator(dt, vin, off);
             // `/PRE`: the OV_KILL node, with the module's start-up
             // glitch, the INA's ALERT and the PGOOD-loss trip on it. The
@@ -821,13 +821,13 @@ impl FakeUnit {
             // it low. So a clear only takes once OV_KILL is back up,
             // which is what the firmware's holds are for.
             if slot.ov_kill_low {
-                slot.ov_latched = true;
+                slot.tripped = true;
             } else if lclr {
-                slot.ov_latched = false;
+                slot.tripped = false;
             }
             slot.age_glitch(dt);
 
-            let rail = unit_rail && !off && !slot.ov_latched;
+            let rail = unit_rail && !off && !slot.tripped;
             slot.pgd = rail && !core::mem::take(&mut slot.glitch_pgd);
             slot.module_pgood = slot.pgd && slot.module && !runoff;
             if !rail {

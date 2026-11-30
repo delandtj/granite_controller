@@ -474,14 +474,14 @@ fn plane_client_events_become_published_events() {
         node: 3,
         address: 0x30,
         slot: 2,
-        kind: granite_proto::EventKind::OvLatched,
+        kind: granite_proto::EventKind::Tripped,
         uptime_s: 12,
     };
     let ev = event_from_client(&slot, 1).expect("a published event");
     assert_eq!(
         serde_json::from_str::<Value>(&ev.to_json().unwrap()).unwrap(),
-        json!({"v":1,"ts":1,"kind":"plane","what":"ov_latched","address":48,
-               "node":3,"detail":"ov_latched"})
+        json!({"v":1,"ts":1,"kind":"plane","what":"tripped","address":48,
+               "node":3,"detail":"tripped"})
     );
 
     let unit = ClientEvent::Unit {
@@ -668,7 +668,7 @@ fn state_payload_shape() {
     let mut off = NodeObs::unknown(2, address, slot);
     off.present = true;
     off.power = PowerState::Off;
-    off.faults.ov_latched = true;
+    off.faults.tripped = true;
     // An ID the plane's table does not know (1700 counts sits between
     // the 4.7k and 10k entries, outside both windows): it refuses to
     // switch the slot on, and the counts it read say why (ADR 0002
@@ -740,7 +740,7 @@ fn state_payload_shape() {
     assert_eq!(v["nodes"][1]["name"], json!("node2"));
     assert_eq!(v["nodes"][1]["power"], json!("off"));
     assert_eq!(v["nodes"][1]["host"], json!("unknown"));
-    assert_eq!(v["nodes"][1]["faults"], json!(["ov_latched"]));
+    assert_eq!(v["nodes"][1]["faults"], json!(["tripped"]));
 
     assert_eq!(v["planes"].as_array().unwrap().len(), 1);
     assert_eq!(v["planes"][0]["plane"], json!(0));

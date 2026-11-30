@@ -239,7 +239,7 @@ impl FakePlane {
             FaultKind::UnitReplug => self.set_unit_power(fault.unit, true),
             FaultKind::UnitHotSwapLatch => self.fault_unit_hot_swap(fault.unit, true),
             FaultKind::UnitHotSwapClear => self.fault_unit_hot_swap(fault.unit, false),
-            FaultKind::OvLatch => self.latch_ov(fault.slot),
+            FaultKind::SlotTrip => self.trip_slot(fault.slot),
             FaultKind::PgdLoss => self.drop_pgd(fault.slot),
             FaultKind::PowerLimitTrip => self.trip_power_limit(fault.slot, fault.value as u16),
             FaultKind::IgnorePwr => self.ignore_pwr(fault.slot, fault.on),
@@ -294,10 +294,10 @@ impl FakePlane {
         }
     }
 
-    /// Set a slot's overvoltage latch; only LCLR clears it.
-    pub fn latch_ov(&mut self, slot: u8) {
+    /// Set a slot's trip latch; only LCLR clears it.
+    pub fn trip_slot(&mut self, slot: u8) {
         if let Some(fake) = self.slot_mut(slot) {
-            fake.ov_latched = true;
+            fake.tripped = true;
         }
     }
 

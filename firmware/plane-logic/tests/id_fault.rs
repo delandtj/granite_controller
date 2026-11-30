@@ -197,7 +197,7 @@ fn a_running_slot_is_cut_once_the_streak_is_full() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
 
     // Said out loud, once, both ways.

@@ -147,8 +147,10 @@ const fn div_round_signed(value: i32, by: i32) -> i32 {
 pub struct NodeFaultsObs {
     /// No module in the slot, or no unit board on that half of the chain.
     pub absent: bool,
-    /// The slot's overvoltage latch is set.
-    pub ov_latched: bool,
+    /// The slot's trip latch is set: an overvoltage, the power limit or
+    /// a PGOOD loss (a short or an overload on the node port) cut the
+    /// rail, and it stays cut until `clear_latch`.
+    pub tripped: bool,
     /// The slot's power limit tripped.
     pub power_limit: bool,
     /// The plane gave up retrying the hot-swap.
@@ -163,7 +165,7 @@ impl NodeFaultsObs {
     /// True when anything is wrong.
     pub const fn any(&self) -> bool {
         self.absent
-            || self.ov_latched
+            || self.tripped
             || self.power_limit
             || self.retry_limit
             || self.unit_latched_off
@@ -173,7 +175,7 @@ impl NodeFaultsObs {
     /// The bitmap the Modbus map publishes.
     pub const fn bits(&self) -> u16 {
         (self.absent as u16)
-            | (self.ov_latched as u16) << 1
+            | (self.tripped as u16) << 1
             | (self.power_limit as u16) << 2
             | (self.retry_limit as u16) << 3
             | (self.unit_latched_off as u16) << 4
@@ -271,7 +273,7 @@ impl NodeObs {
             busy: node.is_busy(),
             faults: NodeFaultsObs {
                 absent: !node.is_present(),
-                ov_latched: status.contains(SlotStatus::OV_LATCHED),
+                tripped: status.contains(SlotStatus::TRIPPED),
                 power_limit: status.contains(SlotStatus::POWER_LIMIT_TRIPPED),
                 retry_limit: node.retry_limit,
                 unit_latched_off: unit.is_latched_off(),

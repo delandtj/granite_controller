@@ -147,9 +147,9 @@ impl Plane {
                 self.set_slot_off(dev, slot as u8, true);
             }
         }
-        if !was.contains(SlotStatus::OV_LATCHED) && lq {
-            self.note(level::ERROR, "ov latched", Some(slot as u32));
-            self.raise(EventTarget::Slot(slot as u8), EventKind::OvLatched);
+        if !was.contains(SlotStatus::TRIPPED) && lq {
+            self.note(level::ERROR, "slot tripped", Some(slot as u32));
+            self.raise(EventTarget::Slot(slot as u8), EventKind::Tripped);
         }
 
         // The hold of ADR 0002 decision 7d: while OFF is high LCLR is
@@ -160,7 +160,7 @@ impl Plane {
             && exp.get_output(expander::out_line(b, Out::Lclr));
         if lq && held_off {
             if !self.latched_off_was_noted(slot) {
-                self.note(level::ERROR, "latched while off", Some(slot as u32));
+                self.note(level::ERROR, "tripped while off", Some(slot as u32));
                 self.set_latched_off_noted(slot, true);
             }
         } else {
@@ -204,7 +204,7 @@ impl Plane {
             .set(SlotStatus::ENABLED, enabled)
             .set(SlotStatus::PGD, pgd)
             .set(SlotStatus::MODULE_PGOOD, pg)
-            .set(SlotStatus::OV_LATCHED, lq)
+            .set(SlotStatus::TRIPPED, lq)
             .set(SlotStatus::RETRYING, retrying)
             .set(
                 SlotStatus::SEQUENCE_RUNNING,
@@ -232,7 +232,7 @@ impl Plane {
         // Rail transitions are events in their own right, and this is
         // the only place that raises them: `slot_on` and `slot_off` are
         // the rail's edge, whatever moved it - a CTRL 0x40 enable, a
-        // sequence's cut, a retry limit, an OV latch or the bus itself.
+        // sequence's cut, a retry limit, a trip latch or the bus itself.
         // A command raises nothing of its own; its result travels in
         // STATUS 0x16 (ADR 0002 decision 8).
         if was.contains(SlotStatus::PGD) != pgd {
@@ -261,7 +261,7 @@ impl Plane {
         }
     }
 
-    /// Whether "latched while off" has already been said for this slot
+    /// Whether "tripped while off" has already been said for this slot
     /// (ADR 0002 decision 7d).
     fn latched_off_was_noted(&self, slot: usize) -> bool {
         self.latched_off_noted & (1 << slot) != 0

@@ -20,14 +20,14 @@ use plane_logic::sim::Sim;
 fn latched(units: usize) -> Sim {
     let mut sim = Sim::with_units(units);
     for slot in 0..(2 * units) as u8 {
-        sim.fake_slot(slot).ov_latched = true;
+        sim.fake_slot(slot).tripped = true;
     }
     sim
 }
 
 /// True while the slot's OV latch is set on its simulated unit.
 fn latch_set(sim: &mut Sim, slot: u8) -> bool {
-    sim.fake_slot(slot).ov_latched
+    sim.fake_slot(slot).tripped
 }
 
 /// True while slot `slot`'s LCLR line is asserted on its expander.
@@ -65,7 +65,7 @@ fn a_cold_boot_clears_both_slot_latches_once() {
     assert!(sim.plane.power_up_clear_armed(0));
     assert!(latch_set(&mut sim, 0) && latch_set(&mut sim, 1));
     assert!(
-        sim.saw(EventKind::OvLatched),
+        sim.saw(EventKind::Tripped),
         "the latch is reported as it always was"
     );
 
@@ -79,7 +79,7 @@ fn a_cold_boot_clears_both_slot_latches_once() {
     sim.advance(1_000);
     for slot in 0..2u8 {
         let status = sim.plane.slot(slot).unwrap().status;
-        assert!(!status.contains(SlotStatus::OV_LATCHED), "slot {slot}");
+        assert!(!status.contains(SlotStatus::TRIPPED), "slot {slot}");
         assert!(status.contains(SlotStatus::PGD), "slot {slot}");
     }
 
@@ -129,9 +129,9 @@ fn the_clear_holds_lclr_for_its_own_hold_time_not_the_commands() {
     // A commanded clear keeps the ADR's shorter pulse, which the bus
     // task's period rounds up to one cycle.
     sim.advance(1_000);
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(200);
-    sim.ctrl(9, &[Command::ClearOvLatch { slot: 0 }]);
+    sim.ctrl(9, &[Command::ClearLatch { slot: 0 }]);
     sim.tick();
     assert!(lclr_asserted(&mut sim, 0));
     sim.tick();
@@ -149,7 +149,7 @@ fn a_latch_that_sets_again_after_the_clear_stays_set() {
     assert!(!latch_set(&mut sim, 0));
 
     // A real overvoltage, right after the one clear this plane does.
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(5_000);
     assert!(
         latch_set(&mut sim, 0),
@@ -160,7 +160,7 @@ fn a_latch_that_sets_again_after_the_clear_stays_set() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
     assert!(!latch_set(&mut sim, 1), "the other half is unaffected");
 }
@@ -172,7 +172,7 @@ fn a_latch_that_sets_while_the_unit_is_up_is_not_cleared() {
     sim.advance(10_000);
     assert!(!sim.plane.power_up_clear_armed(0));
 
-    sim.fake_slot(1).ov_latched = true;
+    sim.fake_slot(1).tripped = true;
     sim.advance(10_000);
     assert!(latch_set(&mut sim, 1));
     assert!(
@@ -180,9 +180,9 @@ fn a_latch_that_sets_while_the_unit_is_up_is_not_cleared() {
             .slot(1)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
-    assert!(sim.saw(EventKind::OvLatched));
+    assert!(sim.saw(EventKind::Tripped));
 }
 
 #[test]
@@ -201,8 +201,8 @@ fn the_input_dropping_and_coming_back_earns_one_more_clear() {
     assert!(!sim.plane.unit_held_off(0));
 
     // It comes back, and with it the module's start-up glitch.
-    sim.fake_slot(0).ov_latched = true;
-    sim.fake_slot(1).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
+    sim.fake_slot(1).tripped = true;
     sim.dev.pins.core_volts = 4_800;
     sim.unit(0).input_mv = 48_000;
     sim.advance(SETTLE_MS + 500);
@@ -223,7 +223,7 @@ fn the_clear_leaves_a_slot_that_was_commanded_off_off() {
     sim.dev.pins.core_volts = 0;
     sim.unit(0).input_mv = 0;
     sim.advance(2_000);
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.dev.pins.core_volts = 4_800;
     sim.unit(0).input_mv = 48_000;
     sim.advance(SETTLE_MS + 500);

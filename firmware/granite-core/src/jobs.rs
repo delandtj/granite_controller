@@ -544,22 +544,22 @@ mod tests {
         let latched = FinishedJob {
             outcome: JobOutcome::Failed,
             code: Some(granite_proto::ResultCode::Ok),
-            latched: Some(SlotLatch::OvLatched),
+            latched: Some(SlotLatch::Tripped),
             ..finished(9, JobOutcome::Failed)
         };
         let done = log.finish(&latched, 500);
         let reply = done.reply.expect("the command is finished");
         assert!(!reply.ok);
-        assert_eq!(reply.error.as_deref(), Some("slot latched: ov_latched"));
+        assert_eq!(reply.error.as_deref(), Some("slot latched: tripped"));
         match done.event {
             Some(EventKind::ActionFailed { error, .. }) => {
-                assert_eq!(error, "slot latched: ov_latched");
+                assert_eq!(error, "slot latched: tripped");
             }
             other => panic!("expected action_failed, got {other:?}"),
         }
         assert_eq!(
             log.last(3).and_then(|r| r.result.clone()).as_deref(),
-            Some("slot latched: ov_latched")
+            Some("slot latched: tripped")
         );
     }
 

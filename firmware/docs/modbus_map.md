@@ -122,7 +122,7 @@ One address per node 1-64 at 100..163: Node rail: read the state, write 1 = on, 
 | Bit | Meaning |
 |---|---|
 | 0 | no module, or no unit board |
-| 1 | overvoltage latch set |
+| 1 | slot trip latch set (short or overload on the node port, power limit, or overvoltage) |
 | 2 | power limit tripped |
 | 3 | hot-swap retry limit reached |
 | 4 | the plane holds the unit's hot-swap off |

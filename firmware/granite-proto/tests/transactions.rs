@@ -187,7 +187,7 @@ fn event_records_round_trip() {
         EventKind::SlotOn,
         EventKind::SlotOff,
         EventKind::PgdLost,
-        EventKind::OvLatched,
+        EventKind::Tripped,
         EventKind::PowerLimitTrip,
         EventKind::RetryLimitReached,
         EventKind::LedChanged,
@@ -268,7 +268,7 @@ fn every_command_round_trips() {
     let commands = [
         Command::Enable { slot: 0, on: true },
         Command::Enable { slot: 7, on: false },
-        Command::ClearOvLatch { slot: 1 },
+        Command::ClearLatch { slot: 1 },
         Command::RetryPolicy(RetryPolicy {
             slot: 1,
             max: 3,

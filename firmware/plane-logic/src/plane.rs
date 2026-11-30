@@ -217,7 +217,7 @@ pub struct Plane {
     pub(crate) next_unit_poll_ms: u64,
     /// When the next 1 Hz ID read is due.
     pub(crate) next_id_poll_ms: u64,
-    /// Which slots have already logged "latched while off", bit per
+    /// Which slots have already logged "tripped while off", bit per
     /// slot (ADR 0002 decision 7d).
     ///
     /// The line says the latch is set while OFF and LCLR are both high,

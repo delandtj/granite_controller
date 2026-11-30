@@ -161,7 +161,7 @@ pub fn log_message(text: &str, uptime_ms: u32) -> String {
 pub const fn read_after(kind: EventKind) -> bool {
     matches!(
         kind,
-        EventKind::OvLatched
+        EventKind::Tripped
             | EventKind::UnitHotSwapLatchedOff
             | EventKind::RetryLimitReached
             | EventKind::SlotIdFault
@@ -299,7 +299,7 @@ mod tests {
     fn a_block_decodes_oldest_first_and_other_records_are_skipped() {
         let lines = [
             line(100, level::INFO, "boot 1"),
-            line(2_500, level::ERROR, "ov latched 5"),
+            line(2_500, level::ERROR, "slot tripped 5"),
         ];
         let mut payload = block(&lines);
         // A record of another tag in the same payload is not ours.
@@ -327,7 +327,7 @@ mod tests {
         let mut state = PlaneLogState::new();
         let lines = alloc::vec![
             line(100, level::INFO, "boot 1"),
-            line(2_500, level::ERROR, "ov latched 5"),
+            line(2_500, level::ERROR, "slot tripped 5"),
         ];
         assert_eq!(state.accept(lines.clone()), lines);
         assert_eq!(state.lines(), lines.as_slice());
@@ -339,7 +339,7 @@ mod tests {
         let mut state = PlaneLogState::new();
         let first = alloc::vec![
             line(100, level::INFO, "boot 1"),
-            line(2_500, level::ERROR, "ov latched 5"),
+            line(2_500, level::ERROR, "slot tripped 5"),
         ];
         state.accept(first.clone());
         assert!(state.accept(first.clone()).is_empty());
@@ -375,20 +375,20 @@ mod tests {
     #[test]
     fn two_lines_of_one_millisecond_are_both_reported_once() {
         let mut state = PlaneLogState::new();
-        let first = alloc::vec![line(700, level::ERROR, "ov latched 5")];
+        let first = alloc::vec![line(700, level::ERROR, "slot tripped 5")];
         assert_eq!(state.accept(first), alloc::vec![
-            line(700, level::ERROR, "ov latched 5")
+            line(700, level::ERROR, "slot tripped 5")
         ]);
         // The plane wrote a second line in the same millisecond, and
         // then the identical line once more.
         let second = alloc::vec![
-            line(700, level::ERROR, "ov latched 5"),
-            line(700, level::ERROR, "ov latched 6"),
-            line(700, level::ERROR, "ov latched 6"),
+            line(700, level::ERROR, "slot tripped 5"),
+            line(700, level::ERROR, "slot tripped 6"),
+            line(700, level::ERROR, "slot tripped 6"),
         ];
         assert_eq!(state.accept(second.clone()), alloc::vec![
-            line(700, level::ERROR, "ov latched 6"),
-            line(700, level::ERROR, "ov latched 6"),
+            line(700, level::ERROR, "slot tripped 6"),
+            line(700, level::ERROR, "slot tripped 6"),
         ]);
         assert!(state.accept(second).is_empty());
     }
@@ -398,7 +398,7 @@ mod tests {
         let mut state = PlaneLogState::new();
         state.accept(alloc::vec![
             line(100, level::INFO, "boot 1"),
-            line(9_000, level::ERROR, "ov latched 5"),
+            line(9_000, level::ERROR, "slot tripped 5"),
         ]);
         // The ring started over on a clock that started over: none of
         // its lines are the kept ones, so all of them are reported.
@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn the_events_a_read_follows_are_the_troubled_ones() {
         for kind in [
-            EventKind::OvLatched,
+            EventKind::Tripped,
             EventKind::UnitHotSwapLatchedOff,
             EventKind::RetryLimitReached,
             EventKind::PowerLimitTrip,
@@ -462,6 +462,6 @@ mod tests {
         assert_eq!(log_target(0x30), "plane0");
         assert_eq!(log_target(0x37), "plane7");
         assert_eq!(log_target(0x3F), "plane@0x3f");
-        assert_eq!(log_message("ov latched 5", 1234), "ov latched 5 [plane 1234 ms]");
+        assert_eq!(log_message("slot tripped 5", 1234), "slot tripped 5 [plane 1234 ms]");
     }
 }

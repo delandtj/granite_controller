@@ -274,8 +274,8 @@ pub enum FaultKind {
     UnitHotSwapLatch,
     /// The overload is gone, so a `unit_reset` can bring the unit back.
     UnitHotSwapClear,
-    /// The slot's overvoltage latch is set.
-    OvLatch,
+    /// The slot's trip latch is set, as the module's OV_KILL sets it.
+    SlotTrip,
     /// The slot's hot-swap drops PGD for one cycle.
     PgdLoss,
     /// The slot's power limit trips: PWR_LIMIT is set to `value`

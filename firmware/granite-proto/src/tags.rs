@@ -272,8 +272,8 @@ pub const TAG_UNIT_TIMES_LOST: u8 = 0x36;
 
 /// Enable \[u8 slot, u8 0/1\].
 pub const TAG_ENABLE: u8 = 0x40;
-/// Clear the OV latch \[u8 slot\].
-pub const TAG_CLEAR_OV_LATCH: u8 = 0x41;
+/// Clear the slot's trip latch \[u8 slot\].
+pub const TAG_CLEAR_LATCH: u8 = 0x41;
 /// Retry policy \[u8 slot, u8 max, u16 window, u8 action\].
 pub const TAG_RETRY_POLICY: u8 = 0x42;
 /// Reserved: was the boot stagger delay, dropped by ADR 0002.
@@ -494,8 +494,9 @@ wire_enum! {
         SlotOff = 2,
         /// A slot lost PGD.
         PgdLost = 3,
-        /// A slot latched on overvoltage.
-        OvLatched = 4,
+        /// A slot's trip latch is set: an overvoltage, the power limit
+        /// or a PGOOD loss cut the rail (see `SlotStatus::TRIPPED`).
+        Tripped = 4,
         /// A slot tripped its power limit.
         PowerLimitTrip = 5,
         /// A slot reached its retry limit and was set OFF.

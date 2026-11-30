@@ -29,8 +29,8 @@ pub enum Command {
         /// True releases OFF.
         on: bool,
     },
-    /// 0x41 clear a slot's overvoltage latch. Never automatic.
-    ClearOvLatch {
+    /// 0x41 clear a slot's trip latch. Never automatic.
+    ClearLatch {
         /// Slot 0-7.
         slot: u8,
     },
@@ -135,7 +135,7 @@ impl Command {
         match self {
             Command::Seq(_) => TAG_COMMAND_SEQ,
             Command::Enable { .. } => TAG_ENABLE,
-            Command::ClearOvLatch { .. } => TAG_CLEAR_OV_LATCH,
+            Command::ClearLatch { .. } => TAG_CLEAR_LATCH,
             Command::RetryPolicy(_) => TAG_RETRY_POLICY,
             Command::ClearMinMax { .. } => TAG_CLEAR_MIN_MAX,
             Command::PressPwr { .. } => TAG_PRESS_PWR,
@@ -157,7 +157,7 @@ impl Command {
     pub const fn slot(&self) -> Option<u8> {
         match self {
             Command::Enable { slot, .. }
-            | Command::ClearOvLatch { slot }
+            | Command::ClearLatch { slot }
             | Command::ClearMinMax { slot }
             | Command::PressPwr { slot, .. }
             | Command::PressRst { slot, .. }
@@ -194,7 +194,7 @@ impl Command {
                 crate::check_slot(tag, *slot)?;
                 w.push(tag, &[*slot, u8::from(*on)])
             }
-            Command::ClearOvLatch { slot } | Command::AbortSequence { slot } => {
+            Command::ClearLatch { slot } | Command::AbortSequence { slot } => {
                 crate::check_slot(tag, *slot)?;
                 w.push(tag, &[*slot])
             }
@@ -267,7 +267,7 @@ impl Command {
                 let (slot, on) = slot_flag(tag, value)?;
                 Command::Enable { slot, on }
             }
-            TAG_CLEAR_OV_LATCH => Command::ClearOvLatch {
+            TAG_CLEAR_LATCH => Command::ClearLatch {
                 slot: slot_only(tag, value)?,
             },
             TAG_RETRY_POLICY => Command::RetryPolicy(RetryPolicy::decode(value)?),

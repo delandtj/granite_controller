@@ -668,7 +668,7 @@ pub enum EventKind {
     /// decision 7: "new event kinds for the plane events").
     ///
     /// `what` is the kind: the plane's own event names (`slot_on`,
-    /// `ov_latched`, `unit_hot_swap_latched_off`, `sequence_failed`,
+    /// `tripped`, `unit_hot_swap_latched_off`, `sequence_failed`,
     /// ...) and the client's (`plane_found`, `plane_lost`,
     /// `plane_rebooted`, `address_collision`, `events_lost`,
     /// `config_pushed`, `config_refused`, `update_confirmed`,
@@ -1321,7 +1321,7 @@ fn fault_names(f: &crate::observed::NodeFaultsObs) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (set, name) in [
         (f.absent, "absent"),
-        (f.ov_latched, "ov_latched"),
+        (f.tripped, "tripped"),
         (f.power_limit, "power_limit"),
         (f.retry_limit, "retry_limit"),
         (f.unit_latched_off, "unit_latched_off"),

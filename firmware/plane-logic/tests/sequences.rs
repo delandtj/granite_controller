@@ -199,28 +199,28 @@ fn a_rail_edge_is_one_event_and_a_cut_that_changes_nothing_is_none() {
 }
 
 #[test]
-fn an_ov_latch_is_cleared_only_by_its_command() {
+fn a_trip_latch_is_cleared_only_by_its_command() {
     let mut sim = settled();
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(200);
     assert!(
-        sim.plane.slot(0).unwrap().status.contains(SlotStatus::OV_LATCHED)
+        sim.plane.slot(0).unwrap().status.contains(SlotStatus::TRIPPED)
     );
-    assert!(sim.saw(EventKind::OvLatched));
+    assert!(sim.saw(EventKind::Tripped));
 
     // Nothing clears it on its own.
     sim.advance(5_000);
-    assert!(sim.fake_slot(0).ov_latched);
+    assert!(sim.fake_slot(0).tripped);
 
     assert_eq!(
-        sim.ctrl_now(1, &[Command::ClearOvLatch { slot: 0 }]),
+        sim.ctrl_now(1, &[Command::ClearLatch { slot: 0 }]),
         ResultCode::Accepted
     );
     assert!(asserted(&mut sim, 0, Out::Lclr), "the pulse is out");
     sim.advance(100);
     assert!(!asserted(&mut sim, 0, Out::Lclr), "and released again");
     assert_eq!(sim.result(1), Some(ResultCode::Ok));
-    assert!(!sim.fake_slot(0).ov_latched);
+    assert!(!sim.fake_slot(0).tripped);
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn a_power_limit_trip_sets_the_latch_and_is_told_apart_from_an_ov() {
             .contains(SlotStatus::POWER_LIMIT_TRIPPED),
         "DIAG_ALRT said it was the power limit"
     );
-    assert!(sim.plane.slot(0).unwrap().status.contains(SlotStatus::OV_LATCHED));
+    assert!(sim.plane.slot(0).unwrap().status.contains(SlotStatus::TRIPPED));
     assert!(sim.saw(EventKind::PowerLimitTrip));
     assert_eq!(sim.plane.slot(0).unwrap().power_limit, 200);
 }

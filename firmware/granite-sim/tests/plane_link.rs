@@ -851,7 +851,7 @@ fn the_sample_scenario_describes_two_planes_and_injects_its_faults() {
     client.advance(10_000);
     let slot6 = client.slot_status(0x30, 6);
     assert!(slot6.contains(SlotStatus::POWER_LIMIT_TRIPPED));
-    assert!(slot6.contains(SlotStatus::OV_LATCHED));
+    assert!(slot6.contains(SlotStatus::TRIPPED));
     assert!(!slot6.contains(SlotStatus::PGD));
 
     // 90 s: the second plane loses its power.

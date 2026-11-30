@@ -158,8 +158,9 @@ needs: `drop_transactions` (NAK the next `count`), `corrupt_answer`
 `unit_unplug` / `unit_replug` (the chain cable), `unit_hot_swap_latch`
 (an overload on the unit's 48 V input: its LM5069-2 faults and retries,
 and the plane latches the unit off) with `unit_hot_swap_clear` to take
-the overload away again, `ov_latch`, `pgd_loss`, `power_limit_trip`,
-`ignore_pwr` and `load`.
+the overload away again, `slot_trip` (set the slot trip latch, the way
+the module's OV_KILL sets it; it was called `ov_latch` until
+2026-11-30), `pgd_loss`, `power_limit_trip`, `ignore_pwr` and `load`.
 The same knobs are methods on `FakePlane` (plus `set_standby`, a host
 that keeps drawing behind a dark LED), which is how the tests drive
 them.

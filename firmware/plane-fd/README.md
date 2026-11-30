@@ -28,8 +28,9 @@ hardware"); `link-fdcan` has never had a part to run on.
 
 Nothing in this crate decides anything. What the plane *does* - the
 50 ms poll cycle, discovery, the sequences and their press deadline,
-the unit hot-swap latch, the slot OV latch (LCLR held while a slot is
-off and blanked across every switch-on), the module-ID gate on slot
+the unit hot-swap latch, the slot trip latch (the 74LVC1G74 OV latch of
+the schematic: LCLR held while a slot is off and blanked across every
+switch-on), the module-ID gate on slot
 power (ADR 0002 decision 7e), the monitor kind taken from the INA's
 DEVICE_ID so an INA228 unit reads like an INA238 one, `slot_on` /
 `slot_off` as rail edges rather than command echoes - is

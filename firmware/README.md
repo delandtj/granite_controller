@@ -560,8 +560,9 @@ The model is ADR 0004; `granite-core/src/plane/` is the implementation
 and `docs/mqtt.md` is the operator's view. The short form:
 
 **Two axes per node** (`plane::model`). The *rail* is what the plane's
-slot status word says: `off`, `on`, `starting`, `fault` (OV latched,
-power limit tripped, retry limit, or the unit's hot-swap latched off),
+slot status word says: `off`, `on`, `starting`, `fault` (the slot trip
+latch, power limit tripped, retry limit, or the unit's hot-swap latched
+off),
 `absent` (no module, or no unit board), `unknown` (the plane is not
 answering). The *host* is what the plane makes of the front-panel power
 LED: `off`, `on`, `sleep` (the LED blinks), `unknown`.

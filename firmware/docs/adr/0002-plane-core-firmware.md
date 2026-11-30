@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-10-29
-**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before)
+**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before); 2026-11-30 (naming only: the slot's `ov_latched` is `tripped` everywhere a person or a client reads it - SLOT 0x20 bit 4, EVENTS kind 4, the log line "slot tripped <slot>" - because the latch has three sources and only one is an overvoltage: the module's OV_KILL, the slot monitor's ALERT (the power limit) and the PGOOD-loss trip, which is what a short on a node port sets; the wire is unchanged)
 
 Related: docs/adr/0001-48v-power-plane.md (safety rules, TLV message
 format, data flow), docs/adr/0005-chained-plane-boards.md (core + unit
@@ -172,7 +172,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
    |---|---|---|
    | enable / disable | OFF | OFF kept in RAM and in the backup registers; a CTRL record is the only way to set it. Since 2026-11-26 an `enable on` of a slot whose module ID is open, shorted or out of the ID table is refused (decision 7e) |
    | press PWR / RST | PWRD / RSTD | 50-10000 ms, one press per slot at a time, released by a timer task and again at every boot |
-   | clear OV latch | LCLR pulse 10 ms | command only; never automatic (OV is the fault that kills a node). Two exceptions since 2026-11-25, both start-up artifacts and neither a fault reset: the power-up clear of decision 7b (once per unit input start) and the switch-on blanking of decision 7c (LCLR held across every rail switch-on of an unlatched slot) |
+   | clear the slot trip latch | LCLR pulse 10 ms | command only; never automatic (OV is the fault that kills a node). Two exceptions since 2026-11-25, both start-up artifacts and neither a fault reset: the power-up clear of decision 7b (once per unit input start) and the switch-on blanking of decision 7c (LCLR held across every rail switch-on of an unlatched slot) |
    | module run off / on | DISARM, then RUNOFF; release RUNOFF, then DISARM | ordering enforced, never RUNOFF without DISARM |
    | power-cycle | OFF, wait, ON, optional PWR press if the LED stays dark | the ADR 0001 0x47 sequence, with abort |
    | unit reset | U_OFF released | lets the firmware latch of decision 7a go; answers 1 s later with what the unit did |
@@ -211,7 +211,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
      3V3 first, then the unit's own hot-swap (LM5069-2) closes, then
      the slot's. So the glitch always lands after the only clear the
      hardware does by itself. Measured: at every power-up both slots
-     read `ov_latched` with the module's VIN at 1.3 V and OV_KILL at
+     read `tripped` with the module's VIN at 1.3 V and OV_KILL at
      3.3 V statically; a commanded `clear_latch` then left the slot ON,
      VIN 48.1 V, output 19.1 V.
    - **The rule.** On every rising edge of a unit's input power-good
@@ -257,7 +257,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
      node, which is why decision 7 says "command only" - still latches
      the slot and stays latched until the controller clears it. If the
      latch is set again after the clear it is reported exactly as
-     before (SLOT 0x20 "OV latched", EVENTS kind 4).
+     before (SLOT 0x20 TRIPPED, EVENTS kind 4).
    - **What it leaves alone.** A unit the firmware unit latch holds off
      (decision 7a) gets no clear: its slots carry nothing and U_OFF is
      out on purpose. A slot that is busy with a sequence when the pulse
@@ -325,7 +325,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
      the first moments of a rail that is coming up anyway, and the
      hardware latch takes over the instant it ends. After it, an
      overvoltage latches and is reported exactly as before (SLOT 0x20
-     "OV latched", EVENTS kind 4).
+     TRIPPED, EVENTS kind 4).
    - **Reporting.** One log ring line, and only in the bad case:
      "blank ended latched \<slot\>" when the window closes with LQ still
      set, which is a real overvoltage or an OV_KILL pulse wider than the
@@ -359,7 +359,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
    - **What the bench found.** With 7c flashed, `off` then `on` on the
      B slots (7.1, 7.3) left them latched three rounds out of three: the
      latch set about 10 ms after OFF went high (`slot off 3`, then
-     `ov latched 3` in the log ring), so at the next switch-on the slot
+     `slot tripped 3` in the log ring), so at the next switch-on the slot
      was already latched and 7c, by its own rule, did nothing. A
      switched-off slot's module input sits at about 1.2 V (cause open:
      leakage from 48 V or back-feed, docs/handoff.md), so the module's
@@ -378,7 +378,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
      `off` (or any cut: retry limit, force-off escalation, stagger),
      where before only `clear_latch` and 7b cleared it. That is
      accepted: the slot is cut either way, the latch is reported when
-     it sets (SLOT 0x20 "OV latched", EVENTS kind 4, the log ring), and
+     it sets (SLOT 0x20 TRIPPED, EVENTS kind 4, the log ring), and
      the controller reads the log ring after that event. A slot that is
      latched and *not* cut stays latched as before; only an explicit
      cut, which is an operator or plane decision to take the rail away,
@@ -392,7 +392,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
    - **Reporting.** LQ still set at the end of 7c's window after a
      switch-on from off logs "blank ended latched \<slot\>" as before.
      A slot whose LQ reads set while OFF and LCLR are both high logs
-     "latched while off \<slot\>" once (a stuck latch or a broken LCLR
+     "tripped while off \<slot\>" once (a stuck latch or a broken LCLR
      path).
    - **Expander reset (CTRL 0x4D)** is still not covered, for the reason
      given in 7c.
@@ -550,7 +550,7 @@ Two things in the hardware shape the firmware more than the ADRs say:
      `slot_on` and `slot_off` (events 1 and 2) are the slot rail's own
      edge, raised once, in one place: the poll cycle that sees PGD
      move, whatever moved it - a CTRL 0x40 enable, a sequence's cut, a
-     retry limit, an OV latch or the bus itself. A control write raises
+     retry limit, a trip latch or the bus itself. A control write raises
      nothing of its own; what it did is its result in STATUS 0x16 and
      the line it writes in the log ring. Until 2026-11-29 `cmd_enable`
      echoed one of them per write as well, so a cut that worked was

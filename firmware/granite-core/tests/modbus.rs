@@ -90,7 +90,7 @@ fn node(id: NodeId, power: PowerState, host: HostState) -> NodeObs {
     obs.telemetry.energy_joules = 0x0001_0002;
     obs.telemetry.energy_boot_count = 7;
     obs.telemetry.module_class = 3;
-    obs.faults.ov_latched = power == PowerState::Off;
+    obs.faults.tripped = power == PowerState::Off;
     obs.busy = true;
     obs.ts_ms = 10;
     obs
@@ -242,7 +242,7 @@ fn a_node_block_carries_both_axes_and_the_telemetry() {
     );
     assert_eq!(
         img.word(RegKind::InputRegister, two + 10),
-        Some(node_fault_bits::OV_LATCHED | node_fault_bits::BUSY)
+        Some(node_fault_bits::TRIPPED | node_fault_bits::BUSY)
     );
     assert_eq!(
         img.word(RegKind::InputRegister, two + 11),

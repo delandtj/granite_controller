@@ -233,7 +233,7 @@ impl SlotModel {
     /// (STATUS 0x13 "any slot fault").
     pub fn in_fault(&self) -> bool {
         self.status.intersects(
-            SlotStatus::OV_LATCHED | SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::RETRYING,
+            SlotStatus::TRIPPED | SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::RETRYING,
         )
     }
 }

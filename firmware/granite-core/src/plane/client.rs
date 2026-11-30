@@ -1386,8 +1386,8 @@ impl PlaneClient {
                             u.status
                                 .contains(granite_proto::UnitStatus::HOT_SWAP_LATCHED_OFF)
                         });
-                    let found = if node.status.contains(granite_proto::SlotStatus::OV_LATCHED) {
-                        Some(SlotLatch::OvLatched)
+                    let found = if node.status.contains(granite_proto::SlotStatus::TRIPPED) {
+                        Some(SlotLatch::Tripped)
                     } else if node
                         .status
                         .contains(granite_proto::SlotStatus::POWER_LIMIT_TRIPPED)
@@ -1653,7 +1653,7 @@ impl PlaneClient {
             return;
         }
         // A rail-on verb is not done because the plane took its write:
-        // a slot whose OV latch is set answers `ok` and stays dark. The
+        // a slot whose trip latch is set answers `ok` and stays dark. The
         // job waits for the first SUMMARY newer than this moment and
         // ends on what the slot says (ADR 0004, "As built";
         // [`StageCondition::SlotUnlatched`]).

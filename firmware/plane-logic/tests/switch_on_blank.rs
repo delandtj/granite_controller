@@ -23,7 +23,7 @@ const WINDOW: u64 = SWITCH_ON_BLANK_MS as u64;
 
 /// True while the slot's OV latch is set on its simulated unit.
 fn latch_set(sim: &mut Sim, slot: u8) -> bool {
-    sim.fake_slot(slot).ov_latched
+    sim.fake_slot(slot).tripped
 }
 
 /// True while slot `slot`'s LCLR line is asserted on its expander.
@@ -105,7 +105,7 @@ fn a_switch_on_rides_out_the_modules_startup_glitch() {
     sim.advance(1_000);
     let status = sim.plane.slot(0).unwrap().status;
     assert!(status.contains(SlotStatus::ENABLED | SlotStatus::PGD));
-    assert!(!status.contains(SlotStatus::OV_LATCHED));
+    assert!(!status.contains(SlotStatus::TRIPPED));
     assert!(sim.fake_slot(0).pgd, "the rail is up");
     assert!(!latch_set(&mut sim, 1), "the other half was not touched");
 
@@ -146,9 +146,9 @@ fn a_glitch_wider_than_the_window_latches_and_says_so() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
-    assert!(sim.saw(EventKind::OvLatched));
+    assert!(sim.saw(EventKind::Tripped));
     assert!(!sim.fake_slot(0).pgd, "the latch keeps the slot cut");
 }
 
@@ -159,14 +159,14 @@ fn a_slot_that_is_already_latched_is_not_blanked_and_not_cleared() {
     // never taken away (see `a_latch_set_while_on_is_cleared_by_the_cut`
     // in tests/clear_while_off.rs for the other half).
     let mut sim = with_glitch(50);
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(200);
     assert!(
         sim.plane
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
 
     // The `on` goes through and reports exactly as it always did.
@@ -186,7 +186,7 @@ fn a_slot_that_is_already_latched_is_not_blanked_and_not_cleared() {
     assert!(!lclr_asserted(&mut sim, 0));
     assert!(!sim.fake_slot(0).pgd, "the latch still cuts the slot");
     let status = sim.plane.slot(0).unwrap().status;
-    assert!(status.contains(SlotStatus::ENABLED | SlotStatus::OV_LATCHED));
+    assert!(status.contains(SlotStatus::ENABLED | SlotStatus::TRIPPED));
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn a_real_overvoltage_after_the_window_latches_as_it_always_did() {
     sim.advance(WINDOW + 500);
     assert!(!latch_set(&mut sim, 0) && sim.fake_slot(0).pgd);
 
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(2_000);
     assert!(latch_set(&mut sim, 0), "the blanking is not a fault reset");
     assert!(
@@ -324,9 +324,9 @@ fn a_real_overvoltage_after_the_window_latches_as_it_always_did() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
-    assert!(sim.saw(EventKind::OvLatched));
+    assert!(sim.saw(EventKind::Tripped));
     assert!(!sim.fake_slot(0).pgd);
 }
 
@@ -342,7 +342,7 @@ fn the_commanded_clear_keeps_its_own_pulse_and_neither_cuts_the_other() {
     // (sequencer::LCLR_PULSE_MS) is over long before the window is, and
     // the line stays up for the window's sake. The steps are 10 ms so
     // the two deadlines do not land on the same tick.
-    sim.ctrl(9, &[Command::ClearOvLatch { slot: 0 }]);
+    sim.ctrl(9, &[Command::ClearLatch { slot: 0 }]);
     sim.step(10);
     assert_eq!(sim.result(9), Some(ResultCode::Accepted));
     sim.step(10);
@@ -362,10 +362,10 @@ fn the_commanded_clear_keeps_its_own_pulse_and_neither_cuts_the_other() {
     // A clear on a settled slot is the ADR's short pulse again, with no
     // window anywhere near it.
     sim.advance(1_000);
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(200);
     assert_eq!(
-        sim.ctrl_now(10, &[Command::ClearOvLatch { slot: 0 }]),
+        sim.ctrl_now(10, &[Command::ClearLatch { slot: 0 }]),
         ResultCode::Accepted
     );
     assert!(lclr_asserted(&mut sim, 0));

@@ -32,7 +32,7 @@ pub enum PowerState {
     On,
     /// Enabled and waiting for PGD.
     Starting,
-    /// OV latched, power limit tripped, retry limit reached, or the
+    /// Tripped, power limit tripped, retry limit reached, or the
     /// unit's own hot-swap latched off.
     Fault,
     /// No module in the slot, or no unit board on that half of the
@@ -301,7 +301,7 @@ impl Node {
             || self.retry_limit
             || self
                 .status
-                .intersects(SlotStatus::OV_LATCHED | SlotStatus::POWER_LIMIT_TRIPPED)
+                .intersects(SlotStatus::TRIPPED | SlotStatus::POWER_LIMIT_TRIPPED)
         {
             PowerState::Fault
         } else if !self.status.contains(SlotStatus::ENABLED) {

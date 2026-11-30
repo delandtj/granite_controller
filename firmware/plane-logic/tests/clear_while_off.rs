@@ -26,7 +26,7 @@ const WINDOW: u64 = SWITCH_ON_BLANK_MS as u64;
 
 /// True while the slot's OV latch is set on its simulated unit.
 fn latch_set(sim: &mut Sim, slot: u8) -> bool {
-    sim.fake_slot(slot).ov_latched
+    sim.fake_slot(slot).tripped
 }
 
 fn asserted(sim: &mut Sim, slot: u8, line: Out) -> bool {
@@ -107,9 +107,9 @@ fn a_cut_holds_lclr_and_the_slot_comes_back_on_unlatched() {
         "the held clear kept the latch from setting"
     );
     assert!(lclr_asserted(&mut sim, 0), "and is still held");
-    assert!(!logged(&sim, "ov latched 0"));
-    assert!(!logged(&sim, "latched while off 0"));
-    assert!(!sim.saw(EventKind::OvLatched));
+    assert!(!logged(&sim, "slot tripped 0"));
+    assert!(!logged(&sim, "tripped while off 0"));
+    assert!(!sim.saw(EventKind::Tripped));
 
     // The switch-on is then the ordinary 7c case: the window takes over
     // and the line comes down with it.
@@ -130,7 +130,7 @@ fn a_cut_holds_lclr_and_the_slot_comes_back_on_unlatched() {
     sim.advance(1_000);
     let status = sim.plane.slot(0).unwrap().status;
     assert!(status.contains(SlotStatus::ENABLED | SlotStatus::PGD));
-    assert!(!status.contains(SlotStatus::OV_LATCHED));
+    assert!(!status.contains(SlotStatus::TRIPPED));
     assert!(sim.fake_slot(0).pgd, "the rail is up and stayed up");
 }
 
@@ -160,7 +160,7 @@ fn off_then_on_three_rounds_running_comes_back_on_every_time() {
                 .slot(0)
                 .unwrap()
                 .status
-                .contains(SlotStatus::OV_LATCHED),
+                .contains(SlotStatus::TRIPPED),
             "round {round}: and the status agrees"
         );
     }
@@ -171,7 +171,7 @@ fn a_real_overvoltage_while_the_slot_is_on_still_latches_and_is_reported() {
     let mut sim = bench_unit(10, 50);
     assert!(!lclr_asserted(&mut sim, 0), "nothing holds the line");
 
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(2_000);
     assert!(latch_set(&mut sim, 0), "the hold is not a fault reset");
     assert!(
@@ -179,16 +179,16 @@ fn a_real_overvoltage_while_the_slot_is_on_still_latches_and_is_reported() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
-    assert!(sim.saw(EventKind::OvLatched));
-    assert!(logged(&sim, "ov latched 0"));
+    assert!(sim.saw(EventKind::Tripped));
+    assert!(logged(&sim, "slot tripped 0"));
     assert!(!sim.fake_slot(0).pgd, "the latch cuts the slot");
     assert!(
         !lclr_asserted(&mut sim, 0),
         "a slot that is latched and not cut keeps its latch"
     );
-    assert!(!logged(&sim, "latched while off 0"), "OFF is low");
+    assert!(!logged(&sim, "tripped while off 0"), "OFF is low");
 }
 
 #[test]
@@ -197,9 +197,9 @@ fn a_latch_set_while_on_is_cleared_by_the_cut() {
     // LCLR, so the latch it finds set goes with it. The latch was
     // reported when it set, which is what the controller acts on.
     let mut sim = bench_unit(0, 50);
-    sim.fake_slot(0).ov_latched = true;
+    sim.fake_slot(0).tripped = true;
     sim.advance(500);
-    assert!(sim.saw(EventKind::OvLatched));
+    assert!(sim.saw(EventKind::Tripped));
     assert!(latch_set(&mut sim, 0));
 
     assert_eq!(
@@ -214,7 +214,7 @@ fn a_latch_set_while_on_is_cleared_by_the_cut() {
             .slot(0)
             .unwrap()
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
     );
 
     // And the switch-on after it is an ordinary blanked one.
@@ -239,7 +239,7 @@ fn a_commanded_clear_during_a_cut_does_not_release_the_hold() {
 
     // The clear runs its own short pulse to its end and reports as it
     // always did; the line stays up because the cut still wants it.
-    sim.ctrl(6, &[Command::ClearOvLatch { slot: 0 }]);
+    sim.ctrl(6, &[Command::ClearLatch { slot: 0 }]);
     sim.step(10);
     assert_eq!(sim.result(6), Some(ResultCode::Accepted));
     sim.step(10);
@@ -281,15 +281,15 @@ fn a_latch_that_reads_set_while_off_is_said_once() {
 
     assert!(off_asserted(&mut sim, 0) && lclr_asserted(&mut sim, 0));
     assert!(latch_set(&mut sim, 0), "the pull wins while it lasts");
-    assert!(logged(&sim, "latched while off 0"));
+    assert!(logged(&sim, "tripped while off 0"));
     let said = sim
         .plane
         .log()
         .iter()
-        .filter(|line| line.text() == b"latched while off 0")
+        .filter(|line| line.text() == b"tripped while off 0")
         .count();
     assert_eq!(said, 1, "and says it once");
-    assert!(!logged(&sim, "latched while off 1"), "not the other half");
+    assert!(!logged(&sim, "tripped while off 1"), "not the other half");
 }
 
 #[test]

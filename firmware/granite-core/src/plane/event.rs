@@ -226,7 +226,7 @@ pub const fn kind_name(kind: EventKind) -> &'static str {
         EventKind::SlotOn => "slot_on",
         EventKind::SlotOff => "slot_off",
         EventKind::PgdLost => "pgd_lost",
-        EventKind::OvLatched => "ov_latched",
+        EventKind::Tripped => "tripped",
         EventKind::PowerLimitTrip => "power_limit_trip",
         EventKind::RetryLimitReached => "retry_limit_reached",
         EventKind::LedChanged => "led_changed",

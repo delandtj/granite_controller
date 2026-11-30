@@ -17,7 +17,7 @@
 //! | press | 0x45 / 0x46 press PWR / RST |
 //! | on_all | 0x4B stagger on over the rails that are down, then 0x50 node on per slot |
 //! | power_on / power_off | 0x40 enable |
-//! | clear_latch | 0x41 clear the OV latch |
+//! | clear_latch | 0x41 clear the slot trip latch |
 //! | unit_reset | 0x4A unit hot-swap reset |
 //! | plane_reboot | 0x4C reboot |
 //!
@@ -165,7 +165,7 @@ pub enum StageCondition {
     /// (ADR 0004, "As built").
     ///
     /// A plane answers `ok` to a 0x40 enable that reached the expander,
-    /// and a slot whose OV latch is set then stays dark with the verb
+    /// and a slot whose trip latch is set then stays dark with the verb
     /// reporting `done`. So after the rail-on stage of `on`,
     /// `power_on`, `cycle` and `clear_latch` the client looks at the
     /// first SUMMARY newer than the stage: a latch ends the job
@@ -333,15 +333,18 @@ pub const LATCH_TEXT: &str = "slot latched";
 /// ([`FinishedJob::latched`]).
 ///
 /// All three are latches the controller may not clear on its own: the
-/// slot's OV latch and the power-limit trip are cleared by `clear_latch`
+/// slot's trip latch and the power-limit trip are cleared by `clear_latch`
 /// (ADR 0002 decision 7), and the unit's hot-swap latch by `unit_reset`
 /// (ADR 0005 decision 3). The verb therefore ends `failed` and says
 /// which one it was, instead of reporting `done` on a dark node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlotLatch {
-    /// The slot's OV latch is set (`SlotStatus::OV_LATCHED`).
-    OvLatched,
+    /// The slot's trip latch is set (`SlotStatus::TRIPPED`): an
+    /// overvoltage, the power limit or a PGOOD loss (a short or an
+    /// overload on the node port) cut the rail. The plane cannot tell
+    /// the three apart; a power limit also sets the bit below.
+    Tripped,
     /// The plane's power limit tripped on this slot
     /// (`SlotStatus::POWER_LIMIT_TRIPPED`).
     PowerLimitTripped,
@@ -354,7 +357,7 @@ impl SlotLatch {
     /// Lowercase wire name, which is the status bit's own name.
     pub const fn as_str(self) -> &'static str {
         match self {
-            SlotLatch::OvLatched => "ov_latched",
+            SlotLatch::Tripped => "tripped",
             SlotLatch::PowerLimitTripped => "power_limit_tripped",
             SlotLatch::UnitLatchedOff => "unit_latched_off",
         }
@@ -938,7 +941,7 @@ impl NodeCommand {
             }
             NodeCommand::PowerOn { .. } => Ctrl::Enable { slot, on: true },
             NodeCommand::PowerOff { .. } => Ctrl::Enable { slot, on: false },
-            NodeCommand::ClearLatch { .. } => Ctrl::ClearOvLatch { slot },
+            NodeCommand::ClearLatch { .. } => Ctrl::ClearLatch { slot },
             // `on_all` staggers; `off` and `force_off` carry the cut
             // stage and both are built above.
             NodeCommand::OnAll { .. } | NodeCommand::Off { .. } | NodeCommand::ForceOff { .. } => {

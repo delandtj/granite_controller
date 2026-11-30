@@ -488,7 +488,7 @@ impl Plane {
         }
         if self.slots[slot as usize]
             .status
-            .contains(SlotStatus::OV_LATCHED)
+            .contains(SlotStatus::TRIPPED)
         {
             return;
         }
@@ -602,7 +602,7 @@ impl Plane {
             self.release_lclr(dev, slot);
             if self.slots[slot as usize]
                 .status
-                .contains(SlotStatus::OV_LATCHED)
+                .contains(SlotStatus::TRIPPED)
             {
                 self.note(level::WARN, "blank ended latched", Some(slot as u32));
             }
@@ -953,9 +953,9 @@ impl Plane {
         ResultCode::Ok
     }
 
-    /// CTRL 0x41 clear the OV latch: a pulse, so it answers Accepted and
-    /// ends on the next tick.
-    pub(crate) fn cmd_clear_ov<D: Devices>(
+    /// CTRL 0x41 clear the slot's trip latch: a pulse, so it answers
+    /// Accepted and ends on the next tick.
+    pub(crate) fn cmd_clear_latch<D: Devices>(
         &mut self,
         dev: &mut D,
         slot: u8,

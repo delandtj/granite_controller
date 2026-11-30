@@ -168,8 +168,15 @@ bitflags! {
         const PGD = 2;
         /// The module reports PGOOD.
         const MODULE_PGOOD = 3;
-        /// Overvoltage latch is set.
-        const OV_LATCHED = 4;
+        /// The slot's trip latch is set, so the rail is cut until a
+        /// `clear_latch`. Three open-drain sources set it
+        /// (power/pp-48-fd/tools/sch/blocks/unit.py): the module's
+        /// OV_KILL (a real overvoltage), the slot monitor's ALERT (the
+        /// power limit, which also sets POWER_LIMIT_TRIPPED) and the
+        /// PGOOD-loss trip (the module dropped PGOOD while the slot was
+        /// armed: a short or an overload on the node port, or a dead
+        /// module). The plane cannot tell OV_KILL from PGOOD loss.
+        const TRIPPED = 4;
         /// The power limit tripped.
         const POWER_LIMIT_TRIPPED = 5;
         /// The hot-swap is retrying.

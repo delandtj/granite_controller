@@ -22,7 +22,7 @@
 //! slots come up latched with the module's VIN at a volt or so.
 //!
 //! Measured on the first unit-fd with modules (2026-11-25): at every
-//! power-up both slots read `ov_latched` with the module's VIN at 1.3 V
+//! power-up both slots read `tripped` with the module's VIN at 1.3 V
 //! and OV_KILL sitting at 3.3 V statically; a commanded `clear_latch`
 //! then left the slot ON with VIN 48.1 V and the output at 19.1 V.
 //!
