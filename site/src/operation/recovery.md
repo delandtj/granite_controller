@@ -323,6 +323,25 @@ last apart:
   like the first case to the plane, so nothing in the report tells them
   apart: the module's output voltage, measured at the port, does.
 
+A healthy module does not overvolt; the kill output is there so that a
+dying one does not take the motherboard with it. The ways it happens:
+
+- **The converter fails.** The module steps 48 V down to 19 V. If its
+  top switch fails short, or a resistor of its feedback divider opens
+  (a cracked part is enough), the output climbs towards the 48 V input.
+  The module's comparator pulls its kill output and the slot is cut in
+  microseconds, before the host sees 48 V.
+- **Something feeds the port from the other side.** A motherboard that
+  is also powered from elsewhere - a second supply, a USB-C charger on
+  the bench - can push a higher voltage back into the 19 V.
+- **A load that drops away at once** makes any converter overshoot a
+  little. A sound one stays well under the threshold; one that trips on
+  it is already failing.
+
+A slot that trips with no short, no overload and no `power_limit` in
+sight is therefore a reason to measure that module's output at the
+port, or to swap the module, before switching the node on again.
+
 Recovery is the same for all three: find the cause, then `clear_latch`
 on the node and `on`. A fault that is still there trips the slot again
 within about 100 ms of the switch-on and is reported again. The
