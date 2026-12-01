@@ -515,6 +515,17 @@ fn routes_match_the_table() {
         api::route_of("/api/v1/security/tokens/deploy"),
         Some(Route::Token(String::from("deploy")))
     );
+    // The switch read routes (ADR 0006 component 23).
+    assert_eq!(
+        api::route_of("/api/v1/switch/ports"),
+        Some(Route::SwitchPorts)
+    );
+    assert_eq!(
+        api::route_of("/api/v1/switch/hosts"),
+        Some(Route::SwitchHosts)
+    );
+    assert_eq!(api::route_of("/api/v1/switch"), None);
+    assert_eq!(api::route_of("/api/v1/switch/nope"), None);
     assert_eq!(api::route_of("/api/v1/log/tail"), Some(Route::LogTail));
     // The coredump download (ADR 0001 component 27): a known route, and
     // one no unauthenticated request may have.
@@ -590,6 +601,8 @@ fn only_identity_recovery_login_and_assets_are_public() {
         "/api/v1/security/cert",
         "/api/v1/security/modbus-allowlist",
         "/api/v1/security/mqtt-credentials",
+        "/api/v1/switch/ports",
+        "/api/v1/switch/hosts",
         "/api/v1/log/tail",
     ] {
         assert_eq!(access_of_path(path), Access::Authed, "{path}");
@@ -1671,6 +1684,289 @@ fn the_crash_record_is_served_acknowledged_and_cleared() {
     assert_eq!(r.status, 401);
     let r = rig.go(
         ApiRequest::new(Method::Get, "/api/v1/crash/ack").with_auth(Auth::Session(session)),
+    );
+    assert_eq!(r.status, 405);
+}
+
+// ---------------------------------------------------------------------
+// Client-chosen API tokens
+// ---------------------------------------------------------------------
+
+/// A value a provisioning script would install on every controller of a
+/// fleet: 47 characters out of the allowed alphabet.
+const FLEET_TOKEN: &str = "granite-fleet-token-0123456789_abcdefghijklmnop";
+
+#[test]
+fn a_client_may_install_its_own_token_value() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+
+    // POST with a value stores it and never echoes it back.
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(format!(r#"{{"name":"fleet","token":"{FLEET_TOKEN}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    let v = body_json(&r);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["name"], "fleet");
+    assert!(v["token"].is_null(), "the value is the client's already");
+    assert!(!body_text(&r).contains(FLEET_TOKEN));
+    assert_eq!(
+        rig.platform.security_events(),
+        vec!["password_set", "login", "token_installed"]
+    );
+    assert!(
+        rig.platform.events.iter().all(|e| !matches!(
+            e,
+            EventKind::Security { detail: Some(d), .. } if d.contains(FLEET_TOKEN)
+        )),
+        "the value is never logged"
+    );
+    assert!(
+        rig.store
+            .secrets
+            .api_tokens
+            .iter()
+            .all(|t| t.hash != FLEET_TOKEN),
+        "stored hashed, like a generated one"
+    );
+
+    // And it authenticates.
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/state")
+            .with_auth(Auth::Bearer(String::from(FLEET_TOKEN))),
+    );
+    assert_eq!(r.status, 200);
+
+    // The name is still taken.
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(format!(r#"{{"name":"fleet","token":"{FLEET_TOKEN}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 409, "{}", body_text(&r));
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+            .with_auth(Auth::Session(session))
+            .with_body(br#"{"name":"fleet"}"#),
+    );
+    assert_eq!(r.status, 409, "a duplicate name is 409 either way");
+}
+
+#[test]
+fn a_bad_token_value_is_refused() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+
+    for body in [
+        r#"{"name":"fleet","token":"too-short"}"#,
+        r#"{"name":"fleet","token":"has spaces in it and is long enough"}"#,
+        r#"{"name":"fleet","token":"has:colons:and:is:long:enough:to:pass"}"#,
+        r#"{"name":"fleet","token":""}"#,
+    ] {
+        let r = rig.go(
+            ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+                .with_auth(Auth::Session(session.clone()))
+                .with_body(body.as_bytes()),
+        );
+        assert_eq!(r.status, 400, "{body}");
+        assert!(body_json(&r)["error"].as_str().unwrap().contains("token"));
+    }
+    // Over the cap.
+    let long = "a".repeat(api::CLIENT_TOKEN_MAX + 1);
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(format!(r#"{{"name":"fleet","token":"{long}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 400);
+    assert!(rig.store.secrets.api_tokens.is_empty(), "nothing stored");
+
+    // Exactly the floor passes.
+    let least = "b".repeat(api::CLIENT_TOKEN_MIN);
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens")
+            .with_auth(Auth::Session(session))
+            .with_body(format!(r#"{{"name":"fleet","token":"{least}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    assert_eq!(rig.store.secrets.api_tokens.len(), 1);
+}
+
+#[test]
+fn putting_a_token_creates_it_and_replacing_it_invalidates_the_old_value() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+
+    // PUT on a name nobody used: created.
+    let r = rig.go(
+        ApiRequest::new(Method::Put, "/api/v1/security/tokens/fleet")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(format!(r#"{{"token":"{FLEET_TOKEN}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    let v = body_json(&r);
+    assert_eq!(v["name"], "fleet");
+    assert_eq!(v["replaced"], false);
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/state")
+            .with_auth(Auth::Bearer(String::from(FLEET_TOKEN))),
+    );
+    assert_eq!(r.status, 200);
+
+    // PUT again with another value: rotation, one token under that name.
+    let next = String::from(FLEET_TOKEN) + "-rotated";
+    let r = rig.go(
+        ApiRequest::new(Method::Put, "/api/v1/security/tokens/fleet")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(format!(r#"{{"token":"{next}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    assert_eq!(body_json(&r)["replaced"], true);
+    assert_eq!(rig.store.secrets.api_tokens.len(), 1);
+    assert_eq!(
+        rig.platform.security_events(),
+        vec!["password_set", "login", "token_installed", "token_replaced"]
+    );
+
+    let r = rig
+        .go(ApiRequest::new(Method::Get, "/api/v1/state").with_auth(Auth::Bearer(next.clone())));
+    assert_eq!(r.status, 200, "the new value works");
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/state")
+            .with_auth(Auth::Bearer(String::from(FLEET_TOKEN))),
+    );
+    assert_eq!(r.status, 401, "the old one does not");
+
+    // A bad value changes nothing.
+    let r = rig.go(
+        ApiRequest::new(Method::Put, "/api/v1/security/tokens/fleet")
+            .with_auth(Auth::Session(session.clone()))
+            .with_body(br#"{"token":"nope"}"#),
+    );
+    assert_eq!(r.status, 400);
+    let r = rig.go(ApiRequest::new(Method::Get, "/api/v1/state").with_auth(Auth::Bearer(next)));
+    assert_eq!(r.status, 200, "still the value from before the refusal");
+
+    // Unauthenticated, and a method the route does not have.
+    let r = rig.go(
+        ApiRequest::new(Method::Put, "/api/v1/security/tokens/fleet")
+            .with_body(format!(r#"{{"token":"{FLEET_TOKEN}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 401);
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/security/tokens/fleet")
+            .with_auth(Auth::Session(session))
+            .with_body(format!(r#"{{"token":"{FLEET_TOKEN}"}}"#).as_bytes()),
+    );
+    assert_eq!(r.status, 405);
+}
+
+// ---------------------------------------------------------------------
+// The switch read routes (ADR 0006 component 23)
+// ---------------------------------------------------------------------
+
+/// A switch summary built the way the state payload carries it. Written
+/// through the deserialiser so a field added to `SwitchObs` later does
+/// not break this test.
+fn switch_obs(reachable: bool, port: u8, node: u8, mac: &str) -> granite_core::switch::SwitchObs {
+    serde_json::from_value(serde_json::json!({
+        "reachable": reachable,
+        "fw": "V200.1.8",
+        "mac": "1C:2A:A3:24:26:7E",
+        "managed": true,
+        "ports": [{
+            "port": port,
+            "enabled": true,
+            "link": true,
+            "speed": "2.5G",
+            "vlan_mode": "access",
+            "vlan": 100,
+            "node": node,
+            "macs": [mac],
+        }],
+    }))
+    .expect("a switch summary")
+}
+
+#[test]
+fn the_switch_routes_report_the_ports_and_the_learned_macs() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+
+    // No switch configured: both routes answer, with nothing in them.
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/switch/ports")
+            .with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    let v = body_json(&r);
+    assert_eq!(v["ok"], true);
+    assert!(v["switches"].as_array().unwrap().is_empty());
+    assert!(v["ports"].as_array().unwrap().is_empty());
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/switch/hosts")
+            .with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(r.status, 200);
+    assert!(body_json(&r)["hosts"].as_array().unwrap().is_empty());
+
+    // Two switches, one of them away.
+    rig.observed.switch = Some(switch_obs(true, 1, 1, "3C:EC:EF:01:02:03"));
+    rig.observed.switch2 = Some(switch_obs(false, 2, 9, "3C:EC:EF:04:05:06"));
+
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/switch/ports")
+            .with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    let v = body_json(&r);
+    assert_eq!(
+        v["switches"][0],
+        serde_json::json!({"switch": 1, "reachable": true})
+    );
+    assert_eq!(
+        v["switches"][1],
+        serde_json::json!({"switch": 2, "reachable": false})
+    );
+    let ports = v["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 2);
+    assert_eq!(ports[0]["switch"], 1);
+    assert_eq!(ports[0]["port"], 1);
+    assert_eq!(ports[0]["enabled"], true);
+    assert_eq!(ports[0]["link"], true);
+    assert_eq!(ports[0]["speed"], "2.5G");
+    assert_eq!(ports[0]["vlan_mode"], "access");
+    assert_eq!(ports[0]["vlan"], 100);
+    assert_eq!(ports[0]["node"], 1);
+    assert_eq!(ports[1]["switch"], 2);
+    assert_eq!(ports[1]["node"], 9);
+    assert!(
+        ports[0].get("macs").is_none(),
+        "the MACs are the hosts route's"
+    );
+
+    let r = rig.go(
+        ApiRequest::new(Method::Get, "/api/v1/switch/hosts")
+            .with_auth(Auth::Session(session.clone())),
+    );
+    assert_eq!(r.status, 200);
+    let hosts = body_json(&r)["hosts"].as_array().unwrap().clone();
+    assert_eq!(hosts.len(), 2, "one entry per learned MAC");
+    assert_eq!(
+        hosts[0],
+        serde_json::json!({"switch":1,"port":1,"mac":"3C:EC:EF:01:02:03","vlan":100,"node":1})
+    );
+    assert_eq!(hosts[1]["switch"], 2);
+    assert_eq!(hosts[1]["mac"], "3C:EC:EF:04:05:06");
+
+    // Authenticated like the rest, and read-only.
+    let r = rig.go(ApiRequest::new(Method::Get, "/api/v1/switch/ports"));
+    assert_eq!(r.status, 401);
+    let r = rig.go(
+        ApiRequest::new(Method::Post, "/api/v1/switch/hosts").with_auth(Auth::Session(session)),
     );
     assert_eq!(r.status, 405);
 }

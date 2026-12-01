@@ -58,6 +58,12 @@ pub const SESSION_BYTES: usize = 32;
 /// Random bytes in an API token.
 pub const TOKEN_BYTES: usize = 32;
 
+/// Shortest client-chosen API token value, in characters.
+pub const CLIENT_TOKEN_MIN: usize = 32;
+
+/// Longest client-chosen API token value, in characters.
+pub const CLIENT_TOKEN_MAX: usize = 128;
+
 /// PBKDF2-HMAC-SHA256 iterations for the admin password (ADR: 20k).
 pub const PBKDF2_ITERS: u32 = 20_000;
 
@@ -1102,7 +1108,7 @@ pub enum Route {
     Password,
     /// `GET`/`POST /api/v1/security/tokens`.
     Tokens,
-    /// `DELETE /api/v1/security/tokens/<name>`.
+    /// `PUT`/`DELETE /api/v1/security/tokens/<name>`.
     Token(String),
     /// `PUT /api/v1/security/fleet-key`.
     FleetKey,
@@ -1112,6 +1118,12 @@ pub enum Route {
     ModbusAllowlist,
     /// `PUT /api/v1/security/mqtt-credentials`.
     MqttCredentials,
+    /// `GET /api/v1/switch/ports`: the block switches and their ports
+    /// (ADR 0006 component 23).
+    SwitchPorts,
+    /// `GET /api/v1/switch/hosts`: one entry per MAC the switches have
+    /// learned (ADR 0006 component 23).
+    SwitchHosts,
     /// `GET /api/v1/log/tail`.
     LogTail,
     /// `GET /api/v1/coredump`: the raw `coredump` partition (ADR 0001
@@ -1216,6 +1228,8 @@ pub fn route_of(path: &str) -> Option<Route> {
         ["security", "cert"] => Route::Cert,
         ["security", "modbus-allowlist"] => Route::ModbusAllowlist,
         ["security", "mqtt-credentials"] => Route::MqttCredentials,
+        ["switch", "ports"] => Route::SwitchPorts,
+        ["switch", "hosts"] => Route::SwitchHosts,
         ["log", "tail"] => Route::LogTail,
         ["coredump"] => Route::Coredump,
         ["crash"] => Route::Crash,
@@ -1368,6 +1382,7 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
         (Route::Password, Post) => set_password(req, ctx),
         (Route::Tokens, Get | Head) => list_tokens(ctx),
         (Route::Tokens, Post) => create_token(req, ctx),
+        (Route::Token(name), Put) => put_token(name, req, ctx),
         (Route::Token(name), Delete) => delete_token(name, ctx),
         (Route::FleetKey, Put | Post) => set_fleet_key(req, ctx),
         (Route::Cert, Put | Post) => set_cert(req, ctx),
@@ -1379,6 +1394,8 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
         }
         (Route::ModbusAllowlist, Put | Post) => set_modbus_allowlist(req, ctx),
         (Route::MqttCredentials, Put | Post) => set_mqtt_credentials(req, ctx),
+        (Route::SwitchPorts, Get | Head) => switch_ports(ctx),
+        (Route::SwitchHosts, Get | Head) => switch_hosts(ctx),
         (Route::LogTail, Get | Head) => log_tail(req, ctx),
         // The firmware intercepts this route before the table is
         // reached and streams the partition out of flash (ADR 0001
@@ -2174,8 +2191,29 @@ fn list_tokens(ctx: &mut ApiCtx<'_>) -> ApiResponse {
     ApiResponse::ok(json!({"ok": true, "tokens": tokens}))
 }
 
+/// A client-chosen token value is checked before it is hashed: long
+/// enough to be a secret on its own, and plain enough to survive a
+/// header, a shell and a provisioning script.
+fn check_client_token(token: &str) -> Result<(), &'static str> {
+    if token.len() < CLIENT_TOKEN_MIN || token.len() > CLIENT_TOKEN_MAX {
+        return Err("token must be 32 to 128 characters");
+    }
+    if !token
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("token may only hold letters, digits, '-' and '_'");
+    }
+    Ok(())
+}
+
 /// `POST /api/v1/security/tokens`: returns the token once, stores it
 /// hashed.
+///
+/// With a `token` in the body the client supplies the value instead (a
+/// fleet installing one secret on every controller, ADR 0006 component
+/// 23): it is hashed exactly like a generated one and the reply never
+/// echoes it.
 fn create_token(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
     let body = match req.json() {
         Ok(v) => v,
@@ -2190,6 +2228,15 @@ fn create_token(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
     if name.is_empty() {
         return ApiResponse::error(400, "name is required");
     }
+    let given = body.get("token").map(|v| match v.as_str() {
+        Some(s) => String::from(s),
+        None => String::new(),
+    });
+    if let Some(token) = &given
+        && let Err(e) = check_client_token(token)
+    {
+        return ApiResponse::error(400, e);
+    }
     let mut secrets = ctx.store.load_secrets();
     if secrets.api_tokens.iter().any(|t| t.name == name) {
         return ApiResponse::error(409, "a token with that name exists");
@@ -2197,9 +2244,14 @@ fn create_token(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
     let Some(salt) = unhex(&secrets.admin_salt) else {
         return ApiResponse::error(500, "no device salt; set the admin password first");
     };
-    let mut raw = [0u8; TOKEN_BYTES];
-    ctx.rng.fill(&mut raw);
-    let token = hex(&raw);
+    let token = match &given {
+        Some(t) => t.clone(),
+        None => {
+            let mut raw = [0u8; TOKEN_BYTES];
+            ctx.rng.fill(&mut raw);
+            hex(&raw)
+        }
+    };
     secrets.api_tokens.push(ApiToken {
         name: name.clone(),
         hash: token_hash(token.as_bytes(), &salt),
@@ -2209,11 +2261,74 @@ fn create_token(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
         return ApiResponse::error(500, e);
     }
     ctx.platform.event(EventKind::Security {
-        what: String::from("token_created"),
+        what: String::from(if given.is_some() {
+            "token_installed"
+        } else {
+            "token_created"
+        }),
         detail: Some(name.clone()),
         peer: Some(req.peer.clone()),
     });
+    if given.is_some() {
+        // The client already has the value; it is never echoed.
+        return ApiResponse::ok(json!({"ok": true, "name": name}));
+    }
     ApiResponse::ok(json!({"ok": true, "name": name, "token": token}))
+}
+
+/// `PUT /api/v1/security/tokens/<name>`, body `{"token":".."}`: install
+/// that value under that name, whether or not the name exists.
+///
+/// Idempotent on purpose: a provisioning script runs it on every
+/// controller of a fleet, and runs it again to rotate the secret. The
+/// old value stops working the moment the new one is stored.
+fn put_token(name: &str, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
+    let body = match req.json() {
+        Ok(v) => v,
+        Err(e) => return ApiResponse::error(400, e),
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return ApiResponse::error(400, "name is required");
+    }
+    let token = body.get("token").and_then(Value::as_str).unwrap_or("");
+    if let Err(e) = check_client_token(token) {
+        return ApiResponse::error(400, e);
+    }
+    let mut secrets = ctx.store.load_secrets();
+    let Some(salt) = unhex(&secrets.admin_salt) else {
+        return ApiResponse::error(500, "no device salt; set the admin password first");
+    };
+    let hash = token_hash(token.as_bytes(), &salt);
+    let created_s = u64::from(ctx.platform.uptime_s());
+    let replaced = match secrets.api_tokens.iter_mut().find(|t| t.name == name) {
+        Some(existing) => {
+            existing.hash = hash;
+            existing.created_s = created_s;
+            true
+        }
+        None => {
+            secrets.api_tokens.push(ApiToken {
+                name: String::from(name),
+                hash,
+                created_s,
+            });
+            false
+        }
+    };
+    if let Err(e) = ctx.store.save_secrets(&secrets) {
+        return ApiResponse::error(500, e);
+    }
+    ctx.platform.event(EventKind::Security {
+        what: String::from(if replaced {
+            "token_replaced"
+        } else {
+            "token_installed"
+        }),
+        detail: Some(String::from(name)),
+        peer: Some(req.peer.clone()),
+    });
+    ApiResponse::ok(json!({"ok": true, "name": name, "replaced": replaced}))
 }
 
 /// `DELETE /api/v1/security/tokens/<name>`.
@@ -2434,6 +2549,66 @@ fn secrets_cert_missing(ctx: &mut ApiCtx<'_>) -> bool {
         .mqtt_client_cert_pem
         .trim()
         .is_empty()
+}
+
+/// `GET /api/v1/switch/ports`: both block switches and their ports, in
+/// one flat array (ADR 0006 component 23).
+///
+/// The same data as `switch` and `switch2` in the state payload, in the
+/// shape a client that only wants ports asks for: a switch that is not
+/// configured contributes nothing, so a controller without a switch
+/// answers 200 with two empty arrays. Read-only; the switch is the
+/// controller's to write.
+fn switch_ports(ctx: &ApiCtx<'_>) -> ApiResponse {
+    let mut switches: Vec<Value> = Vec::new();
+    let mut ports: Vec<Value> = Vec::new();
+    for which in crate::config::SwitchId::ALL {
+        let Some(obs) = ctx.observed.switch_of(which) else {
+            continue;
+        };
+        switches.push(json!({"switch": which.num(), "reachable": obs.reachable}));
+        for port in &obs.ports {
+            ports.push(json!({
+                "switch": which.num(),
+                "port": port.port,
+                "enabled": port.enabled,
+                "link": port.link,
+                "speed": port.speed,
+                "vlan_mode": port.vlan_mode,
+                "vlan": port.vlan,
+                "node": port.node,
+            }));
+        }
+    }
+    ApiResponse::ok(json!({"ok": true, "switches": switches, "ports": ports}))
+}
+
+/// `GET /api/v1/switch/hosts`: one entry per MAC the switches have
+/// learned, with the port it sits on (ADR 0006 component 23).
+///
+/// `vlan` is the port's VLAN (its access VLAN, or the native VLAN of a
+/// trunk), which is the VLAN the host is on. A MAC shows up only after
+/// the host has sent a frame and the controller's next MAC walk has
+/// run.
+fn switch_hosts(ctx: &ApiCtx<'_>) -> ApiResponse {
+    let mut hosts: Vec<Value> = Vec::new();
+    for which in crate::config::SwitchId::ALL {
+        let Some(obs) = ctx.observed.switch_of(which) else {
+            continue;
+        };
+        for port in &obs.ports {
+            for mac in &port.macs {
+                hosts.push(json!({
+                    "switch": which.num(),
+                    "port": port.port,
+                    "mac": mac,
+                    "vlan": port.vlan,
+                    "node": port.node,
+                }));
+            }
+        }
+    }
+    ApiResponse::ok(json!({"ok": true, "hosts": hosts}))
 }
 
 /// `GET /api/v1/log/tail?lines=N`.
