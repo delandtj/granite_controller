@@ -23,6 +23,12 @@ request bodies are limited to 64 KiB except the firmware upload.
   everyone out).
 - API tokens: 32 random bytes shown once, stored hashed. Preferred
   over the cookie when both are sent.
+- A client may install a value of its own instead, so every controller
+  of a fleet accepts one secret: `token` in the body of
+  `POST /api/v1/security/tokens`, or
+  `PUT /api/v1/security/tokens/<name>`. 32 to 128 characters out of
+  `A-Z a-z 0-9 _ -`; anything else is 400. The value is stored hashed
+  like a generated one, never echoed and never logged.
 
 ## Routes
 
@@ -62,13 +68,16 @@ request bodies are limited to 64 KiB except the firmware upload.
 | POST | `/api/v1/factory-reset` | yes | `{"confirm":"<device id>"}` |
 | POST | `/api/v1/security/password` | setup | `{"password":..}` (min 8); first call returns `{ok, first_boot:true, recovery_token}`; later calls take `current` |
 | GET | `/api/v1/security/tokens` | yes | `{tokens:[{name, created_s}]}` |
-| POST | `/api/v1/security/tokens` | yes | `{"name":..}` -> `{ok, name, token}` (shown once; 409 on a duplicate name) |
+| POST | `/api/v1/security/tokens` | yes | `{"name":..}` -> `{ok, name, token}` (shown once; 409 on a duplicate name). With `{"name","token"}` the client's own value is stored instead and the reply is `{ok, name}`, without it |
+| PUT | `/api/v1/security/tokens/<name>` | yes | `{"token":..}`: install that value under that name, creating or replacing it -> `{ok, name, replaced}`. Idempotent, for a provisioning script; the old value stops working at once |
 | DELETE | `/api/v1/security/tokens/<name>` | yes | Revoke |
 | PUT | `/api/v1/security/fleet-key` | yes | `{"pem":..}`; saved directly. Any session or API token may replace it; the password is not asked again |
 | PUT | `/api/v1/security/cert` | yes | `{"cert_pem","key_pem"}` -> `{ok, cert_sha256}`; loaded by the HTTPS server at the next reboot |
 | GET | `/api/v1/security/modbus-allowlist` | yes | The `sec.modbus` object |
 | PUT | `/api/v1/security/modbus-allowlist` | yes | Same object; staged as part of `sec` |
 | PUT | `/api/v1/security/mqtt-credentials` | yes | Any of `username`, `password`, `client_cert_pem`, `client_key_pem`; an empty string clears; 204 |
+| GET | `/api/v1/switch/ports` | yes | `{ok, switches:[{switch, reachable}], ports:[{switch, port, enabled, link, speed, vlan_mode, vlan, node}]}`: both block switches, read-only. `switch` is 1 or 2; a switch that is not configured contributes nothing, so a controller without one answers with empty arrays. `vlan` and `node` are null when unknown |
+| GET | `/api/v1/switch/hosts` | yes | `{ok, hosts:[{switch, port, mac, vlan, node}]}`: one entry per MAC the switches have learned, `vlan` the port's VLAN |
 | GET | `/api/v1/log/tail?lines=N` | yes | text/plain, 1..500 lines, default 100 |
 | GET | `/api/v1/coredump` | yes | The raw coredump partition as `application/octet-stream` (`coredump.elf`), streamed from flash; 404 when there is no valid dump |
 | GET | `/api/v1/crash` | yes | The crash record: `{ok, count, unacked, last}`, `last` null when there is none |

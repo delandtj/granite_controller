@@ -390,9 +390,16 @@ has; the event says which one (section 12).
 ## 11. Not built yet
 
 Password rotation and config backup (ADR 0006 components 19, 20), the
-node-to-port binding from power actions (22), the my_metal endpoints
-(23), and rate limits, port isolation, LAG, mirroring and IGMP as
-`desired` keys. For those, use infra `tools/sodola.py` directly.
+node-to-port binding from power actions (22), and rate limits, port
+isolation, LAG, mirroring and IGMP as `desired` keys. For those, use
+infra `tools/sodola.py` directly.
+
+The read endpoints of component 23 are built: `GET
+/api/v1/switch/ports` and `GET /api/v1/switch/hosts`, both switches in
+one reply, the same data as `state.switch` and `state.switch2`. What
+is left of that component is the provider's own side (`Drv::Granite`
+in my_metal) and the port binding above, which fills the `node` field
+from the controller's power actions instead of the installer's labels.
 
 A third switch: two is the limit, which is what 16 nodes on one
 controller needs (ADR 0006 component 26).

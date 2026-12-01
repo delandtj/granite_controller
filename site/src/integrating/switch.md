@@ -28,9 +28,36 @@ job, through the controller, with its commit-confirm cycle.
 
 ## What a client can read
 
-`GET /api/v1/state` has a `switch` object (and `switch2` for a
-controller that serves two blocks), left out while no switch is
-configured:
+Two read-only routes carry what a client needs, both switches in one
+flat array each (`switch` is 1 or 2):
+
+`GET /api/v1/switch/ports`:
+
+```json
+{"ok":true,"switches":[{"switch":1,"reachable":true}],
+ "ports":[{"switch":1,"port":1,"enabled":true,"link":true,"speed":"2.5G",
+           "vlan_mode":"access","vlan":100,"node":1}]}
+```
+
+`GET /api/v1/switch/hosts`:
+
+```json
+{"ok":true,"hosts":[{"switch":1,"port":1,"mac":"3C:EC:EF:01:02:03",
+                     "vlan":100,"node":1}]}
+```
+
+`/switch/ports` is one entry per port the controller has read,
+`/switch/hosts` one entry per learned MAC, with the port it sits on;
+`vlan` there is the port's VLAN. A switch that is not configured
+contributes nothing, so a controller without one answers 200 with
+empty arrays; `vlan` and `node` are null when unknown. These are the
+preferred read: one request per question and much less to parse than
+the whole state snapshot.
+
+The same data is in `GET /api/v1/state` under `switch` (and `switch2`
+for a controller that serves two blocks), left out while no switch is
+configured, with the switch's own identity and the fault flags next to
+it:
 
 ```json
 "switch":{"reachable":true,"fw":"V200.1.8","uptime_s":5369,
@@ -58,10 +85,11 @@ Port counters (packets, bytes, rates) are published on MQTT only
 A client that knows a machine by its MAC can place it without a
 hand-written plan:
 
-1. find the MAC in `switch.ports[].macs` (or `switch2`): that is the
-   machine's switch port. The switch's MACs are upper case with colons,
-   the controller's own (`GET /id`) lower case: compare without regard
-   to case;
+1. find the MAC in `GET /api/v1/switch/hosts` (or in
+   `switch.ports[].macs` of the state snapshot): that is the machine's
+   switch port. The switch's MACs are upper case with colons, the
+   controller's own (`GET /id`) lower case: compare without regard to
+   case;
 2. that port's `node` is the outlet, the node id to send verbs to.
 
 Step 2 depends on the installer's `node` labels being right. The

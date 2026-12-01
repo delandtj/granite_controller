@@ -16,7 +16,7 @@ know beyond the other pages of this part.
 | `port_off` | relay off | `off`: an ACPI shutdown by the power button, then a hold and a cut if the machine does not stop (up to `t_soft_off_s` + 12 s, 132 s by default) |
 | `port_cycle` | in the device | `cycle`, in the controller: one request, the machine cannot stay dark |
 | Reply | the state | `accepted` and a job number; the outcome is polled from the node's `last_job` ([Driving power](power-driver.md)) |
-| Credentials | one profile per kind | one API token per kind; see "Not built yet" in the [overview](overview.md#not-built-yet) |
+| Credentials | one profile per kind | one API token per kind, installed on every controller with `PUT /api/v1/security/tokens/<name>` ([Connecting](overview.md#connecting)) |
 | Network | on the LAN | on the site's management VLAN, reached through the router ([Site network](site-network.md)) |
 
 ## Rules for the provider
