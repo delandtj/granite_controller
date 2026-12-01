@@ -158,7 +158,14 @@ Two things in the hardware shape the firmware more than the ADRs say:
    cycle every 50 ms (20 Hz) over every present unit: expander inputs
    (3 bytes), each slot's INA238 bus voltage, current, power and die
    temperature, DIAG_ALRT on change of ALERT state; the unit INA238
-   at 2 Hz; ID ADCs at 1 Hz and on a PG / presence change. Budget at
+   at 2 Hz; ID ADCs at 1 Hz and on a PG / presence change; each unit
+   expander's three configuration registers at 1 Hz, and once more
+   whenever a slot that is intended off reads PGD high (note of
+   2026-12-01: the PP-48 bench found both units' expanders at their
+   defaults mid-run, every pin an input, so the slots the plane held
+   off were carrying power while it went on writing OFF into registers
+   that drove nothing; a mismatch is "unit reset seen" and the unit is
+   configured again, `plane-logic/src/expander_watch.rs`). Budget at
    4 units ~25 ms of the 50 ms. The plane model keeps per slot V, I,
    P, min / max since last read, energy (integrated from P against the
    HSE time base; reported with a boot counter so a consumer sees the

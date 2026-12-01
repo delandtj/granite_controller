@@ -267,6 +267,12 @@ pub enum FaultKind {
     PowerLoss,
     /// The unit's chain cable comes out: no 3V3 on that unit.
     UnitUnplug,
+    /// The unit's expander resets or browns out mid-run, with its 3V3
+    /// and everything else on the segment untouched (the PP-48 bench,
+    /// 2026-12-01): the part keeps answering with every pin an input,
+    /// so the unit's slots come back on and its modules run while the
+    /// plane's writes drive nothing.
+    ExpanderReset,
     /// The unit's chain cable goes back in.
     UnitReplug,
     /// An overload on the unit's input: its LM5069-2 faults and

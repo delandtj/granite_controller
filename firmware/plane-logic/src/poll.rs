@@ -3,8 +3,11 @@
 //! One cycle every 50 ms (20 Hz) over every present unit: the expander's
 //! three input ports, then each slot's monitor bus voltage, current,
 //! power and die temperature, and DIAG_ALRT whenever the slot's ALERT
-//! node changed. The unit's own monitor goes at 2 Hz and the ID ADCs at
-//! 1 Hz, or at once on a PG or presence change. Which part answers -
+//! node changed. The unit's own monitor goes at 2 Hz, the ID ADCs at
+//! 1 Hz - or at once on a PG or presence change - and each unit
+//! expander's configuration registers at 1 Hz as well, which is what
+//! catches one that reset mid-run ([`crate::expander_watch`]). Which
+//! part answers -
 //! INA238 or INA228 - is the channel's, read at configure time
 //! ([`crate::drivers::ina`]); the poll only asks for a [`Sample`].
 //!
@@ -73,6 +76,14 @@ impl Plane {
         unit_due: bool,
         ids_due: bool,
     ) -> crate::device::DevResult<()> {
+        // Before anything is read off the part, whether it still holds
+        // the configuration the plane gave it: one short read a second
+        // ([`crate::expander_watch`]). A unit that had to be
+        // re-configured has no usable samples this cycle.
+        if self.exp_check_due(ch) && self.check_unit_config(dev, ch)? {
+            return Ok(());
+        }
+
         let mut expander = self.expanders[ch];
         expander.read_inputs(dev.bus())?;
         self.expanders[ch] = expander;
@@ -133,6 +144,26 @@ impl Plane {
 
         let was = self.slots[slot].status;
         let enabled = !self.intended.off(slot as u8);
+
+        // A slot the plane holds off whose rail is up: the symptom an
+        // expander that lost its configuration leaves behind, because
+        // its OFF line is an input again and falls to its pull-down
+        // (bench, 2026-12-01). The configuration registers are read
+        // back at once rather than at the next periodic check, at most
+        // once a second per unit, and a unit that had to be
+        // re-configured has no usable samples this cycle.
+        if !enabled && pgd {
+            if self.pgd_check_allowed(ch) && self.check_unit_config(dev, ch)? {
+                return Ok(());
+            }
+            // The read-back found the configuration intact, or found it
+            // intact inside the last second: the lost configuration is
+            // not the explanation and something else carries the rail.
+            // The ring says so once.
+            self.powered_while_off(slot);
+        } else {
+            self.clear_powered_while_off(slot);
+        }
 
         // A PGD drop while the slot is enabled is a retry (ADR 0002
         // decision 7); the hot-swap retries by itself, the plane only

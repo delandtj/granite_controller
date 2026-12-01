@@ -226,6 +226,18 @@ pub struct Plane {
     /// set when it is said and cleared when the condition goes away.
     pub(crate) latched_off_noted: u8,
 
+    /// When each unit's expander configuration is read back again
+    /// \[ms\] ([`crate::expander_watch`]).
+    pub(crate) next_exp_check_ms: [u64; UNIT_COUNT],
+    /// When a PGD-driven read-back is allowed again, per unit \[ms\].
+    pub(crate) next_pgd_check_ms: [u64; UNIT_COUNT],
+    /// How long each slot has been intended off while PGD reads high,
+    /// with its expander's configuration intact \[ms\].
+    pub(crate) powered_while_off_ms: [u32; SLOT_COUNT],
+    /// Which slots have already logged "powered while off", bit per
+    /// slot: the same once-per-occurrence rule as `latched_off_noted`.
+    pub(crate) powered_while_off_noted: u8,
+
     /// The OVK level of each slot on the last cycle, bit per slot.
     ///
     /// The link has no bit for OVK (it is three trip sources wire-ORed),
@@ -278,6 +290,10 @@ impl Plane {
             next_unit_poll_ms: 0,
             next_id_poll_ms: 0,
             latched_off_noted: 0,
+            next_exp_check_ms: [0; UNIT_COUNT],
+            next_pgd_check_ms: [0; UNIT_COUNT],
+            powered_while_off_ms: [0; SLOT_COUNT],
+            powered_while_off_noted: 0,
             // Every OVK idles high; a trip pulls it low.
             ovk_high: 0xFF,
         }

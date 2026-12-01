@@ -160,6 +160,10 @@ impl Plane {
                 self.expanders[ch] = expander;
                 self.units[ch].status |= UnitStatus::EXPANDER_OK;
                 self.channels[ch].needs_config = false;
+                // The part has just been given its configuration, so
+                // the read-back that watches it keeps its distance
+                // ([`crate::expander_watch`]).
+                self.defer_exp_check(ch);
                 // All-inputs configuration registers mean the expander
                 // came back at its hardware defaults: every slot was ON
                 // while it did. That cannot be avoided; the event

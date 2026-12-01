@@ -699,6 +699,18 @@ impl FakeUnit {
         self.expander = FakeExpander::after_reset();
     }
 
+    /// Reset the expander alone, with the unit's 3V3 and everything
+    /// else on the segment untouched: the bench case of 2026-12-01.
+    ///
+    /// The part goes back to all-inputs and keeps answering, so every
+    /// slot's OFF and RUNOFF line falls to its 100k pull-down - rails
+    /// on, modules running - while the plane's writes land in output
+    /// registers that drive nothing. A plane that only looks at the
+    /// configuration registers at discovery never notices.
+    pub fn reset_expander(&mut self) {
+        self.expander = FakeExpander::after_reset();
+    }
+
     /// Give the 3V3 back.
     pub fn power_on(&mut self) {
         self.powered = true;

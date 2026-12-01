@@ -236,6 +236,7 @@ impl FakePlane {
             FaultKind::Watchdog => self.reboot(reset_cause::WATCHDOG),
             FaultKind::PowerLoss => self.power_loss(),
             FaultKind::UnitUnplug => self.set_unit_power(fault.unit, false),
+            FaultKind::ExpanderReset => self.reset_unit_expander(fault.unit),
             FaultKind::UnitReplug => self.set_unit_power(fault.unit, true),
             FaultKind::UnitHotSwapLatch => self.fault_unit_hot_swap(fault.unit, true),
             FaultKind::UnitHotSwapClear => self.fault_unit_hot_swap(fault.unit, false),
@@ -279,6 +280,21 @@ impl FakePlane {
             } else {
                 fake.power_off();
             }
+        }
+    }
+
+    /// Reset one unit's expander alone, 3V3 and the rest of the segment
+    /// untouched: the bench case of 2026-12-01.
+    ///
+    /// The part answers as it always did, with every pin an input
+    /// again, so the unit's slots come back on and its modules run
+    /// while the plane's OFF writes land in registers that drive
+    /// nothing. A plane that reads the configuration registers back
+    /// notices inside a second and re-applies the intended state; one
+    /// that does not goes on reporting the slots off.
+    pub fn reset_unit_expander(&mut self, unit: u8) {
+        if let Some(fake) = self.unit_mut(unit) {
+            fake.reset_expander();
         }
     }
 

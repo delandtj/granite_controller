@@ -205,6 +205,14 @@ const fn output_mask() -> [u8; 3] {
 /// Configuration registers for [`OUTPUT_MASK`]: a 1 bit is an input.
 pub const CONFIG_BYTES: [u8; 3] = [!OUTPUT_MASK[0], !OUTPUT_MASK[1], !OUTPUT_MASK[2]];
 
+/// Configuration registers of a part that has just reset: every line an
+/// input (SCPS224, "Register descriptions").
+///
+/// Reading them back is how the plane tells a configured expander from
+/// one that reset or browned out under it
+/// ([`crate::expander_watch`]).
+pub const CONFIG_RESET: [u8; 3] = [0xFF; 3];
+
 /// The four photoMOS lines: both slots' PWRD and RSTD.
 ///
 /// These are the ones [`Expander::configure`] clears before anything
@@ -317,7 +325,7 @@ impl Expander {
             intended[2] & OUTPUT_MASK[2],
         ];
         let config = self.read_config(bus)?;
-        let at_defaults = config == [0xFF; 3];
+        let at_defaults = config == CONFIG_RESET;
         self.latch = if at_defaults {
             intended
         } else {

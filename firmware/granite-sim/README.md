@@ -155,7 +155,11 @@ Fault kinds, with `slot` / `unit` / `count` / `value` / `on` as each one
 needs: `drop_transactions` (NAK the next `count`), `corrupt_answer`
 (flip a byte, so the controller's CRC check rejects it), `watchdog` and
 `power_loss` (a plane reboot that keeps or loses the intended state),
-`unit_unplug` / `unit_replug` (the chain cable), `unit_hot_swap_latch`
+`unit_unplug` / `unit_replug` (the chain cable), `expander_reset` (the
+unit's expander resets or browns out mid-run with its 3V3 untouched: it
+keeps answering with every pin an input, so the unit's slots come back
+on under a plane that believes them off - the PP-48 bench of
+2026-12-01), `unit_hot_swap_latch`
 (an overload on the unit's 48 V input: its LM5069-2 faults and retries,
 and the plane latches the unit off) with `unit_hot_swap_clear` to take
 the overload away again, `slot_trip` (set the slot trip latch, the way

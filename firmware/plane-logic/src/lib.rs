@@ -20,6 +20,9 @@
 //!   and the config in the two CONFIG pages.
 //! - [`discovery`] / [`poll`]: finding the units, keeping them, and the
 //!   20 Hz / 2 Hz / 1 Hz schedule.
+//! - [`expander_watch`]: the once-a-second read-back of each unit
+//!   expander's configuration registers, which is what catches one that
+//!   reset or browned out mid-run and let its slots come back on.
 //! - [`sequencer`]: the slot actions, their timing and the PRESS_TRIG
 //!   toggling that bounds a press.
 //! - [`unit_latch`]: the firmware latch that holds a faulted unit
@@ -83,6 +86,7 @@ pub mod device;
 pub mod discovery;
 pub mod drivers;
 pub mod events;
+pub mod expander_watch;
 pub mod id_guard;
 pub mod link;
 pub mod log;
