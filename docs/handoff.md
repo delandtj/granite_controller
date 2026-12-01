@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-11-29)
+# Handoff - granite-plane (updated 2026-12-01)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -20,6 +20,57 @@ docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
+
+## 2026-11-30 / 12-01: trips renamed, expanders that reset mid-run
+
+- Setup page (4e3cfb9): System card, Switch tab (`switch` / `switch2`
+  plus a live card), login policy, per-plane log button, hidden banners
+  no longer drawn. Assets 97.6 of the 100 KB budget: the next page
+  feature needs budget or trimming. API gap: no route sets the switch
+  login password (NVS only); the page says so. Book PDF rebuilt (188
+  pages, site/book/, gitignored) with `python3 tools/book_pdf.py`.
+- "OV latch" renamed `tripped` (c4318ea firmware, 3b04110 book). The
+  slot latch has three sources (unit.py U3): module OV_KILL, the INA228
+  power limit (reported as `power_limit` too) and the PGOOD-loss trip
+  (Q6). Bench: moving node 1's bare motherboard and shorting the node 4
+  port both tripped via PGOOD loss. The plane cannot tell OV_KILL from
+  PGOOD loss, not even after the cut (the module is unpowered then and
+  the poll is 50 ms). Book "A tripped slot" explains the three and how
+  a module can overvolt (165a7d1). Wire bits, tags, Modbus numbers and
+  `clear_latch` unchanged. Not done: a `cause` field on the trip event
+  (needs a new wire field). User does not want a PGOOD deglitch: a
+  static bench never tripped.
+- Incident: at about 16:50 on 2026-11-30 both units' TCA6424As reset
+  mid-run (plane `slot_on` for nodes 2-4, no command, no log line).
+  Pins at defaults = every slot ON; the plane kept writing OFF into an
+  output register that drove nothing, so `force_power_off` on node 1
+  answered "rail cut" and changed nothing. Found by warm module coils
+  (44 C, ~2 W idle per module) while the page said off. A plane reboot
+  re-applied the intended state. Fixed:
+  - a57f5fc plane-logic `expander_watch.rs`: the expander config is
+    read back once a second per unit (~0.25 % of the bus), and at once
+    when an intended-off slot shows PGD; a reset re-runs
+    `configure_unit`. Log `unit reset seen <unit>`, `powered while off
+    <slot>` after 1 s.
+  - bdb85f2 granite-core: intended off with PGD for 1 s reports `on`
+    plus fault `powered_while_off` (Modbus node-fault bit 7); a normal
+    off with PGD lingering one poll stays `off`. sim fault
+    `expander_reset`.
+  - Controller OTA `valid`; core verified (probe-rs verify) to hold the
+    current build, boot 4.
+- Cause of the reset unknown: boards screwed down and the chain joint
+  seated; the core only pulls EXP_RSTN on CTRL 0x4D, which the
+  controller never sends; the core did not reset. Suspects: ESD or a
+  coupled spike on EXP_RSTN (open drain, 10k pull-ups, bused, no
+  filter) or a 3V3 dip on the chain. If it recurs, the new log gives
+  the time. Next unit rev candidate: 100 nF on each expander /RESET.
+- granite_view (~/Granite/infra, local repo, no remote): `clear_latch`
+  button next to a node's `tripped` / `ov_latched` fault (532be50,
+  8ae87eb).
+- Front panel without a node: J2 pin 1 PWR_SW / 2 RST_SW are photoMOS
+  to unit GND (10k pull-up to 3V3 and a scope), pin 3/4 PLED+/- an opto
+  with 220 ohm on board (3.3 V in = lit; blink 200 ms..4 s = sleeping).
+  A spare MCU as a fake host was offered, not built.
 
 ## 2026-11-29: site review, empty-slot guard, boot policy, flashed
 
