@@ -128,5 +128,6 @@ One address per node 1-64 at 100..163: Node rail: read the state, write 1 = on, 
 | 4 | the plane holds the unit's hot-swap off |
 | 5 | LED / rail cross-check |
 | 6 | a sequence is running on the slot |
+| 7 | the slot is held off and its hot-swap still reports power good: the rail is up under a node that should be cut |
 
 Writes to a node or plane command word, and to a node coil, become the same `Command` the MQTT and HTTP paths use, so the rules are identical: the verb is submitted as a plane job, the write itself succeeds, and `last_result` says `accepted`. A command for a node, unit or plane that is not there is refused at once and `last_result` says `absent`.

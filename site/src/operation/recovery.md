@@ -393,6 +393,45 @@ and seen the fault again. A unit whose plane is dead or unplugged from
 the chain retries for ever and is never held off - by design, since
 nothing in the fluid should depend on firmware to carry power.
 
+## A node powered while it says off
+
+A node whose `faults` carry `powered_while_off` has its rail up while
+the plane holds it off: the slot's hot-swap has been reporting power
+good for a second or more, so `power` reads `on` and not `off`. The
+node is running on 48 V that no command asked for, which is why the
+state says `on` - that is the thing to act on, not the intent. (The
+second is a dwell: a rail still decaying in the poll after a cut is not
+this, and nothing is published for it.)
+
+The cause the bench found (2026-12-01) is a **unit expander that reset
+or browned out while the plane was running**. Every control line of a
+unit board comes off one expander, and at that part's defaults every
+pin is an input: the slot's OFF line then falls to its pull-down, which
+means the rail on, and the module's run line with it, which means the
+host running. The plane's writes still go through - the part answers -
+but they land in registers that drive nothing, so `power_off` reports
+"rail cut" with 48 V on the slot.
+
+What to do:
+
+- **Plane firmware from 2026-12-01 or later** reads each unit's
+  configuration registers back once a second and re-applies the
+  intended state by itself. The fault clears within a second, and the
+  plane raises `unit_reset_seen` on the unit and logs "unit reset
+  seen". Nothing to do but read the log and find out why the expander
+  reset: the chain cable's 3V3, a connector, a brown-out.
+- **Older plane firmware** never looks, so the state stays wrong until
+  the plane is restarted: `plane_reboot` on the plane. It comes back,
+  finds the expander at its defaults and puts every slot where it
+  belongs.
+- **The fault stays with current firmware.** Then the expander is not
+  at its defaults and re-applying changes nothing: an expander pin that
+  will not drive, a shorted MOSFET gate, a broken trace. The plane logs
+  "powered while off <slot>" once for it. The node carries power until
+  the unit board is seen to: no command can cut that slot any more, so
+  shut the host down from inside it and pull the unit's 48 V input when
+  you can take both of its nodes down.
+
 ## Reading a plane's log
 
 Each plane keeps its own log ring, the last eight lines of what it saw

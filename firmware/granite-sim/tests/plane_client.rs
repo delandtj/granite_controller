@@ -1371,6 +1371,57 @@ fn a_unit_unplugged_takes_its_nodes_absent_and_a_replug_brings_them_back() {
         PowerState::Off,
         "OFF went back OFF without the controller asking"
     );
+    // The slot did carry power for the cycle or two between the unit's
+    // 3V3 and the plane's OFF write, but not for the second
+    // `powered_while_off` asks for, so nothing was published for it
+    // (`Node::track_powered_while_off`).
+    assert!(!harness.node(3).powered_while_off);
+}
+
+/// The PP-48 bench case of 2026-12-01: one unit's expander resets or
+/// browns out while the plane runs, with the unit's 3V3 and everything
+/// else on its segment untouched. The part keeps answering with every
+/// pin an input, so the slot the controller holds off has its rail back
+/// under it.
+///
+/// The plane reads the configuration registers back - once a second,
+/// and at once when a slot that is off shows power good - so it notices
+/// by itself, says `unit_reset_seen` and puts the OFF line back.
+#[test]
+fn an_expander_that_resets_mid_run_is_noticed_and_undone() {
+    let mut harness = Harness::new(&scenario());
+    harness.verb_ok(NodeCommand::PowerOff { node: 3 }, 3_000);
+    // The verb's result comes back before the next SUMMARY does, so the
+    // node reads off once the plane has reported the cut rail.
+    assert!(harness.run_until(3_000, |h| h.node(3).power == PowerState::Off));
+    harness.clear();
+
+    harness.fake(0x30).reset_unit_expander(1);
+    assert!(
+        harness.run_until(5_000, |h| h.saw(|e| matches!(
+            e,
+            ClientEvent::Unit {
+                unit: 1,
+                kind: EventKind::UnitResetSeen,
+                ..
+            }
+        ))),
+        "the plane said what it found"
+    );
+    assert!(
+        harness.run_until(5_000, |h| h.node(3).power == PowerState::Off
+            && !h.status(3).contains(SlotStatus::PGD)),
+        "and the slot is off again: {:?}",
+        harness.node(3).power
+    );
+    assert!(
+        harness
+            .log_lines(0x30)
+            .iter()
+            .any(|(_, text)| text == "unit reset seen 1"),
+        "with the reason in its log: {:?}",
+        harness.log_lines(0x30)
+    );
 }
 
 // --- config -----------------------------------------------------------

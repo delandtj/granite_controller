@@ -159,6 +159,21 @@ pub struct NodeFaultsObs {
     pub unit_latched_off: bool,
     /// The plane's LED-against-rail cross-check disagrees.
     pub cross_check: bool,
+    /// The plane holds the slot off and its hot-swap still reports
+    /// power good: the rail is up under a node the controller believes
+    /// is cut.
+    ///
+    /// The cause the bench found (2026-12-01) is a unit expander that
+    /// reset or browned out mid-run: at the TCA6424A's defaults every
+    /// pin is an input, so the slot's OFF line falls to its pull-down
+    /// and the rail comes back while the plane's writes land in output
+    /// registers that drive nothing. Plane firmware from 2026-12-01 on
+    /// reads the configuration registers back once a second and
+    /// re-applies the intended state by itself; an older one needs
+    /// `plane_reboot`. A wedged expander pin or a shorted MOSFET gate
+    /// looks the same from here and needs the board seen to.
+    #[serde(default)]
+    pub powered_while_off: bool,
 }
 
 impl NodeFaultsObs {
@@ -170,9 +185,14 @@ impl NodeFaultsObs {
             || self.retry_limit
             || self.unit_latched_off
             || self.cross_check
+            || self.powered_while_off
     }
 
     /// The bitmap the Modbus map publishes.
+    ///
+    /// Bit 6 is `BUSY`, which is not a fault and is added by the map
+    /// itself ([`crate::modbus_map::node_fault_bits`]), so a new fault
+    /// goes above it.
     pub const fn bits(&self) -> u16 {
         (self.absent as u16)
             | (self.tripped as u16) << 1
@@ -180,6 +200,7 @@ impl NodeFaultsObs {
             | (self.retry_limit as u16) << 3
             | (self.unit_latched_off as u16) << 4
             | (self.cross_check as u16) << 5
+            | (self.powered_while_off as u16) << 7
     }
 }
 
@@ -285,6 +306,14 @@ impl NodeObs {
                 // a leftover bit from before the setting changed
                 // included (ADR 0004, "Nodes without a front panel").
                 cross_check: node.front_panel && !node.telemetry.cross.is_empty(),
+                // The plane holds the slot off and the hot-swap has
+                // been saying power good for a second: the two status
+                // bits are all it takes and the plane sends them every
+                // poll, but a rail that is still decaying carries them
+                // too, so the dwell is counted on the node
+                // ([`Node::track_powered_while_off`], which
+                // [`Node::derive`] reads for the same reason).
+                powered_while_off: node.powered_while_off,
             },
             telemetry: NodeTelemetryObs {
                 volts: node.telemetry.volts,

@@ -61,6 +61,7 @@ on the slot, and `faults`, a list of names:
 | `power_limit` | The slot exceeded the power limit in the plane's config. |
 | `retry_limit` | The hot-swap dropped power good too often within the plane's window, and the plane switched the slot off. |
 | `unit_latched_off` | The unit board's input hot-swap faulted and the plane is holding it off; the slots of that unit are down until `unit_reset`. |
+| `powered_while_off` | The plane holds the slot off and its hot-swap has reported power good for a second or more: the rail is up under a node that should be cut, so `power` reads `on` and not `off`. The second is a dwell, so a rail that is still decaying just after a cut is not reported as this. A unit expander that reset mid-run is the usual cause; the recovery page has what to do. |
 | `cross_check` | The LED and the rail disagree: the LED is lit with no current or with the rail off, or the LED wait of an `on` or `cycle` never saw it light. The last one is sticky until a later wait sees light, so an `on` sent to a slot with no host cabled leaves `cross_check` standing. Never shown for a node with `front_panel` false. |
 
 The plane never resets a real fault behind the operator's back, but

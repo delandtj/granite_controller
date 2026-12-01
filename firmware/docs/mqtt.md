@@ -835,7 +835,7 @@ the first. The simulator's HTTP route prints `a` as
 | `nodes[].module_class` | The plane's module class code: the entry of the ID table in docs/pm-interface.md. 0 no module, 1 a shorted ID pin (module fault), 2 the 2.2k, 3 the 4.7k, 4 the 10k (PM-19V-200W rev 0.1), 5 the 22k (PM-19V-250W), 6 the 47k. |
 | `nodes[].module_id_raw` | The module ID as the plane's ADC read it, in counts of 4096 full scale: the raw figure `module_class` was decided from, for a bench check against the ID table's window. Full scale is an open ID, which is what an empty slot reads. |
 | `nodes[].id_fault` | Present and `true` only when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch it on and cuts it if it is on (plane ADR 0002 decision 7e). Not in `faults`: an empty slot reads an open ID too, and that is `absent`. |
-| `nodes[].faults` | Present only when something is set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`. `tripped` is the slot trip latch, which has three sources (section 5.5); it was called `ov_latched` until 2026-11-30, when the name was changed because a short on the node port sets it too. |
+| `nodes[].faults` | Present only when something is set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`, `powered_while_off`. `tripped` is the slot trip latch, which has three sources (section 5.5); it was called `ov_latched` until 2026-11-30, when the name was changed because a short on the node port sets it too. `powered_while_off` is the plane holding the slot off with its hot-swap still reporting power good for a second or more: the rail is up under a node that should be cut, so `power` reads `on` and not `off`. The second is a dwell, so a rail that has not finished decaying by the poll after a cut is not it. |
 | `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms` and `result`. |
 | `planes[]` | Every plane that answers: `plane`, I2C `address` (48 = 0x30), `type`, `firmware`, `bus_v`, `temp_c`, `boot_count`, `uptime_s`, `image_state`. `sequence_running` and `intended_state_lost` appear only when true. |
 | `planes[].temp_c` | Core (MCU) temperature, whole degrees, `null` when the plane sends no reading: it leaves STATUS 0x11 out when its sensor has no factory calibration or stops answering. A plane whose firmware predates the sensor reads `null` too, never 0. |
@@ -996,6 +996,18 @@ Not listed at all = not present. For changes as they happen, filter
   `failed` means the fault is still there.
 - `power_limit`, `retry_limit`, `cross_check`: no controller verb
   clears these; they are the plane's to clear.
+- `powered_while_off`: the slot is commanded off and its hot-swap still
+  reports power good, so `power` reads `on`. The cause the bench found
+  (2026-12-01) is a unit expander that reset or browned out mid-run: at
+  the TCA6424A's defaults every pin is an input, so the slot's OFF line
+  falls to its pull-down and the rail comes back while the plane's
+  writes land in registers that drive nothing. Plane firmware from
+  2026-12-01 on reads those registers back once a second and re-applies
+  the intended state by itself (a `unit` event `unit_reset_seen` and a
+  `plane_log` line "unit reset seen"), so the fault clears within a
+  second. If it stays, the plane is older - `plane_reboot` - or the
+  expander pin itself is wedged, which `plane_log` says as "powered
+  while off <slot>" and which needs the board seen to.
 
 **Reboot a plane**: `cmd '{"v":1,"id":"pr1","action":"plane_reboot","target":"plane1"}'`.
 Acked `done` on delivery; the plane comes back with a `plane_rebooted`

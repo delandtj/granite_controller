@@ -172,6 +172,10 @@ pub mod node_fault_bits {
     pub const CROSS_CHECK: u16 = 1 << 5;
     /// A sequence is running on the slot.
     pub const BUSY: u16 = 1 << 6;
+    /// The plane holds the slot off and its hot-swap still reports
+    /// power good: the rail is up under a node that should be cut
+    /// (a unit expander that reset mid-run, a wedged expander pin).
+    pub const POWERED_WHILE_OFF: u16 = 1 << 7;
 }
 
 /// Bits of the per-plane flags register (plane block offset 0).
@@ -1406,6 +1410,11 @@ address = {} + {} x ({} - {}) + offset:\n\n",
         ),
         (node_fault_bits::CROSS_CHECK, "LED / rail cross-check"),
         (node_fault_bits::BUSY, "a sequence is running on the slot"),
+        (
+            node_fault_bits::POWERED_WHILE_OFF,
+            "the slot is held off and its hot-swap still reports power good: \
+             the rail is up under a node that should be cut",
+        ),
     ] {
         s.push_str(&format!("| {} | {} |\n", bit.trailing_zeros(), meaning));
     }

@@ -1326,6 +1326,7 @@ fn fault_names(f: &crate::observed::NodeFaultsObs) -> Vec<String> {
         (f.retry_limit, "retry_limit"),
         (f.unit_latched_off, "unit_latched_off"),
         (f.cross_check, "cross_check"),
+        (f.powered_while_off, "powered_while_off"),
     ] {
         if set {
             out.push(String::from(name));

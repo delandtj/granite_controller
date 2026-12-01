@@ -175,6 +175,18 @@ impl NodeTelemetry {
     }
 }
 
+/// How long a slot has to read `!ENABLED` with `PGD` before the
+/// controller calls it powered while off \[ms\].
+///
+/// The condition is one status word, so it needs no history to be
+/// seen - but a rail does not fall the instant the plane pulls the
+/// hot-swap's UVLO, and a `power_off` whose PGD lingers into the next
+/// poll must not flash `on` with a fault. A second is longer than any
+/// slot's output takes to decay and well inside the second a real
+/// occurrence needs noticing in; the plane's own log line waits the
+/// same second (`plane_logic::expander_watch`).
+pub const POWERED_WHILE_OFF_MS: u64 = 1_000;
+
 /// Default host-detect threshold \[0.1 W\]: the slot power at or above
 /// which a dark LED is read as a host that is off.
 ///
@@ -230,6 +242,22 @@ pub struct Node {
     /// draw below the threshold is still `off` and not `unknown`
     /// ([`Node::derive`]).
     pub host_seen: bool,
+    /// Since when the slot has read `!ENABLED` with `PGD` \[ms\], or 0
+    /// while it does not: the dwell behind
+    /// [`powered_while_off`](Self::powered_while_off).
+    pub powered_while_off_since_ms: u64,
+    /// The plane holds the slot off and its hot-swap has reported power
+    /// good for at least [`POWERED_WHILE_OFF_MS`]: the rail is up under
+    /// a node that should be cut.
+    ///
+    /// Kept here rather than derived from the status word alone because
+    /// it is the one fault with a dwell: a rail takes a few
+    /// milliseconds to decay, so the status word of the poll that
+    /// follows a `power_off` can carry `!ENABLED` with `PGD` and mean
+    /// nothing by it. Fed by every status word that arrives
+    /// ([`Node::track_powered_while_off`]), read by [`Node::derive`]
+    /// and by [`crate::observed::NodeObs::of_node`].
+    pub powered_while_off: bool,
 }
 
 impl Node {
@@ -249,6 +277,8 @@ impl Node {
             retry_limit: false,
             front_panel: true,
             host_seen: false,
+            powered_while_off_since_ms: 0,
+            powered_while_off: false,
         }
     }
 
@@ -275,6 +305,35 @@ impl Node {
         self.host = HostState::Unknown;
         self.status = SlotStatus::NONE;
         self.host_seen = false;
+        self.powered_while_off_since_ms = 0;
+        self.powered_while_off = false;
+    }
+
+    /// Age the `!ENABLED` with `PGD` dwell against a status word that
+    /// has just arrived, and set
+    /// [`powered_while_off`](Self::powered_while_off) once it is
+    /// [`POWERED_WHILE_OFF_MS`] old.
+    ///
+    /// Called from every path that takes a status word, so the dwell is
+    /// over wall time and not over a count of blocks: SUMMARY comes at
+    /// 1 Hz and a SLOT read lands between two of them whenever a status
+    /// bit changed (ADR 0003 decision 5), so counting would fire early
+    /// exactly when the plane is busiest.
+    fn track_powered_while_off(&mut self, now_ms: u64) {
+        let condition = !self.status.contains(SlotStatus::ENABLED)
+            && self.status.contains(SlotStatus::PGD);
+        if !condition {
+            self.powered_while_off_since_ms = 0;
+            self.powered_while_off = false;
+            return;
+        }
+        if self.powered_while_off_since_ms == 0 {
+            // The first status word that shows it. A plane whose clock
+            // reads 0 here is one tick old; it gets one tick of grace.
+            self.powered_while_off_since_ms = now_ms.max(1);
+        }
+        self.powered_while_off =
+            now_ms.saturating_sub(self.powered_while_off_since_ms) >= POWERED_WHILE_OFF_MS;
     }
 
     /// Recompute both axes from the status word, the LED, the slot power
@@ -305,7 +364,22 @@ impl Node {
         {
             PowerState::Fault
         } else if !self.status.contains(SlotStatus::ENABLED) {
-            PowerState::Off
+            // A slot the plane holds off whose hot-swap has been
+            // reporting power good for a second is not `off`, whatever
+            // the plane means to be doing: the rail is up and the node
+            // is running on it. The bench saw it on 2026-12-01 - a unit
+            // expander that reset mid-run drives nothing, so the OFF
+            // line falls to its pull-down - and the honest answer is
+            // the one an operator can act on, with `powered_while_off`
+            // beside it in the faults
+            // ([`crate::observed::NodeFaultsObs`]). The dwell is what
+            // keeps a rail that is still decaying out of it
+            // ([`Node::track_powered_while_off`]).
+            if self.powered_while_off {
+                PowerState::On
+            } else {
+                PowerState::Off
+            }
         } else if self.status.contains(SlotStatus::PGD) {
             PowerState::On
         } else {
@@ -355,6 +429,7 @@ impl Node {
         if record.status.contains(SlotStatus::ENABLED) {
             self.retry_limit = false;
         }
+        self.track_powered_while_off(now_ms);
     }
 
     /// Take the records of a SLOT block.
@@ -392,6 +467,7 @@ impl Node {
             }
         }
         self.detail_ms = now_ms;
+        self.track_powered_while_off(now_ms);
     }
 }
 
@@ -1071,5 +1147,106 @@ mod tests {
         assert_eq!(plane.nodes[0].host, HostState::Off);
         summary_slot_0(&mut plane, 200, 0, LedMode::Off);
         assert_eq!(plane.nodes[0].host, HostState::Off);
+    }
+
+    /// One SUMMARY for slot 0 with a status word of the test's own.
+    fn summary_status(plane: &mut Plane, now_ms: u64, status: SlotStatus) {
+        plane.apply_summary(
+            now_ms,
+            &payload(|w| {
+                let _ = SlotSummary {
+                    slot: 0,
+                    status,
+                    volts: 4_800,
+                    amps: 42,
+                    watts: 20,
+                    led: LedMode::Off,
+                }
+                .encode(w);
+            }),
+        );
+    }
+
+    /// The faults of slot 0 as every surface reads them.
+    fn faults_of_slot_0(plane: &Plane) -> crate::observed::NodeFaultsObs {
+        crate::observed::NodeObs::of_node(&plane.nodes[0], &plane.units[0]).faults
+    }
+
+    /// The bench case of 2026-12-01: a unit expander that reset mid-run
+    /// drives nothing, so a slot the plane holds off has its rail back
+    /// and the status word says `!ENABLED` with `PGD`. Reporting that
+    /// as `off` is the one answer an operator cannot act on.
+    #[test]
+    fn a_rail_that_stays_up_is_never_off() {
+        let mut plane = plane_with_unit_0();
+
+        // Off as it should be: no PGD, no fault.
+        summary_status(&mut plane, 100, SlotStatus::PRESENT);
+        assert_eq!(plane.nodes[0].power, PowerState::Off);
+        assert!(!faults_of_slot_0(&plane).any());
+
+        // Off, and the hot-swap reports power good. The first status
+        // word that shows it starts the dwell and nothing else.
+        let powered = SlotStatus::PRESENT | SlotStatus::PGD;
+        summary_status(&mut plane, 1_100, powered);
+        assert_eq!(plane.nodes[0].power, PowerState::Off, "still inside the dwell");
+        assert!(!faults_of_slot_0(&plane).powered_while_off);
+
+        // A second of it, and the rail is reported for what it is.
+        summary_status(&mut plane, 1_100 + POWERED_WHILE_OFF_MS, powered);
+        assert_eq!(plane.nodes[0].power, PowerState::On);
+        let faults = faults_of_slot_0(&plane);
+        assert!(faults.powered_while_off);
+        assert!(faults.any());
+        assert_eq!(
+            faults.bits(),
+            crate::modbus_map::node_fault_bits::POWERED_WHILE_OFF
+        );
+
+        // A trip still wins: the latch is why the rail is where it is.
+        summary_status(
+            &mut plane,
+            4_000,
+            SlotStatus::PRESENT | SlotStatus::PGD | SlotStatus::TRIPPED,
+        );
+        assert_eq!(plane.nodes[0].power, PowerState::Fault);
+    }
+
+    /// A `power_off` whose rail has not finished decaying by the next
+    /// poll: the plane sends `!ENABLED` with `PGD` and means nothing by
+    /// it. The node stays `off` and no fault is published, however the
+    /// SUMMARY and SLOT reads interleave.
+    #[test]
+    fn a_rail_that_is_still_decaying_is_off_with_no_fault() {
+        let mut plane = plane_with_unit_0();
+        summary_status(
+            &mut plane,
+            1_000,
+            SlotStatus::PRESENT | SlotStatus::ENABLED | SlotStatus::PGD,
+        );
+        assert_eq!(plane.nodes[0].power, PowerState::On);
+
+        // The cut: the plane's own poll 50 ms later still reads PGD,
+        // and a SLOT read follows it at once because a status bit
+        // changed (ADR 0003 decision 5).
+        summary_status(&mut plane, 1_050, SlotStatus::PRESENT | SlotStatus::PGD);
+        assert_eq!(plane.nodes[0].power, PowerState::Off);
+        assert!(!faults_of_slot_0(&plane).powered_while_off);
+        plane.apply_slot(
+            1_100,
+            0,
+            &payload(|w| {
+                let _ = Slot::Status(SlotStatus::PRESENT | SlotStatus::PGD).encode(w);
+            }),
+        );
+        assert_eq!(plane.nodes[0].power, PowerState::Off, "a count would fire here");
+        assert!(!faults_of_slot_0(&plane).powered_while_off);
+
+        // And the rail is down by the next summary: the dwell goes with
+        // it and nothing was ever published.
+        summary_status(&mut plane, 2_100, SlotStatus::PRESENT);
+        assert_eq!(plane.nodes[0].power, PowerState::Off);
+        assert!(!faults_of_slot_0(&plane).any());
+        assert_eq!(plane.nodes[0].powered_while_off_since_ms, 0);
     }
 }
