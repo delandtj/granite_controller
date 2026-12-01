@@ -347,7 +347,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     <h2>Still to settle</h2>
     <div class="todo">
       <div><h3>Supplies in the fluid</h3><p>CB3000, 287 x 185 x 70 (203 over the mounting tabs). The maker says it may be immersed: get that in writing for ThermaSafe R (PAO), and ask whether the fan comes off. Clean them first, then run one unit at full load for 24 to 48 h before the others.</p></div>
-      <div><h3>Overload behaviour</h3><p>Short one supply through a 10 A fuse at a 30 A limit. If the current holds, the block fuses work. If it pulses (hiccup), a short anywhere drops the whole pod and each block needs an electronic breaker instead.</p></div>
+      <div><h3>Overload behaviour</h3><p>Short one supply through a 10 A fuse at a 30 A limit. If the current holds, the supplies keep feeding a short until a fuse at the supplies clears it (there is no fuse per block, decided 1 Dec). If it pulses (hiccup), a short anywhere drops the whole pod and each block needs an electronic breaker instead.</p></div>
       <div><h3>ORing and sharing</h3><p>The CB3000 has no ORing and no share pin. One ideal-diode stage per supply (80 A, 60 V), and the currents are balanced over Modbus by trimming setpoints; without that the supplies cascade on their 58 A limits, which is only safe if they hold a constant current there (the overload test).</p></div>
       <div><h3>RS485 master</h3><p>The block controllers have no RS485 port. A Modbus TCP to RTU gateway on the management switch, outside the tank, makes the six supplies reachable over the network. To buy. The balancing software is not written: for the first pod a script that sets every supply to 48.0 V and logs the currents. Check whether the CB3000 keeps its setpoint and limit through a power cycle.</p></div>
       <div><h3>Idle draw</h3><p>Nodes idle at about 20 W, so six supplies then run at 6 to 8% each, where their fixed loss dominates. Measure the mains draw of one CB3000 with nothing connected: around 15 W is not worth acting on, 50 W would make switching supplies off at idle worth doing later.</p></div>
@@ -1030,7 +1030,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     var totA48 = r.loadKW * 1000 / 0.95 / 48;
     $('chain').innerHTML =
       '<div class="node pw"><b>' + r.use + ' x ' + f1(s.psu) + ' kW supply</b><span>48 V, ' + Math.round(totA48) + ' A total</span><span>' + Math.round(r.loadPct) + '% load, 0 V earthed at the busbar</span></div><div class="arrow">-&gt;</div>' +
-      '<div class="node pw"><b>Feed per block</b><span>' + f1(perNodeA48 * NB) + ' A, 2 x 10 mm2</span><span>fused at the busbar, in the fluid</span></div><div class="arrow">-&gt;</div>' +
+      '<div class="node pw"><b>Feed per block</b><span>' + f1(perNodeA48 * NB) + ' A, 2 x 16 mm2</span><span>no block fuse; fuses at the supplies</span></div><div class="arrow">-&gt;</div>' +
       '<div class="node pw"><b>Unit, XT60</b><span>' + f1(perNodeA48 * 2) + ' A for 2 nodes, 4 mm2</span><span>hot-swap limit 18.3 A</span></div><div class="arrow">-&gt;</div>' +
       '<div class="node pw"><b>Port module</b><span>48 to 19 V, 250 W</span><span>screwed to the unit, no cable</span></div><div class="arrow">-&gt;</div>' +
       '<div class="node pw"><b>19 V cable</b><span>' + f1(perNodeA19) + ' A, 2 x 14 AWG</span><span>screw terminal to the node</span></div><div class="arrow">-&gt;</div>' +
@@ -1182,7 +1182,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     o += box('psu', 20, 66, 120, 44, 'mains panel', '4P main + RCBOs');
     o += box('psu', 20, 140, 120, 40, 'mains feeds', '1 per supply');
     o += box('sw', 20, 345, 120, 40, 'mgmt switch', '10/100 port');
-    o += box('psu', 210, 140, 90, 40, 'supplies + bus', 'fuse per block');
+    o += box('psu', 210, 140, 90, 40, 'supplies + bus', 'no block fuse');
     o += box('psu', 640, 50, 90, 40, 'sw12', '48 to 12 V');
     o += box('sw', 760, 40, 200, 60, 'block switch', '8 x 2.5G + SFP+');
     o += box('ctrl', 180, 340, 120, 50, 'controller', '12 V from the link');
@@ -1198,7 +1198,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     $('wiring').innerHTML = o;
 
     var rows = [
-      ['Block feed', 'busbar, via its fuse, to the distribution block', '2 x 10 mm2', 'lugs', 1, 'b'],
+      ['Block feed', 'busbar to the distribution block, no fuse per block', '2 x 16 mm2', 'lugs', 1, 'b'],
       ['Unit feed', 'distribution block to unit', '2 x 4 mm2', 'XT60H-F', 4, 'b'],
       ['Core feed', 'distribution block to core', '2 x 0.75 mm2', 'XT30U-F', 1, 'b'],
       ['Switch supply feed', 'distribution block to sw12', '2 x 0.75 mm2', 'XT30U-F', 1, 'b'],
@@ -1223,7 +1223,6 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
   }
 
   var BUS_V = 48, CC_SET = 58, AUX_W = 15;   // CB3000 48 V variant; AUX_W = switch, core and controller per block
-  function pickFuse(a) { var t = [25, 30, 32, 40, 50, 63, 80]; for (var i = 0; i < t.length; i++) if (t[i] >= a) return t[i]; return 100; }
   function renderPower(s, g, r) {
     var psuA = s.psu * 1000 / BUS_V;
     var blockW = NB * s.watt / 0.95 + AUX_W;
@@ -1242,15 +1241,15 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     var left = NPSU - onPh[0], pl = busA / left / psuA * 100;
     $('sldNote').textContent = 'The supplies go round the phases: ' + onPh[0] + ' on L1, ' + onPh[1] + ' on L2, ' + onPh[2] + ' on L3. Losing only L1 would leave ' + left + ' at ' + Math.round(pl) + '%' + (busA / left > CC_SET ? ', which is over their current limit; that is accepted, since a trip normally takes all three phases' : ', which still holds') + '. The 0 V bar is bonded to PE once, at the bus; every supply case and the tank are on PE. Only mains, RS485 and network cross the tank wall; the 48 V stays in the fluid.';
     var p4 = a4 / psuA * 100, p3 = a3 / psuA * 100;
-    var blkA = blockW / BUS_V, blkMin = blockW / 42, fuse = pickFuse(1.25 * blkMin);
-    var wire = fuse <= 50 ? '2 x 10 mm2' : '2 x 16 mm2';
+    var blkA = blockW / BUS_V, blkMin = blockW / 42;
+    var wire = '2 x 16 mm2';   // decided 2026-12-01, as cabling/block-power.yml
     var acA = a4 * BUS_V / 0.88 / 230;
     $('pwrStats').innerHTML =
       statCard('Bus load', f1(busW / 1000) + ' kW', Math.round(busA) + ' A at ' + BUS_V + ' V: ' + r.nodes + ' nodes at ' + s.watt + ' W plus port-module losses') +
       statCard('Per supply, ' + NPSU + ' running', Math.round(a4) + ' A', Math.round(p4) + '% of ' + f1(psuA) + ' A') +
       statCard('Per supply, one out', Math.round(a3) + ' A', Math.round(p3) + '% of ' + f1(psuA) + ' A' + (p3 > 90 ? ', too close to the limit' : '')) +
       (NPSU >= 3 ? statCard('Two out or a phase lost', Math.round(busA / (NPSU - 2)) + ' A', Math.round(busA / (NPSU - 2) / psuA * 100) + '% of ' + f1(psuA) + ' A' + (busA / (NPSU - 2) > CC_SET ? ', over the ' + CC_SET + ' A limit' : '')) : '') +
-      statCard('Per block', f1(blkA) + ' A', f1(blkMin) + ' A at 42 V; ' + fuse + ' A fuse, ' + wire) +
+      statCard('Per block', f1(blkA) + ' A', f1(blkMin) + ' A at 42 V; no block fuse, ' + wire) +
       statCard('Mains', f1(onPh[0] * acA) + ' A on L1', f1(onPh[1] * acA) + ' A on L2, ' + f1(onPh[2] * acA) + ' A on L3');
 
     var bx = function (cls, x, y, w, h, t1, t2) {
@@ -1272,7 +1271,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
       o += '<path class="w19" d="M290 ' + y + ' H300 M390 ' + y + ' H450"/>';
       o += '<path class="w48" d="M580 ' + y + ' H610 M680 ' + y + ' H740"/>';
     }
-    for (i = 0; i < nb; i++) { var yk = 40 + i * 56; o += '<path class="w48" d="M752 ' + yk + ' H800 M850 ' + yk + ' H880"/>'; }
+    for (i = 0; i < nb; i++) { var yk = 40 + i * 56; o += '<path class="w48" d="M752 ' + yk + ' H880"/>'; }
     o += '<path class="dim" d="M746 ' + BOT + ' v32 M734 ' + (BOT + 32) + ' h24 M738 ' + (BOT + 38) + ' h16 M742 ' + (BOT + 44) + ' h8"/>';
     o += '<text class="lbl" x="764" y="' + (BOT + 40) + '" font-size="10">0 V to PE, once</text>';
     o += '<rect class="dc" x="740" y="20" width="12" height="' + (BOT - 20) + '"/>';
@@ -1286,7 +1285,6 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
     }
     for (i = 0; i < nb; i++) {
       var yb = 40 + i * 56;
-      o += bx('term', 800, yb - 10, 50, 20, fuse + ' A');
       o += bx('frm', 880, yb - 18, 110, 36, (r.blocks > 6 && i === 5) ? 'blocks 6-' + r.blocks : 'block ' + (i + 1), NB + ' nodes');
     }
     o += bx('ctrl', 20, SH - 53, 120, 36, 'RS485 gateway', 'Modbus TCP to RTU');
@@ -1306,7 +1304,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
       ['Supply output', '2 x 16 mm2 to the ORing and the bus', 'Up to ' + f1(psuA) + ' A per supply'],
       ['Bus bars', 'Cu 15 x 15 x 350 mm, + and 0 V, tapped for every lug, in a printed holder', 'About ' + Math.round(busA) + ' A in total, ' + f1(busA / 225) + ' A/mm2'],
       ['Block bars', 'Al 10 x 10 mm through the frames, two per block', f1(blkMin) + ' A per block at 42 V; clean the joint faces and use spring washers, aluminium creeps'],
-      ['Block fuse', fuse + ' A sealed DC fuse at the bus', f1(blkA) + ' A per block at 48 V, ' + f1(blkMin) + ' A at 42 V'],
+      ['Block protection', 'none per block (decided 1 Dec 2026); the fuses at the supplies protect the bus', f1(blkA) + ' A per block at 48 V, ' + f1(blkMin) + ' A at 42 V. Core and switch-supply leads (0.75 mm2) have no protection of their own: revisit'],
       ['Block feed', wire, 'Voltage drop is no concern with a 42 to 62 V window'],
       ['Earthing', '0 V to PE once, at the bus', 'Every supply case and the tank on PE']
     ];
@@ -1316,7 +1314,7 @@ svg .free { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 
 
     var wmax = r.blocks ? Math.floor(((0.9 * psuA * (NPSU - 1) * BUS_V) / r.blocks - AUX_W) / NB * 0.95) : 0;
     var warn = (p3 > 90 || a3 > CC_SET) ? '<b>One supply out leaves the other ' + (NPSU - 1) + ' at ' + Math.round(p3) + '%' + (a3 > CC_SET ? ', above the ' + CC_SET + ' A limit' : '') + '.</b> Keep nodes at ' + wmax + ' W or less, or add a supply' + (room > NPSU ? ' (room for ' + room + ')' : '') + '. ' : '';
-    $('pwrFlag').innerHTML = warn + '<b>Test the overload behaviour before trusting the fuses.</b> Set one supply to a 30 A limit and short it through a 10 A fuse: if the current holds, the fuse blows, and a block fuse will isolate a short. If it pulses (hiccup), a short anywhere takes the whole pod down and the blocks need electronic breakers instead.';
+    $('pwrFlag').innerHTML = warn + '<b>Test the overload behaviour.</b> There is no fuse per block. Set one supply to a 30 A limit and short it through a 10 A fuse: if the current holds, the fuse blows, and a fuse can clear a short. If it pulses (hiccup), a short anywhere takes the whole pod down and the blocks need electronic breakers instead.';
   }
 
   function render() {

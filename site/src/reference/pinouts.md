@@ -492,9 +492,9 @@ socket line up.
 
 Fully mated the boards stand 4 mm apart; the joints work from 4 to 6
 mm gap (6 to 4 mm of the pins inside the socket). The boards sit on a
-common mounting bar and are screwed down to it. The bar holds the
-boards: the connectors carry no load and have no latch. To remove a
-middle unit, slide the boards after it 6 mm away first.
+common mounting bar, the plane carrier: 2.9 mm pin standoffs through
+their holes, held by clips. The carrier holds the boards: the connectors carry no
+load and have no latch. To remove a middle unit, slide the boards after it 6 mm away first.
 
 ## Core ribbons
 

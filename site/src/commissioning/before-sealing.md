@@ -32,8 +32,9 @@ that is much cheaper to find now.
 - [ ] Link LED on, `net` shows the expected address and mode.
 - [ ] Every plane is found at its address, with the number of units
       you fitted, and no address collision is reported.
-- [ ] Every unit plugged fully into its neighbour and screwed down on
-      the bar, the core ribbons seated and dressed; every unit reports
+- [ ] Every unit plugged fully into its neighbour and held on the
+      carrier's pin standoffs with every clip snapped over the board
+      edge, the core ribbons seated and dressed; every unit reports
       its input voltage.
 - [ ] Two jumper caps on JP301 of the last unit, none elsewhere.
 - [ ] Every module screwed down with lock washers and reported present.
@@ -48,7 +49,7 @@ that is much cheaper to find now.
 - [ ] Every probe appears in the probe table with a sensible reading
       and has a name.
 - [ ] Dry contacts read closed when their float or switch is operated.
-- [ ] After a full power cycle of the bus (breaker off, then on), every
+- [ ] After a full power cycle of the bus (supplies off, then on), every
       slot with a module comes back on: no node reads `tripped` and
       no unit `unit_hot_swap_latched_off`. Check again a few minutes
       later.
@@ -102,8 +103,9 @@ that is much cheaper to find now.
       core's SWD connector.
 - [ ] The controller's antenna edge and RJ45 opening are not pressed
       against metal.
-- [ ] The branch breaker for the bus is outside the fluid and labelled
-      with the planes it feeds.
+- [ ] The bus can be switched off at its supplies, outside the fluid,
+      and the supplies are labelled with the planes they feed. There is
+      no fuse or breaker per block (decided 2026-12-01).
 
 When the lid closes, the paths into the system are HTTPS on 443, MQTT
 through the broker, Modbus if enabled, and `POST /recover`, all on the

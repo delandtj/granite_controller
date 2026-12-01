@@ -12,8 +12,9 @@ follow them as well.
   fluid they blow late or not at all, they can arc in it, and they
   cannot be replaced in the tank. Overcurrent inside the tank is
   handled by electronic limiters (one hot-swap per unit, one per slot,
-  the port module's own current limit). The only fuse or breaker is
-  **outside the fluid, per block or per branch** of the 48 V bus.
+  the port module's own current limit). The only fuses are **outside
+  the fluid, at the power supplies**, upstream of the 48 V bus; there
+  is no fuse or breaker per block (decided 2026-12-01).
 - The bus is SELV: 48-60 V nominal. The plane parts on it are rated
   100 V, except the units' current monitors (INA237 on FD batch 1,
   INA228 on batch 2), which are 85 V parts. Bus transients are clamped
@@ -47,9 +48,10 @@ follow them as well.
 ## Connectors in the fluid
 
 - Every joint between units is a 2x7 and a 2x3 2.54 mm pin header
-  plugged into a socket, gold-plated contacts, no latch. The boards are held by the mounting
-  bar they are screwed down to, not by the connector; keep every board
-  screwed down so a joint cannot work loose. A joint that comes apart
+  plugged into a socket, gold-plated contacts, no latch. The units are held by the plane
+  carrier, on its 2.9 mm pin standoffs with clips over the board edge,
+  not by the connector; keep every clip on so a joint cannot work
+  loose (the clip fit is still to be tested on the first block). A joint that comes apart
   takes the core's 3.3 V away from the units behind it (their logic
   runs on it, over the chain), so they lose all control: no switching,
   no presses, no readings, and their slot latches have no supply, so

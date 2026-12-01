@@ -33,7 +33,7 @@ z = frame height axis.
 | Node frame | `Frame.FCStd` (parametric, sheet `Params`) + `tools/export.py` | `frame.3mf` | 216 x 210, pitch 41.6 |
 | Infra frame | `infra_frame.py` | `infra_frame.3mf` | 36 deep, switch on a ledge + plane core below |
 | End frame | `end_frame.py` | `end_frame.3mf` | 9 mm flat frame, closes the block |
-| Plane carrier | `plane_carrier.py` | `plane_carrier_half.3mf` (print twice) | screwed to the frame legs; boards on pin standoffs + 30 degree clips |
+| Plane carrier | `plane_carrier.py` | `plane_carrier_half.3mf` (print twice) | screwed to the frame legs (3 mm self-tapping); unit boards on 2.9 mm pin standoffs + 30 degree clips, no screws |
 
 Run a generator with `freecadcmd <script>.py` from anywhere (paths are relative to the script); each prints `CHK` lines
 (validity, clashes). `infra_frame.py` and `end_frame.py` read `Frame.FCStd`, so after changing
@@ -84,9 +84,13 @@ Key numbers:
 - Dead end: drop-in claw mount (board slid into top/bottom slots, zip tie): built in
   2149b23, reverted the same day, would not fit.
 
-## Board screws: self-tapping, no inserts (2026-11-27)
+## Motherboard and core screws: self-tapping, no inserts (2026-11-27)
 
-- The four standoff holes are pilot holes for 3 mm self-tapping screws (3 x 10 pan head,
+Decided (user, 2026-12-01): screws are for the motherboards in the node frames, the core in
+the infra frame and the carrier on the frame legs. The plane's unit boards are not screwed:
+they sit on the carrier's pin standoffs with clips (next section).
+
+- The node frame's four motherboard standoff holes are pilot holes for 3 mm self-tapping screws (3 x 10 pan head,
   ST2.9 works too), no heat-set inserts: 2.5 mm x 10 deep (Params insert_d 2.5,
   insert_depth 10; set by `tools/screw_pilot.py`, the same pilot as the carrier screws).
   3 x 10 through the 1.6 mm board leaves 8.4 mm of thread in the standoff. Do not
@@ -110,6 +114,9 @@ Key numbers:
 - Boards: standoffs with a 2.9 mm pin (board holes assumed 3.2 mm) and clips whose barb faces
   are 30 degrees off the post, the user's rule for printing without supports. Prints frame
   side down. Clips are untested and bend across the layers.
+- Decided (user, 2026-12-01): the unit boards mount this way, on the 2.9 mm pins with clips,
+  no screws. The clip fit is still to be checked: make one, test it (open checks below).
+  The core (infra frame) and the carrier itself keep the 3 mm self-tapping screws.
 - `tools/render_page.sh` re-renders all page pictures into `pod-layout/img`.
 
 ## Locking the block for lifting (2026-11-21)
@@ -146,6 +153,7 @@ Mon 2026-11-23, controller and plane boards arrive (a carrier half is printed):
   (that makes the row deeper)
 - controller link plug (9.0 mm) has 1.0 mm over the ladder
 - the 2.9 mm pins in the board holes; the clips snapping over the edge without breaking
+  (make one, test: the unit mount on pins and clips is decided, 2026-12-01, the fit is not)
 - front panel cable: the unit connector is 4 pins (JST GH: 1 PWR_SW, 2 RST_SW, 3 PLED+,
   4 PLED-), by design one less than controller rev C (JST PH 5p with node GND on pin 3).
   Presses return through the 19 V cable, so they need it plugged in. With a meter on the

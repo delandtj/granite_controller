@@ -85,7 +85,7 @@ An IDC plier cannot crimp GH, and a crimp plier cannot press IDC.
 |-----|------|-----:|------:|------|
 | Module screws | M2 x 5 socket cap DIN 912, A2: TME Kraftberg M2X5/D912-A2 | 32 | 100 | head 3.8 mm, 1.5 mm hex key, 0.15 Nm max; TME minimum 100 |
 | Module washers | M2 split washer DIN 127 B, A2: TME Kraftberg K2_D127-A2 | 32 | 100 | OD 4.4 mm; TME minimum 100 |
-| Board mounting | M3 screws, washers | 24 | 30 | hold: length and standoff follow from the bar |
+| Board mounting | core: 3 x 10 self-tapping screws (docs/handoff-frames.md); controller: M3 screws on its spacers; units: none, they sit on the carrier's pins and clips | 8 | 12 | hold: controller screw length; unit clips still to test (make one) |
 | Node network | Cat6 patch, non-PVC jacket and cores | 8 | 12 | hold: length; LSZH alone does not prove the cores |
 | Controller network | Cat5e or better, solid, non-PVC, straight | 1 | 2 | 3 m; solid, as stranded wicks oil through the wall |
 | Uplink | SFP+ DAC 10G, generic coding | 1 | 2 | hold: route and jacket material |
@@ -146,10 +146,14 @@ The motherboard's header is on the other side of the plane (user,
 - **Power on hand**: 4 x XT60H-F and 1 x XT30U-F (female, cable side),
   no PVC wire in the fluid. Silicone is accepted in PAO (user,
   2026-11-23).
-- **Core and switch-supply leads**: drawn as 0.75 mm2 behind the 63 A
-  block breaker, with no fuse on the core. A short on one of them can
-  overheat the wire without tripping 63 A. Give them their own small
-  DC breaker outside the fluid, or wire sized for the block breaker.
+- **Core and switch-supply leads**: 0.75 mm2, no protection of their
+  own for now, revisit later (user, 2026-12-01). There is no block
+  fuse or breaker either: protection is the fuses at the supplies,
+  upstream. So a short on one of these leads is cleared only by a
+  supply fuse sized for a whole block, and can overheat the wire first.
+  Known open item; no part chosen.
+- **Block feed**: 2 x 16 mm2, no fuse or breaker per block (user,
+  2026-12-01).
 - **Switch supply**: a bought CUI DQD50-48-S12-T with screw terminals
   (24-12 AWG, 0.4 Nm max), so no XT30 on its input. The switch-end
   barrel plug is not measured.

@@ -64,7 +64,7 @@ To move a plane, for example from 0x37 (nodes 57-64) to 0x30 (nodes
 
 1. Note the settings and which nodes are off at the old address
    (`GET /api/v1/config/nodes`, `GET /api/v1/state`).
-2. Switch the plane's core off (its XT30, or the branch breaker), set
+2. Switch the plane's core off (its XT30, or the bus at its supplies), set
    SW1, switch it on again. The core reads SW1 only when it starts.
 3. Switch off the nodes that should be off, under their new ids
    (`POST /api/v1/nodes/<id>/power_off`, or `off` for a node with a
@@ -97,7 +97,7 @@ check:
 | The plane is listed with its number, `type`, `firmware` and `bus_v` | Good. The controller found it at boot or on the 10 s re-scan of the missing addresses. |
 | A plane is missing | Its address straps, the link ribbons and the termination caps on the last unit, or the plane itself. A plane that answered once and then stopped raises a `plane_lost` event and drops out of `planes` (and of Modbus input register 15). |
 | An `address_collision` event | One address keeps answering with corrupt frames, usually because two planes are strapped the same. Re-strap one. |
-| A unit board shows `present: false` | The chain joint to that unit board (plug fully home, board screwed down; for unit 1, the W_CHAIN ribbon from the core). Its two slots are not nodes until it answers. |
+| A unit board shows `present: false` | The chain joint to that unit board (plug fully home, board on its pins with the clips on; for unit 1, the W_CHAIN ribbon from the core). Its two slots are not nodes until it answers. |
 
 Then for each node:
 

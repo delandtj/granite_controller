@@ -1,7 +1,7 @@
 # Power distribution of one container: 2 pods of 48 nodes, 3 GPU nodes,
 # 4 storage nodes, the switches. Feed 3 x 400 V + N, 63 A per phase.
 # Sources: docs/container-power.md (budget, assumptions), docs/adr/0005
-# (block feed), cabling/block-power.yml (what hangs on a block breaker).
+# (block feed), cabling/block-power.yml (what hangs on a block feed).
 # Sizes and lengths are placeholders until the container is laid out.
 metadata:
   title: Container power
@@ -32,9 +32,9 @@ connectors:
     type: Rectifier shelf, pod B
   BUS_A: &bus
     type: 48 V bus, pod A
-    subtype: bar with 6 block breakers of 63 A DC
+    subtype: bar with 6 block feeds of 2 x 16 mm2, no fuse or breaker per block
     pinlabels: [+48V, GND]
-    notes: each breaker feeds one block (cabling/block-power.yml, PSU and Q1)
+    notes: each feed goes to one block (cabling/block-power.yml, PSU and W2); protection is upstream, at the supplies (user, 2026-12-01)
   BUS_B:
     <<: *bus
     type: 48 V bus, pod B

@@ -6,7 +6,8 @@ reaches unit 1 over two short ribbons. In a block (8 nodes) the plane
 has four units. This chapter puts a plane together, sets its address,
 makes and fits the ribbons, terminates the link, mounts the port
 modules, and connects the power and the node cables. Do it with the
-48 V bus **off** (its breaker outside the fluid open) and the lid open.
+48 V bus **off** (its supplies switched off, outside the fluid) and
+the lid open.
 
 ![A plane: the core feeds unit 1 over W_CHAIN and W_CORELINK, units 1 to 4 plug into each other, each board has its own 48 V feed, and W_LINK runs from core J2 to controller J15](../images/plane-cabling.svg)
 
@@ -65,11 +66,15 @@ the plane's node ids: to change it on a plane already in use, see
 
 ## 3. Mount the boards
 
-- Every board is held on its own four M3 holes: the core in its
-  corners, a unit by two holes in its input strip and two at its left
-  edge.
-- The units go in a row on a common mounting bar, unit 1 first,
-  units 2 to 4 to its right. Fit them together as in step 5; the bar
+- The core is held on its four corner holes with 3 mm self-tapping
+  screws into the infra frame's standoffs.
+- A unit is held by its four holes (two in its input strip, two at its
+  left edge) on the plane carrier's 2.9 mm pin standoffs, with a clip
+  over the board edge. **Make one, test**: the clip fit is not proven
+  yet; fit one unit and check that the clips snap on without breaking
+  and that the board cannot lift before fitting the rest.
+- The units go in a row on the carrier (the mounting bar), unit 1
+  first, units 2 to 4 to its right. Fit them together as in step 5; the bar
   holds the boards, so the joints are not a place to take up
   misalignment.
 - The core sits off the row, in the frame's infrastructure section
@@ -120,9 +125,9 @@ J304), all 2.54 mm.
   joints work from a 4 to a 6 mm gap (6 to 4 mm of the pins inside the
   sockets).
 - Plug always goes into socket, so a wrong joint cannot be made.
-- Screw every board down on the bar. The bar holds the boards: the
+- Clip every unit down on its pins. The carrier holds the boards: the
   connectors carry no load and have no latch, so a board that is not
-  screwed down can pull out.
+  clipped down can pull out.
 - To remove a middle unit, slide the boards after it 6 mm away from it
   first, then lift the unit out.
 
@@ -220,10 +225,13 @@ Label the node cables outside the fluid with their node number.
 - The core's input feeds only the core: its 3.3 V supply for the core
   and the units' logic, and the isolated 12 V for the link. A unit's input feeds its own two slots through its own
   hot-swap. No board passes the bus to another.
-- No fuses on these cables in the fluid. The breaker for the branch
-  sits outside the tank. The core's lead is thin (0.75 mm2 is drawn):
-  give it its own small breaker outside the fluid, or size the wire for
-  the block's breaker.
+- No fuses on these cables in the fluid, and no fuse or breaker per
+  block: the bus is protected by the fuses at its supplies, upstream
+  (decided 2026-12-01). The block's own feed is 2 x 16 mm2.
+- The core's lead (and the switch supply's) is thin, 0.75 mm2, and has
+  no protection of its own for now. A short on it is cleared only by a
+  supply fuse sized for a whole block. This is a known open point, to
+  be revisited; build the leads as drawn and check them well.
 
 **Controller.** One 6-way ribbon (W_LINK), about 0.35 m and 1 m at
 most, IDC socket at both ends, pin n to pin n, from the controller's
@@ -250,7 +258,7 @@ show; the cabling for two planes on one link is not drawn yet.
 - [ ] Every plane's SW1 set to its planned address, no two alike on one
       link, and recorded with the plane's position.
 - [ ] Units in order from unit 1, no gaps; every unit plugged fully
-      into its neighbour (4 mm apart) and screwed down on the bar.
+      into its neighbour (4 mm apart) and clipped down on its pins.
 - [ ] Core ribbons pin n to pin n, stripe on pin 1 at both ends:
       W_CHAIN from core J301 to unit 1 J301, W_CORELINK from core J3
       to unit 1 J303.
@@ -258,8 +266,8 @@ show; the cabling for two planes on one link is not drawn yet.
       anywhere else.
 - [ ] Every module fitted the right way round, all four screws with
       lock washers, aux header seated.
-- [ ] XT30 and XT60 cables polarity-checked; breaker outside the fluid
-      for the branch.
+- [ ] XT30 and XT60 cables polarity-checked; the bus can be switched
+      off at its supplies, outside the fluid.
 - [ ] No connection between the bus ground and the controller's
       ground: with everything unpowered, a meter between a core's J2
       pin 3 (LINK_GND) and its XT30 pin 1 reads open.
@@ -271,7 +279,7 @@ show; the cabling for two planes on one link is not drawn yet.
 - [ ] Every core flashed with plane-fd built from master after
       2026-11-29 ([Flash a plane core over SWD](flash-core.md)).
 
-Then close the branch breaker. On each core the green `3V3` and `12V`
+Then switch the bus on at its supplies. On each core the green `3V3` and `12V`
 LEDs light, the `RUN` LED blinks, and the controller lists the plane at
 its address (the controller runs from the first core's 12 V, see
 [Connections](../planning/connections.md#plane-link-and-power-j15)).

@@ -1,7 +1,8 @@
 # Block cabling
 
 Status: exploring (2026-11-15). Nothing here is decided beyond what the
-ADRs it cites decide; the open items are listed at the end.
+ADRs it cites decide and the decisions listed under "Decided"; the open
+items are listed at the end.
 
 A block is the unit everything else is a multiple of: one row of 8
 nodes, one plane (core + 4 units, a port module per node), one block
@@ -32,7 +33,8 @@ pod, is in `docs/container-power.md`.
 Board to board, no cable (docs/adr/0005, 0006):
 
 - unit to unit: the 2x7 chain and the 2x3 link, plugged edge to edge
-  at 4 mm, all boards screwed to one bar;
+  at 4 mm, the units on the plane carrier's 2.9 mm pin standoffs, held
+  by clips (see Decided);
 - port module to unit: four M2 screws carry the power, a 2x3 1.27 mm
   header the signals.
 
@@ -54,7 +56,7 @@ Cabled:
 
 | Id | Qty | From | To | Cable | Ends | Current |
 |----|-----|------|----|-------|------|---------|
-| W1-W2 | 1 | supply bus, via a 63 A DC breaker outside the fluid | distribution block in the fluid | 2 x 16 mm2 | lugs | about 44 A |
+| W2 | 1 | supply bus, no fuse or breaker per block | distribution block in the fluid | 2 x 16 mm2 | lugs | about 44 A |
 | W3-W6 | 4 | distribution block | unit J201 | 2 x 4 mm2 | XT60H-F | 14 A, limit 18.3 A |
 | W7 | 1 | distribution block | core J1 | 2 x 0.75 mm2 | XT30U-F | under 1 A |
 | W8 | 1 | distribution block | CUI DQD50-48-S12-T, 1 +Vin, 2 -Vin | 2 x 0.75 mm2 | screw terminal, 0.4 Nm max | 0.6-0.9 A |
@@ -106,6 +108,26 @@ through the 19 V cable.
   management VLAN; the data VLANs ride the uplink tagged.
 - The controller's port is 10/100 without auto-MDIX: a straight cable.
 
+## Decided (user, 2026-12-01)
+
+- **No fuse or breaker per block.** The block's 48 V is protected by
+  the fuses at the power supplies, upstream of the bus. Nothing is
+  added between the bus and the distribution block. The rule "no fuses
+  in the fluid" (site/src/planning/immersion.md) still holds.
+- **Block feed W2: 2 x 16 mm2**, as drawn in `cabling/block-power.yml`
+  and listed in docs/block-bom.md. The pod layout's 2 x 10 mm2 is
+  dropped.
+- **Core and switch-supply leads (W7, W8, 0.75 mm2): no protection of
+  their own for now; revisit later.** This is a known open item: with
+  no block fuse, a short on one of these leads is cleared only by the
+  supply fuse, which is sized for a whole block, so the thin wire can
+  overheat before anything opens. No part is chosen for it.
+- **Unit boards mount on pins and clips**: the plane carrier's 2.9 mm
+  pin standoffs through the units' holes, held by printed clips. The
+  clip fit is still to be checked: make one, test it. The core (in the
+  infra frame) and the carrier itself keep 3 mm self-tapping screws
+  (docs/handoff-frames.md).
+
 ## Open
 
 - **19 V at the node: barrel plug** (user, 2026-11-23) into the AXB35's
@@ -116,21 +138,23 @@ through the 19 V cable.
   the fit first. Check the current per chain pin against 28 AWG.
 - **Motherboard front-panel pinout** and how it drives the power LED:
   not confirmed, so the node end of W_FP is not fixed.
-- **Protection outside the fluid.** One breaker per block is the
-  option drawn (docs/adr/0005, open point of 2026-11-12); it is not
-  taken. The distribution block in the fluid is not chosen.
+- **Distribution block.** The part in the fluid is not chosen.
 - **4 mm2 into an XT60H-F.** The ADR asks for 4 mm2 or more to a
   unit; check that it fits the cup, or use 12 AWG.
 - **Supply and tank entry.** Which supply, and how 48 V and the
   network cables pass the tank wall (docs/handoff.md).
 - **Switch supply.** A bought CUI DQD50-48-S12-T (ordered) replaces
   the pp-48-sw12 board of docs/adr/0008. Its input fuse is "TBD by
-  customer" in the datasheet. Whether the switch sits in the fluid is
-  open.
-- **Core and switch-supply leads.** 0.75 mm2 behind the 40-63 A block
-  device: a short on one of them can overheat the wire without tripping
-  it. Each needs its own small breaker outside the fluid, or wire sized
-  for the block device.
+  customer" in the datasheet; none is fitted for now (see the leads
+  below). Whether the switch sits in the fluid is open.
+- **Core and switch-supply leads: protection to revisit** (user,
+  2026-12-01). 0.75 mm2 with no protection of its own and no block
+  fuse: a short on one of them is only cleared by the supply fuse,
+  sized for a whole block, and can overheat the wire first. Built as
+  drawn for now.
+- **Unit clips.** The 2.9 mm pins in the units' holes and the clips
+  snapping over the board edge without breaking: make one, test it
+  (docs/handoff-frames.md, open checks).
 - **Standby controller.** Not cabled here. It would sit at the far
   end of the link and terminate it instead of the jumper caps.
 

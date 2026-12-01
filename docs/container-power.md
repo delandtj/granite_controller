@@ -8,7 +8,7 @@ One container holds 2 pods of 48 nodes (6 blocks each), 3 GPU nodes,
 3 x 400 V with neutral, 63 A per phase.
 
 The drawing is `cabling/container-power.yml` (WireViz, generated
-`.svg` and `.bom.tsv` next to it). What hangs on one block breaker is
+`.svg` and `.bom.tsv` next to it). What hangs on one block feed is
 in `docs/block-cabling.md`.
 
 ## How the phases are shared
@@ -65,8 +65,10 @@ before the feed passes 80 %. At the typical node load they have
   12 kW remain, which carries the typical 8.5 kW but not the maximum.
   Nine modules keep the maximum with a phase lost.
 - Branch per shelf: 32 A three-phase breaker, 5 x 6 mm2.
-- Bus to blocks: six 63 A DC breakers per pod, one per block (the
-  option drawn in docs/block-cabling.md, not taken).
+- Bus to blocks: six feeds per pod, 2 x 16 mm2, one per block, with
+  no fuse or breaker per block (decided, user, 2026-12-01; see
+  docs/block-cabling.md). Protection is the fuses at the supplies,
+  upstream.
 - Neutral: full size. Balanced loads leave little current in it, but
   a lost phase or an uneven PDU does not.
 

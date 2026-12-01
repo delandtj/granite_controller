@@ -3,7 +3,7 @@
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2b5fa8"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#173a25"/></marker></defs>
 <rect width="100%" height="100%" rx="8" fill="#f6f5ef"/>
 <rect x="30" y="30" width="850" height="28" rx="4" fill="#c0392b" fill-opacity="0.12" stroke="#c0392b" stroke-width="1.5"/>
-<text x="455" y="49" text-anchor="middle" fill="#1d1d1d">48 V distribution block (breaker outside the fluid)</text>
+<text x="455" y="49" text-anchor="middle" fill="#1d1d1d">48 V distribution block (no block fuse; fuses at the supplies)</text>
 <line x1="60" y1="58" x2="60" y2="120" stroke="#c0392b" stroke-width="2.5"/>
 <text x="66" y="94" fill="#1d1d1d" font-size="12">XT30</text>
 <rect x="30" y="120" width="120" height="100" rx="5" fill="#2e6b45" stroke="#173a25" stroke-width="2"/>

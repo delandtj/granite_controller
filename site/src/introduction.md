@@ -28,8 +28,9 @@ Granite is the electronics of an immersion-cooled frame of motherboards
   plugs into) powers the controller; see
   [Connections](planning/connections.md#plane-link-and-power-j15).
 
-From the outside a block needs the 48 V bus (with its breaker outside
-the fluid), an uplink for its node switch and one Ethernet cable for
+From the outside a block needs the 48 V bus (protected by the fuses at
+its supplies, outside the fluid; there is no fuse or breaker per
+block), an uplink for its node switch and one Ethernet cable for
 the controller. Northbound the controller offers
 three interfaces, all served by the same command core so they behave
 identically:
