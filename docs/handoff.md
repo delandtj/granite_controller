@@ -52,6 +52,13 @@ production prints are with the contact.**
   count 2): 7e guard and the event change live; nodes kept their state
   (57 on, 58-60 off). First attempt failed with JtagGetIdcodeError until
   the pogo was reseated.
+- [x] 2026-12-01: controller-fd OTA pull (master 2017a73: client
+  tokens, switch read routes, node-to-port binding), `valid` on ota_0.
+  Bench core flashed over the pogo (plane-fd with a57f5fc expander
+  watch and the `tripped` rename; verify said the old image differed),
+  reset with VDD kept: boot count 3, `confirmed`, no
+  `intended_state_lost`, nodes 1 on / 2-4 off afterwards. First probe
+  attempt JtagGetIdcodeError again until the pogo was reseated.
 - [x] Core temperature (3036d75, 960fcb3, 26d5068): plane-fd reads the
   G070 sensor (TS_CAL1 / TS_CAL2 with VREFINT compensation); no reading
   is published as `temp_c: null`, not 0. Controller OTA (`valid`) and
