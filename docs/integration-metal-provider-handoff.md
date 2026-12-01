@@ -1,7 +1,17 @@
 # Controller integration with my_provider_compute_metal: start here
 
-Restart point for the next big documentation job, written 2026-11-29.
-Self-contained; bench history is docs/handoff.md.
+Restart point for the next big documentation job, written 2026-11-29,
+updated 2026-12-01. Self-contained; bench history is docs/handoff.md.
+
+## Status (2026-12-01)
+
+Written: the "Integrating" part of the site book, site/src/integrating/
+(overview, power-driver, switch, site-network). The three decisions
+below are taken. Left: the firmware gaps listed under "Not built yet"
+in site/src/integrating/overview.md (one shared API token per fleet,
+the /api/v1/switch/* routes, node-to-port binding), the short page in
+the provider's manual that links to the book, the RB5009 layout built
+and tested on a real router, and the broker's home.
 
 ## The job
 
@@ -94,15 +104,14 @@ logs, switch counters). On a site:
   detection consume it, and what happens to commands queued in the
   persistent session while a broker is down.
 
-## Still to decide before writing
+## Decided (user, 2026-12-01)
 
-1. **Where `my_granite_pdu_lib` lives**: in the provider repo next to
-   the other PDU crates (proposal), or in this repo.
-2. **What `port_off` means**: graceful `off` (escalates to a cut),
-   `force_off`, or `power_off` (rail now); possibly per machine.
-3. **HTTP only, or MQTT too, for the provider**: proposal HTTP API v1
-   for commands (request / reply, no broker needed, like Netio), MQTT
-   for events, telemetry and logs - tied to the broker question above.
+1. `my_granite_pdu_lib` lives in the provider repo, next to the other
+   PDU crates.
+2. `port_off` is the graceful `off` (escalates per the node's setting;
+   with the default `hold_then_cut` it ends with the host off).
+3. The provider uses HTTP only; MQTT stays the telemetry path for
+   others (dashboards, anomaly detection).
 
 ## Proposed shape of the contract
 

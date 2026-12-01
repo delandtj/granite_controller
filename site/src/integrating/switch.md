@@ -1,0 +1,84 @@
+# The block switch
+
+Each block has its own switch (a Sodola SL902), and the controller of
+the block owns it: it polls it, applies the installer's desired state
+(VLANs, port modes) and keeps the switch's management VLAN closed to
+the nodes. A client reads what the controller knows about the switch
+and never writes to it. The operator's guide to the switch, every
+setting and every event, is `firmware/docs/switch.md`; the design is
+ADR 0006.
+
+## The rule: read, never write
+
+A client must not:
+
+- send `config_set` / `PUT /api/v1/config/switch` (or `switch2`), or
+  any `switch_*` command;
+- log in to the switch's own web UI or talk to its address at all.
+  The switch keeps its table paging state across sessions, so a second
+  client paging its MAC table or web UI corrupts the controller's MAC
+  table walk.
+
+What the switch carries is decided at installation: node ports are
+access ports in the site's data VLAN, the controller's own port and the
+uplink carry the management VLAN (VLAN 1 on the switch), and no node
+port ever carries VLAN 1. A client sees a flat data LAN and needs
+nothing else from the switch. Changing that layout is an installer's
+job, through the controller, with its commit-confirm cycle.
+
+## What a client can read
+
+`GET /api/v1/state` has a `switch` object (and `switch2` for a
+controller that serves two blocks), left out while no switch is
+configured:
+
+```json
+"switch":{"reachable":true,"fw":"V200.1.8","uptime_s":5369,
+          "mac":"1C:2A:A3:24:26:7E","managed":true,
+          "ports":[{"port":1,"enabled":true,"link":true,"speed":"2.5G",
+                    "vlan_mode":"access","vlan":100,"node":1,
+                    "macs":["3C:EC:EF:01:02:03"]},
+                   "..."]}
+```
+
+| Field | Use |
+|---|---|
+| `reachable` | `false` after three failed polls: the rest is the last thing the controller saw. |
+| `ports[].link`, `speed` | Is the machine's NIC up, and at what speed: the negotiated speed while the link is up (`10M`, `100M`, `1G`, `2.5G`, `10G`), the configured one (`auto` included) while it is down. |
+| `ports[].macs` | The MACs the switch has learned on that port, from the controller's MAC table walk (every 120 s and after a link change). A port can show several: a BMC on a shared NIC plus the boot NIC. |
+| `ports[].node` | The node the installer says is cabled to that port (the `node` label in the switch's desired config). |
+| `mgmt_exposed` | Present only when a port outside the uplink and the controller's own carries VLAN 1: an installation fault worth showing. |
+| `drift`, `mismatch`, `fw_unknown` | Present only when set: the switch differs from its desired state, is not the paired switch, or has a model / firmware this controller only monitors. Show, do not act. |
+
+Port counters (packets, bytes, rates) are published on MQTT only
+(`<base>/switch/counters`), not over HTTP.
+
+## Matching machines to outlets
+
+A client that knows a machine by its MAC can place it without a
+hand-written plan:
+
+1. find the MAC in `switch.ports[].macs` (or `switch2`): that is the
+   machine's switch port. The switch's MACs are upper case with colons,
+   the controller's own (`GET /id`) lower case: compare without regard
+   to case;
+2. that port's `node` is the outlet, the node id to send verbs to.
+
+Step 2 depends on the installer's `node` labels being right. The
+metal provider's own commissioning scan proves it independently: it
+cycles one outlet at a time and takes the machine that then fetches
+its network boot as the machine on that outlet. Use `port_cycle` for
+the scan (one request, done in the device) rather than an `off` / `on`
+pair, which takes minutes per outlet. When the scan and the switch
+agree, outlet, MAC and switch port line up; when they disagree the
+cabling or the labels are wrong, and the client shows both.
+
+Two limits today:
+
+- The controller does not yet bind ports to nodes from its own power
+  actions (ADR 0006 component 22, "Not built yet" in the
+  [overview](overview.md#not-built-yet)); the `node` label is the only
+  link between a port and an outlet.
+- A MAC appears only after the machine has sent a frame and the next
+  MAC walk has run, so a freshly powered machine can take up to two
+  minutes to show.

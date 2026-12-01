@@ -31,6 +31,13 @@
 - [Firmware updates](operation/firmware-updates.md)
 - [Recovery](operation/recovery.md)
 
+# Integrating
+
+- [Overview](integrating/overview.md)
+- [Driving power](integrating/power-driver.md)
+- [The block switch](integrating/switch.md)
+- [Site network](integrating/site-network.md)
+
 # Reference
 
 - [Connectors and pinouts](reference/pinouts.md)
