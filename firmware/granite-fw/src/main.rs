@@ -825,6 +825,14 @@ fn dispatcher<L: PlaneLink>(
                     finished.outcome
                 );
             }
+            // A node whose power the controller moved is the only
+            // evidence the block switch's link edges can be read
+            // against, so every such job is handed to the switch
+            // worker (ADR 0006 component 22). Whoever asked for it: a
+            // command, a rule or the boot policy.
+            if let Some(action) = granite_core::switch::bind::action_of(&finished) {
+                switch::note_node_action(action);
+            }
             if let Some(event) = done.event {
                 events.push(Event::new(now, event));
             }

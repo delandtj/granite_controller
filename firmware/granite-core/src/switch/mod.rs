@@ -10,6 +10,11 @@
 //! [`mgmt`]: a config check on the node ports and a report-only list of
 //! the ports that carry it and should not (ADR 0006 component 25).
 //!
+//! Which node sits on which port is [`bind`]: the controller's own
+//! power actions read against the switch's link edges and MAC table,
+//! which is what turns the installer's `node` label into something the
+//! controller has proven (ADR 0006 component 22).
+//!
 //! Which units the image knows is [`profile`]: one row per (model,
 //! firmware) pair whose pages were captured, carrying the port layout,
 //! the page dialect and whether writes are allowed (ADR 0006 component
@@ -23,6 +28,7 @@
 //! every field, an empty rate field meaning unlimited - live in
 //! [`forms`] and [`parse`] and nowhere else.
 
+pub mod bind;
 pub mod counters;
 pub mod forms;
 pub mod md5;
@@ -34,8 +40,9 @@ pub mod plan;
 pub mod profile;
 pub mod scan;
 
+pub use bind::{Action, ActionKind, BindEvent, Binder, Binding, BoundBy};
 pub use counters::{PortCounters, PortRates};
-pub use obs::{SwitchObs, SwitchPortObs};
+pub use obs::{SwitchBindingObs, SwitchObs, SwitchPortObs};
 pub use forms::Form;
 pub use md5::session_token;
 pub use mgmt::{MGMT_VLAN, exposed};

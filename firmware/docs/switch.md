@@ -327,14 +327,49 @@ mosquitto_pub -h 127.0.0.1 -t granite/bench/granite-cb374b/cmd \
 {"reachable":true,"fw":"V200.1.8","uptime_s":5369,"mac":"1C:2A:A3:24:26:7E",
  "managed":true,"last_reconcile":343212,"mgmt_exposed":[3,4],
  "ports":[{"port":7,"enabled":true,"link":false,"speed":"auto",
-           "vlan_mode":"access","vlan":300,"node":7,"macs":["..."]}]}
+           "vlan_mode":"access","vlan":300,"node":7,"bound_node":7,
+           "macs":["..."]}],
+ "bindings":[{"node":7,"port":7,"macs":["52:54:00:44:C5:3E"],
+              "since_ms":343212,"by":"link"}],
+ "node_mismatch":[]}
 ```
 
 `drift` (what differs from `desired`), `mgmt_exposed` (the ports in
-VLAN 1 that should not be, section 6) and `last_reconcile` are left out
-when empty, as are the flags `managed`, `mismatch` and `fw_unknown`
-when false. A second switch is `switch2` next to it, same shape, left
-out while the `switch2` section is off (section 12).
+VLAN 1 that should not be, section 6), `bindings`, `node_mismatch` and
+`last_reconcile` are left out when empty, as are a port's `bound_node`
+and the flags `managed`, `mismatch` and `fw_unknown` when false. A
+second switch is `switch2` next to it, same shape, left out while the
+`switch2` section is off (section 12).
+
+### Which node is on which port
+
+`node` on a port is what you wrote in `desired`: a cabling statement.
+`bound_node` is what the controller **proved**, and `bindings` is the
+same map in one list (ADR 0006 component 22).
+
+A binding is made from the controller's own power actions: on every
+`on`, `off`, `cycle`, `on_all`, `power_on` or `power_off` that
+succeeded, the port whose link appears, disappears or changes speed
+within 20 s of the action is that node's port. `macs` are what the
+switch's table holds there - several is normal (a BMC on a shared NIC
+plus the PXE NIC), and the machine's own scan decides which one booted.
+A node whose NIC keeps link while the host is off gives no edge; for
+those a MAC that appears on a port within 120 s of the power-on binds
+instead (`"by":"mac"`), which waits for the host's first frame.
+
+It is a check, not discovery, and it refuses to guess: a staggered
+`on_all` over several nodes, two actions overlapping, or two ports
+moving at once binds nothing. The uplink and the controller's own port
+never bind. So the map fills in as nodes are powered one at a time, and
+a fresh controller publishes none until then; it lives in RAM and is
+never configured.
+
+`node_mismatch` lists the ports where the two disagree, which is the
+one to watch: it means the cabling is not what `desired` says. Three
+power-ons of one node that move nothing, while other nodes do bind,
+raise `switch_node_unbound`; nothing binding at all raises
+`switch_mismatch` (wrong switch, or the block is cabled into another
+block's switch).
 
 `.../switch/counters` (the second switch: `.../switch2/counters`; not
 retained, every `poll.counters_s`) is
@@ -361,6 +396,10 @@ Events (`.../event`, `kind:"switch"`, the name in `what`):
 | `switch_drift` | The switch no longer matches `desired` (someone used its web UI?). |
 | `switch_mgmt_exposed` | Ports outside the uplink and the controller's own port carry VLAN 1; `detail` lists them (`"3,4"`). |
 | `switch_mgmt_closed` | None does any more. |
+| `switch_node_bound` | A power action proved which port a node is on; `detail` says whether a link edge or a MAC proved it. |
+| `switch_node_moved` | A bound node turned up on another port: the cable moved. |
+| `switch_node_unbound` | Three power-ons of that node moved no port while others bound: its cable is elsewhere, or nowhere. |
+| `switch_node_mismatch` | What was proved is not what `desired` labels the port with; `detail` has both. Also `node_mismatch` in the state. |
 | `switch_refused` | An op or command was refused; `detail` says why. |
 | `switch_mismatch` | The switch's MAC is not `switch.mac`. |
 | `switch_fw_unknown` | The switch's model and firmware (the `detail` says which) have no verified profile in this image: monitored while its pages parse, never written. |
@@ -379,27 +418,30 @@ has; the event says which one (section 12).
 | `host` or `mac` went empty | The `config_set` left them out (rule 1). |
 | `switch_refused` on port 9 | Uplink protection (section 6). |
 | Change undone after 5 minutes | No `config_confirm` was sent. |
-| `switch_mismatch` | Wrong switch at `host`, or `mac` mistyped. |
+| `switch_mismatch` | Wrong switch at `host`, or `mac` mistyped. Also raised when three power actions bound no node at all: the switch answers, but no node of this block is on it. |
 | `switch_fw_unknown` | This controller image has no verified profile for that model and firmware. Monitoring still works; writes are refused. A profile is part of the image, so enabling the unit is a controller update, not a setting (ADR 0006 component 24). |
 | `switch_refused` `"... has no port N"` | The port exists in `desired` but not on the switch this image fingerprinted. Fix `desired`, or the unit is not the one you think. |
 | `state.switch.reachable` false | Wrong `host`, switch off, or not on a subnet the controller can reach; the switch has no management VLAN setting. |
 | `switch_mgmt_exposed`, or `mgmt_exposed` in the state | Those ports carry VLAN 1, the switch's management VLAN: whatever hangs there can reach its web UI. Nothing is written for it; make them access ports in a data VLAN (section 6, "The management VLAN"). A fresh unit has VLAN 1 everywhere. |
+| `switch_node_mismatch`, or `node_mismatch` in the state | The port a node's own power action moved is not the port `desired` gives it. Re-read the cabling before you trust the labels: either swap the `node` labels or move the cable. |
+| `bindings` stays empty | Nothing was powered since the controller started (the map is RAM only), or every action was ambiguous: `on_all` over several nodes binds nothing. Power one node at a time. |
+| `switch_node_unbound` | That node's port never moves with its power. Its cable is on another switch, on the uplink's ToR, or nowhere. |
 | `config_set` refused with `a node port may not carry VLAN 1` | A `desired.ports` entry with a `node` puts that port in VLAN 1. Give it a data VLAN, or drop the `node` label if that port really is the uplink or the controller's. |
 | Someone used the switch web UI | Expect `switch_drift`; with `enforce: false` nothing is put back. Avoid the web UI on a managed switch: it shares paging state with the controller's MAC walk. |
 
 ## 11. Not built yet
 
-Password rotation and config backup (ADR 0006 components 19, 20), the
-node-to-port binding from power actions (22), and rate limits, port
-isolation, LAG, mirroring and IGMP as `desired` keys. For those, use
-infra `tools/sodola.py` directly.
+Password rotation and config backup (ADR 0006 components 19, 20),
+rate limits, port isolation, LAG, mirroring and IGMP as `desired`
+keys. For those, use infra `tools/sodola.py` directly.
 
 The read endpoints of component 23 are built: `GET
 /api/v1/switch/ports` and `GET /api/v1/switch/hosts`, both switches in
 one reply, the same data as `state.switch` and `state.switch2`. What
 is left of that component is the provider's own side (`Drv::Granite`
-in my_metal) and the port binding above, which fills the `node` field
-from the controller's power actions instead of the installer's labels.
+in my_metal). The port binding of component 22 is built too (section
+9, "Which node is on which port"); the two routes report the
+installer's `node` label, and the binding is in `state.switch`.
 
 A third switch: two is the limit, which is what 16 nodes on one
 controller needs (ADR 0006 component 26).

@@ -131,5 +131,4 @@ do today. Until each is built the workaround applies.
 
 | Gap | Today | Planned |
 |---|---|---|
-| Node-to-port binding from power actions (ADR 0006 component 22) | The `node` label on a switch port is the installer's own statement in the switch's `desired` config. | The controller binds a port to a node from link edges around its own power actions. |
 | Switch counter rates over HTTP | MQTT only (`<base>/switch/counters`). | Not planned for the provider; anomaly detection reads MQTT. |

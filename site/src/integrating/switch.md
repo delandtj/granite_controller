@@ -92,21 +92,31 @@ hand-written plan:
    case;
 2. that port's `node` is the outlet, the node id to send verbs to.
 
-Step 2 depends on the installer's `node` labels being right. The
-metal provider's own commissioning scan proves it independently: it
-cycles one outlet at a time and takes the machine that then fetches
-its network boot as the machine on that outlet. Use `port_cycle` for
-the scan (one request, done in the device) rather than an `off` / `on`
-pair, which takes minutes per outlet. When the scan and the switch
-agree, outlet, MAC and switch port line up; when they disagree the
-cabling or the labels are wrong, and the client shows both.
+Step 2 is the installer's label. The controller checks it by itself:
+every time it powers a node, the port whose link moves with it (or,
+for a NIC that keeps its link while off, the port where a new MAC
+appears) is bound to that node. The state snapshot then has
+`bound_node` on the port and the same map in `switch.bindings`
+(`{node, port, macs, since_ms, by}`); a binding that contradicts the
+label puts the port in `switch.node_mismatch`. So: `bound_node` equal
+to `node` means the label is proven; a port in `node_mismatch` means
+the cabling or the label is wrong, and the client shows both. The two
+HTTP routes report the label only; read the proof from
+`GET /api/v1/state`.
 
-Two limits today:
+The metal provider's own commissioning scan is a second, independent
+proof: it cycles one outlet at a time and takes the machine that then
+fetches its network boot as the machine on that outlet. Use
+`port_cycle` for the scan (one request, done in the device) rather
+than an `off` / `on` pair, which takes minutes per outlet. A scan that
+cycles one outlet at a time is also exactly what lets the controller
+bind each port.
 
-- The controller does not yet bind ports to nodes from its own power
-  actions (ADR 0006 component 22, "Not built yet" in the
-  [overview](overview.md#not-built-yet)); the `node` label is the only
-  link between a port and an outlet.
+Limits:
+
+- A binding needs one node action at a time: a staggered `on_all` over
+  a whole frame binds nothing. A node that has never been powered by
+  the controller since its last restart has no binding yet.
 - A MAC appears only after the machine has sent a frame and the next
   MAC walk has run, so a freshly powered machine can take up to two
   minutes to show.

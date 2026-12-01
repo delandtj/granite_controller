@@ -874,9 +874,9 @@ rather than left in the code only.
   (added to ADR 0001 components 6 and 7 for this: the confirm used to
   exist only as an HTTP route, which would have made every switch
   change from an MQTT-only client revert after `t_confirm_s`).
-- **Component 22, the pairing check only**: a switch whose `info.cgi`
-  MAC is not `switch.mac` raises `switch_mismatch` and is not talked to
-  beyond `info.cgi`.
+- **Component 22**: the pairing check (a switch whose `info.cgi` MAC is
+  not `switch.mac` raises `switch_mismatch` and is not talked to beyond
+  `info.cgi`) and, since 2026-12-01, the node-to-port binding below.
 
 ### Differences from the plan above
 
@@ -906,10 +906,12 @@ rather than left in the code only.
 - **Two Modbus fault bits**, not the names in component 21: bit 8
   `switch_unreachable`, bit 9 `switch_unsupported` (unknown firmware,
   a page that does not parse, or a MAC mismatch).
-- **`switch_port` resolves a node through `switch.desired.ports[].node`**,
-  because the link-edge binding of component 22 is not built yet. A
-  command that names a node the configuration does not place is refused
-  by the dispatcher before any traffic.
+- **`switch_port` resolves a node through `switch.desired.ports[].node`**
+  and still does, now that the binding exists: a write picks its port
+  from what the operator configured, never from what the controller
+  inferred (see the binding's own section below). A command that names
+  a node the configuration does not place is refused by the dispatcher
+  before any traffic.
 - **The counters payload goes through a slot**: the worker builds it
   and the MQTT worker publishes it on its next pass, because the broker
   session belongs to the MQTT worker. Nothing queues up while there is
@@ -936,10 +938,6 @@ rather than left in the code only.
   backup). `Secrets::switch_password` exists and is used - empty means
   the factory `admin` - so rotation is a command and a `user.cgi` form
   away.
-- **Component 22's node-port binding** from link edges around a power
-  change, `switch_node_moved` and `switch_node_unbound`. The MAC table
-  is walked and published, so the map is there as an operator
-  statement, not yet as something the controller proves.
 - **Component 23** (the my_metal `/api/v1/switch/...` endpoints).
 - **Desired-state keys not covered**: rate limits (read and published,
   not managed), port isolation, LAG, mirroring, IGMP snooping, STP
@@ -1130,6 +1128,86 @@ Differences from component 26 as written:
   on the bench: there is one unit, so the two-unit turn-taking, the
   shared faults and `switch2/counters` are covered by host tests and
   the firmware build only.
+
+### Implementation (2026-12-01): the node-to-port binding
+
+The rest of component 22 is built. `granite-core/src/switch/bind.rs`
+holds all of the logic, pure and host-tested: `Binder` with
+`action(Action)` (a power change the controller made) and
+`observe(now_ms, &View) -> Vec<BindEvent>` (the switch as it reads
+now), plus `action_of(&FinishedJob)` to classify a job and
+`links_of(layout, state)` to build the link half of the view. The
+worker (`granite-fw/src/switch/mod.rs`) owns one `Binder` per switch
+and does nothing but feed it and turn its events into
+`EventKind::Switch`. The map is published in `state.switch` as a
+per-port `bound_node`, a `bindings` list (`{node, port, macs,
+since_ms, by}`) and `node_mismatch`, all left out when empty.
+
+Decisions the component left open, with the values chosen:
+
+- **It refuses to guess.** A window binds only when one action is in
+  flight and it names one node, and only when one non-exempt port
+  shows an edge. A staggered `on_all` over several nodes, two
+  overlapping actions, or two ports moving at once binds nothing - and
+  is not held against the node either. A wrong binding would put a
+  machine in the wrong outlet's record on the provider side, which is
+  worse than no binding; the map fills in as nodes are powered one at
+  a time, which is what the provider's scan does anyway. The one
+  exception: when several ports move and one of them is the port the
+  node is already bound to, that is read as the confirmation of what
+  was known.
+- **The window is the action's own span, widened by `t_link_s` (20 s)
+  at both ends.** A soft `off` waits for the host, so the link can be
+  long gone before the job reports; `FinishedJob` carries
+  `submitted_ms` and `finished_ms` and both are used. The binder
+  timestamps every port's last edge instead of snapshotting "before"
+  and "after", so a 5 s stats poll and a minutes-long job are both
+  covered.
+- **`t_mac_s` is 120 s**, for the standby-link case the component
+  describes: when no link edge answered a power-on, a MAC appearing on
+  exactly one port inside that window binds (`"by":"mac"`). It has to
+  outlast the host's own firmware - nothing is learned until the first
+  frame, and a PXE DHCP is tens of seconds after the rail.
+- **Only power-ons count as a miss.** `reset`, `press` and
+  `clear_latch` are not evidence at all (they do not take the rail
+  down), a failed job is not evidence, and a power-*down* that moved
+  nothing is the standby-link case and is not held against the node.
+  So `switch_node_unbound` means three power-ons of that node moved no
+  port and learned no MAC, while something else did bind.
+- **`switch_mismatch` from the binding does not set the fault bit.**
+  Three actions with nothing bound anywhere raises the event with a
+  detail that says so; the Modbus bit and `state.switch.mismatch` stay
+  what they were - the MAC pairing check, which is a different claim
+  ("this is not the switch you configured") from "nothing of this
+  block seems to be on it". Said once.
+- **The uplink and the controller's own port never bind**: both flap
+  for reasons that have nothing to do with a node. That is the same
+  exempt pair as the VLAN 1 report, but passed in rather than taken
+  from `Protected` - a `Protected` with no own port protects every
+  port, which here would exempt everything.
+- **Two switches hear every action.** Which block a node is in is
+  exactly what the binding finds out, so the worker hands every action
+  to both units. A node bound on one switch suppresses the other's
+  `switch_node_unbound` for it, and anything bound on one suppresses
+  the other's `switch_mismatch` (a bit per node per switch, read
+  across).
+- **The disagreement is the useful half.** Every binding is compared
+  with `desired.ports[].node`: a port labelled with another node, or a
+  node labelled on another port, raises `switch_node_mismatch` once
+  and stays in `state.switch.node_mismatch` while it holds. A port and
+  a node that `desired` says nothing about contradict nothing.
+- **Nothing is written from a binding**, and the dispatcher's
+  `switch_port` node resolution still reads `desired` only: inferred
+  evidence is reported, not acted on.
+- **Bounds**: at most 8 open windows, 64 tracked `(port, MAC)` pairs
+  and 4 MACs per binding, so a flooded table cannot grow the worker's
+  heap.
+- **RAM only, as the component says.** A controller restart, a
+  `switch.host` change or the section going off clears the map; a
+  switch that stops answering drops the open windows and the link
+  history and keeps the map.
+- **Nothing was run against hardware**: host tests only
+  (`granite-core` `switch::bind`), plus the firmware build.
 
 ## Open Questions
 

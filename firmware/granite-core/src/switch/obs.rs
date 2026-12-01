@@ -19,7 +19,7 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// One port inside `state.switch`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchPortObs {
     /// Port number, 1-based.
     pub port: u8,
@@ -38,9 +38,39 @@ pub struct SwitchPortObs {
     /// The node the configuration says is cabled here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<u8>,
+    /// The node the controller's own power actions proved is cabled
+    /// here (ADR 0006 component 22). Left out while nothing is proven;
+    /// a disagreement with `node` is what `node_mismatch` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_node: Option<u8>,
     /// MACs seen on this port, as far as the table was walked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macs: Vec<String>,
+}
+
+/// One proven node-to-port binding inside `state.switch`
+/// (ADR 0006 component 22).
+///
+/// In RAM only: rebuilt by normal operation, never configured. A
+/// controller that was just restarted publishes none until the nodes
+/// are powered again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SwitchBindingObs {
+    /// The node, as the controller numbers its outlets.
+    pub node: u8,
+    /// The switch port it is cabled to, 1-based.
+    pub port: u8,
+    /// The MACs the switch has on that port, at most
+    /// [`super::bind::MACS_PER_BINDING`]. Several is normal: a BMC on a
+    /// shared NIC plus the PXE NIC, which the switch cannot tell apart.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub macs: Vec<String>,
+    /// When it was proven \[monotonic ms of the controller\].
+    pub since_ms: u64,
+    /// What proved it: `link` (the port's link moved with the action)
+    /// or `mac` (a MAC appeared there after the power-on).
+    pub by: String,
 }
 
 /// `state.switch`: the switch summary.
@@ -60,6 +90,16 @@ pub struct SwitchObs {
     /// What differs from the desired state, empty when nothing does.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift: Vec<String>,
+    /// What the controller's own power actions proved about the
+    /// cabling, lowest node first, empty while nothing is proven
+    /// (ADR 0006 component 22).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<SwitchBindingObs>,
+    /// The ports whose proven node is not the one `desired` labels
+    /// them with, ascending. Empty is the good case: either the labels
+    /// hold or there is nothing to compare yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub node_mismatch: Vec<u8>,
     /// The ports that carry VLAN 1, the switch's management VLAN, and
     /// are neither the uplink nor the controller's own port (ADR 0006
     /// component 25). Ascending, empty when none does and while the
@@ -126,6 +166,9 @@ impl SwitchObs {
                     VlanMode::Trunk => v.native,
                 }),
                 node: desired.node_of_port(port),
+                // What the power actions proved is the worker's, and
+                // it fills it in ([`super::bind::Binder::apply`]).
+                bound_node: None,
                 macs: state.macs_on(port),
             });
         }
@@ -136,6 +179,8 @@ impl SwitchObs {
             mac: info.mac,
             ports,
             drift: Vec::new(),
+            bindings: Vec::new(),
+            node_mismatch: Vec::new(),
             mgmt_exposed: Vec::new(),
             last_reconcile: 0,
             mismatch: false,
@@ -164,6 +209,16 @@ impl SwitchObs {
             .iter()
             .find(|p| p.node == Some(node))
             .map(|p| p.port)
+    }
+
+    /// The port a node is cabled to, as the controller's own power
+    /// actions proved it (ADR 0006 component 22). `None` while nothing
+    /// is proven, which is not the same as "not cabled".
+    pub fn bound_port_of_node(&self, node: u8) -> Option<u8> {
+        self.bindings
+            .iter()
+            .find(|b| b.node == node)
+            .map(|b| b.port)
     }
 }
 
