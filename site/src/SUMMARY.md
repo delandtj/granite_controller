@@ -37,6 +37,7 @@
 - [Driving power](integrating/power-driver.md)
 - [The block switch](integrating/switch.md)
 - [Site network](integrating/site-network.md)
+- [The metal provider](integrating/metal-provider.md)
 
 # Reference
 

@@ -9,8 +9,9 @@ Written: the "Integrating" part of the site book, site/src/integrating/
 (overview, power-driver, switch, site-network). The three decisions
 below are taken. Left: the firmware gaps listed under "Not built yet"
 in site/src/integrating/overview.md (one shared API token per fleet,
-the /api/v1/switch/* routes, node-to-port binding), the short page in
-the provider's manual that links to the book, the RB5009 layout built
+the /api/v1/switch/* routes, node-to-port binding), the provider-specific page is in
+the Granite book (integrating/metal-provider.md), not in the
+provider's manual (user, 2026-12-01), the RB5009 layout built
 and tested on a real router, and the broker's home.
 
 ## The job
