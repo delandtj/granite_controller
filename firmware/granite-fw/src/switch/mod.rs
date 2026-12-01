@@ -72,6 +72,7 @@ use granite_core::dispatch::{SwitchRequest, SwitchVerb};
 use granite_core::modbus_map::fault_bits;
 use granite_core::msg::{Event, switch_event};
 use granite_core::observed::Observed;
+use granite_core::switch::bind::{self, Action, BindEvent, Binder};
 use granite_core::switch::mgmt;
 use granite_core::switch::model::{PortStats, SwitchDesired, SwitchState, same_mac};
 use granite_core::switch::obs::SwitchObs;
@@ -87,6 +88,11 @@ const TICK: Duration = Duration::from_millis(200);
 
 /// Failed polls in a row before the switch counts as unreachable.
 const UNREACHABLE_AFTER: u32 = 3;
+
+/// How often the node-to-port map is judged \[ms\] (ADR 0006
+/// component 22). Independent of the polls: a power action's window
+/// closes on time even when no page was read.
+const BIND_CHECK_MS: u64 = 1_000;
 
 /// Longest a reconnect attempt waits after a failure \[s\], doubling.
 const BACKOFF_MAX_S: u64 = 60;
@@ -123,6 +129,29 @@ const SWITCH_FAULTS: u16 = fault_bits::SWITCH_UNREACHABLE | fault_bits::SWITCH_U
 /// of them has a handle. The request itself says which switch it is for.
 static REQUESTS: Mutex<Option<Sender<SwitchRequest>>> = Mutex::new(None);
 
+/// The power actions the controller made that no unit has seen yet
+/// (ADR 0006 component 22).
+///
+/// The main task owns the plane client and therefore knows when a node
+/// was powered; the switch worker owns the link state. This is the only
+/// thing between them, and it is one list for both switches: a node
+/// belongs to one block, but which block is exactly what the binding
+/// finds out, so both units are told about every action.
+static ACTIONS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
+
+/// Actions kept while the worker has not picked them up. A block has
+/// 8 nodes and the worker drains this every 200 ms; past this the
+/// oldest are dropped rather than grown into.
+const ACTIONS_MAX: usize = 16;
+
+/// The nodes each switch has bound. Read by the *other* unit: a
+/// controller with two switches sees every action on both, so a node
+/// that bound on one switch is no evidence against the other
+/// (ADR 0006 component 26). Only the worker thread touches either
+/// side, so the lock never waits.
+static BOUND: [Mutex<Vec<granite_core::NodeId>>; 2] =
+    [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+
 /// The counters payload waiting to be published, per switch. The MQTT
 /// worker owns the broker session, so the switch worker leaves the
 /// payload here and MQTT picks it up on its next pass (ADR 0006
@@ -152,6 +181,44 @@ pub fn submit(request: SwitchRequest) -> bool {
         Some(tx) => tx.send(request).is_ok(),
         None => false,
     }
+}
+
+/// Tell the worker about a node power change the controller made
+/// (ADR 0006 component 22).
+///
+/// Called for every finished node job that moved power, whoever asked
+/// for it: a command, a rule or the boot policy. Cheap and never
+/// blocking on the switch - the worker picks it up on its next tick.
+pub fn note_node_action(action: Action) {
+    let Ok(mut queue) = ACTIONS.lock() else {
+        return;
+    };
+    if queue.len() >= ACTIONS_MAX {
+        queue.remove(0);
+    }
+    queue.push(action);
+}
+
+/// Take the power actions nobody has seen yet.
+fn take_actions() -> Vec<Action> {
+    match ACTIONS.lock() {
+        Ok(mut queue) if !queue.is_empty() => core::mem::take(&mut *queue),
+        _ => Vec::new(),
+    }
+}
+
+/// True when the *other* switch has this node bound.
+fn bound_elsewhere(which: SwitchId, node: granite_core::NodeId) -> bool {
+    BOUND[1 - which.index()]
+        .lock()
+        .is_ok_and(|nodes| nodes.contains(&node))
+}
+
+/// True when the *other* switch has bound anything at all.
+fn anything_bound_elsewhere(which: SwitchId) -> bool {
+    BOUND[1 - which.index()]
+        .lock()
+        .is_ok_and(|nodes| !nodes.is_empty())
 }
 
 /// Take the counters payload the worker last built for this switch, if
@@ -262,6 +329,15 @@ impl Worker {
             for unit in self.units.iter_mut() {
                 unit.refresh_config();
             }
+            // The node power changes the controller made since the
+            // last tick: both units are told, and each one judges
+            // against its own switch's link state (ADR 0006 component
+            // 22).
+            for action in take_actions() {
+                for unit in self.units.iter_mut() {
+                    unit.note_action(action.clone());
+                }
+            }
             // Requests are taken even while a switch is not polled,
             // so a command gets an answer either way.
             loop {
@@ -317,6 +393,10 @@ struct Unit {
     /// The ports that carry VLAN 1 and are neither the uplink nor the
     /// controller's own port (ADR 0006 component 25). Report only.
     mgmt_exposed: Vec<u8>,
+    /// Which node sits on which port of *this* switch, as the
+    /// controller's own power actions proved it (ADR 0006 component
+    /// 22). RAM only, rebuilt by normal operation.
+    binder: Binder,
     /// The state as it was before the last apply: what a revert goes
     /// back to (ADR 0006 component 18).
     snapshot: Option<SwitchState>,
@@ -335,6 +415,7 @@ struct Unit {
     /// The uplink port the layout has not got, once it was logged.
     uplink_warned: Option<u8>,
     /// Deadlines, in monotonic milliseconds.
+    next_bind_ms: u64,
     next_stats_ms: u64,
     next_info_ms: u64,
     next_mac_ms: u64,
@@ -361,6 +442,7 @@ impl Unit {
             own_port: None,
             drift: Vec::new(),
             mgmt_exposed: Vec::new(),
+            binder: Binder::new(),
             snapshot: None,
             applied: None,
             last_reconcile_ms: 0,
@@ -369,6 +451,7 @@ impl Unit {
             profile: None,
             layout: Layout::widest(),
             uplink_warned: None,
+            next_bind_ms: 0,
             next_stats_ms: 0,
             next_info_ms: 0,
             next_mac_ms: 0,
@@ -399,6 +482,7 @@ impl Unit {
                 log::info!("{tag}: the section is off; dropping the client");
                 self.client = None;
                 self.state = SwitchState::default();
+                self.forget_bindings();
                 self.set_reachable(false);
                 self.publish_obs(None);
             }
@@ -418,6 +502,9 @@ impl Unit {
             self.own_port = None;
             // Another switch's exposure says nothing about this one.
             self.mgmt_exposed = Vec::new();
+            // Nor does another switch's cabling: the map is this
+            // unit's and starts over (ADR 0006 component 22).
+            self.forget_bindings();
             // Another switch is another profile: nothing is known about
             // it until its info.cgi has been read.
             self.profile = None;
@@ -491,6 +578,14 @@ impl Unit {
             self.next_counters_ms = now + secs(self.cfg.poll.counters_s);
             self.publish_counters(now);
         }
+        // Not only on the passes that read a page: a power action's
+        // window has to be able to close on time (ADR 0006 component
+        // 22). Once a second is plenty for a 20 s window and keeps the
+        // 200 ms tick free of it.
+        if now >= self.next_bind_ms {
+            self.next_bind_ms = now + BIND_CHECK_MS;
+            self.check_bindings(now);
+        }
         self.publish_obs(Some(now));
     }
 
@@ -559,6 +654,12 @@ impl Unit {
     fn set_reachable(&mut self, up: bool) {
         self.reachable = up;
         REACHABLE[self.which.index()].store(up, Ordering::Relaxed);
+        if !up {
+            // The edges a switch that stopped answering did not report
+            // are nobody's fault: the open windows go, the map stays
+            // (ADR 0006 component 22).
+            self.binder.forget_pending();
+        }
         if up {
             self.lower(fault_bits::SWITCH_UNREACHABLE);
         } else {
@@ -888,6 +989,75 @@ impl Unit {
             if self.apply_desired(false, page).is_some() {
                 self.save_now(page);
             }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // The node-to-port map (ADR 0006 component 22)
+    // -----------------------------------------------------------------
+
+    /// A node power change the controller made: open its window, if
+    /// this switch is being polled at all.
+    fn note_action(&mut self, action: Action) {
+        if !self.cfg.should_poll() || !self.reachable {
+            // No link state to compare with, so the action is no
+            // evidence and must not expire into a miss.
+            return;
+        }
+        self.binder.action(action);
+    }
+
+    /// Forget the map: another switch at this section, or none.
+    fn forget_bindings(&mut self) {
+        self.binder.reset();
+        self.publish_bound();
+    }
+
+    /// Leave the nodes this switch has bound where the other unit can
+    /// see them.
+    fn publish_bound(&self) {
+        if let Ok(mut nodes) = BOUND[self.which.index()].lock() {
+            *nodes = self.binder.bound_nodes();
+        }
+    }
+
+    /// Read the link state and the MAC table against the open power
+    /// actions, and report what that proves.
+    ///
+    /// Report only, like drift and the management VLAN: nothing here
+    /// writes to the switch, and the map is never configured.
+    fn check_bindings(&mut self, now: u64) {
+        let ignore: Vec<u8> = [self.cfg.uplink(), self.own_port]
+            .into_iter()
+            .flatten()
+            .collect();
+        let links = bind::links_of(self.layout, &self.state);
+        let view = bind::View {
+            links: &links,
+            macs: &self.state.macs,
+            ignore: &ignore,
+            desired: &self.cfg.desired,
+        };
+        let events = self.binder.observe(now, &view);
+        self.publish_bound();
+        for event in events {
+            // A controller with two switches hears every action on
+            // both; a node the other switch has bound says nothing
+            // about this one (ADR 0006 component 26).
+            match &event {
+                BindEvent::Unbound { node } if bound_elsewhere(self.which, *node) => continue,
+                BindEvent::Mismatch if anything_bound_elsewhere(self.which) => continue,
+                _ => {}
+            }
+            let detail = event.detail();
+            let line = detail.clone().unwrap_or_default();
+            match &event {
+                BindEvent::Bound { .. } | BindEvent::Moved { .. } => {
+                    log::info!("{}: {line}", self.tag())
+                }
+                _ => log::warn!("{}: {line}", self.tag()),
+            }
+            self.event_for(event.what(), event.port(), event.node(), detail);
         }
     }
 
@@ -1300,6 +1470,10 @@ impl Unit {
         };
         obs.drift = self.drift.clone();
         obs.mgmt_exposed = self.mgmt_exposed.clone();
+        // What the controller's own power actions proved about the
+        // cabling (ADR 0006 component 22). Published while the switch
+        // is away too: the map is the controller's, not the switch's.
+        self.binder.apply(&mut obs);
         obs.last_reconcile = self.last_reconcile_ms;
         obs.mismatch = self.mismatch;
         obs.fw_unknown = self.fw_unknown;

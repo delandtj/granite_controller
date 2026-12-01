@@ -701,8 +701,12 @@ pub enum EventKind {
     /// `switch_reverted`, `switch_refused`, `switch_mismatch`,
     /// `switch_fw_unknown`, `switch_saved`, `switch_mgmt_exposed`
     /// (ports outside the uplink and the controller's own port carry
-    /// VLAN 1, the `detail` lists them) and `switch_mgmt_closed` (none
-    /// does any more).
+    /// VLAN 1, the `detail` lists them), `switch_mgmt_closed` (none
+    /// does any more) and the node-to-port map of ADR 0006 component
+    /// 22: `switch_node_bound`, `switch_node_moved`,
+    /// `switch_node_unbound` and `switch_node_mismatch` (what the
+    /// power actions proved is not what `desired` labels the port
+    /// with).
     Switch {
         /// Which kind.
         what: String,

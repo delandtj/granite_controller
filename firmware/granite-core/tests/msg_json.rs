@@ -867,6 +867,7 @@ fn switch_obs(port: u8, node: u8) -> granite_core::switch::SwitchObs {
             vlan: Some(100),
             node: Some(node),
             macs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     }

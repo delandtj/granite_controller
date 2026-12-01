@@ -814,6 +814,7 @@ fn with_switch(h: &mut Harness) {
             vlan: Some(100),
             node: Some(7),
             macs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     });
@@ -1063,6 +1064,7 @@ fn with_two_switches(h: &mut Harness) {
             vlan: Some(100),
             node: Some(11),
             macs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     });
