@@ -806,6 +806,174 @@ ul#mdbook-searchresults li.focus {
 }
 
 /* ------------------------------------------------------------------ */
+/* Block cabling: the workshop guide (commissioning/block-cabling.md)  */
+/* One letter and colour per cable. Its tokens are prefixed --cb- so    */
+/* they never shadow the book's own; the neutral ones follow the book.  */
+/* ------------------------------------------------------------------ */
+
+.light .cabling, .rust .cabling {
+    --cb-bg: var(--row-alt);
+    --cb-sheet: #ffffff;
+    --cb-ink: var(--ink);
+    --cb-soft: var(--muted);
+    --cb-rule: var(--rule);
+    --cb-board: #d5e7d9;
+    --cb-boardline: #3c7550;
+    --cb-A: #7b3fa0;
+    --cb-B: #1f7a80;
+    --cb-C: #a8327f;
+    --cb-D: #46545c;
+    --cb-E: #c14f1c;
+    --cb-F: #b3261e;
+    --cb-G: #8a6508;
+    --cb-H: #2c5fb3;
+    --cb-ok: #23713f;
+    --cb-test: #85600a;
+    --cb-hold: #b3261e;
+    --cb-holdbg: #f9e3e1;
+    --cb-tag: #ffffff;
+}
+
+.navy .cabling, .coal .cabling, .ayu .cabling {
+    --cb-bg: var(--row-alt);
+    --cb-sheet: var(--code-bg);
+    --cb-ink: var(--ink);
+    --cb-soft: var(--muted);
+    --cb-rule: var(--rule-strong);
+    --cb-board: #21392a;
+    --cb-boardline: #78bd8d;
+    --cb-A: #c79be6;
+    --cb-B: #62c5cb;
+    --cb-C: #eb8cc8;
+    --cb-D: #aebdc5;
+    --cb-E: #f29360;
+    --cb-F: #ff8378;
+    --cb-G: #e0b84f;
+    --cb-H: #8bb2f2;
+    --cb-ok: #74d095;
+    --cb-test: #e6bd58;
+    --cb-hold: #ff8378;
+    --cb-holdbg: #3b2021;
+    --cb-tag: #12181b;
+}
+
+.cabling .kicker {
+    font-family: var(--font-display);
+    font-size: 0.8em;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--cb-soft);
+    margin-block-end: 0.2em;
+}
+.cabling .lede {
+    font-size: 1.15em;
+}
+.cabling .sub,
+.cabling .src {
+    color: var(--cb-soft);
+}
+.cabling .src {
+    font-size: 0.85em;
+}
+.cabling .keys p {
+    margin-block: 0.35em;
+}
+
+/* Job card header: letter badge, title, status. */
+.cabling .h {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    border-top: 3px solid var(--cb-ink);
+    padding-top: 14px;
+    margin-block: 2.4em 0.6em;
+}
+.cabling .h h2 {
+    margin: 0;
+}
+.cabling .m {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    background: var(--c);
+    color: var(--cb-tag);
+    font: 700 20px var(--font-display);
+    border-radius: var(--radius);
+}
+.cabling a:has(> .m) {
+    text-decoration: none;
+}
+.cabling .st {
+    display: inline-block;
+    font: 700 0.85em var(--font-display);
+    padding: 2px 9px;
+    border: 1.5px solid currentColor;
+    border-radius: var(--radius);
+    white-space: nowrap;
+}
+.cabling .st.ok { color: var(--cb-ok); }
+.cabling .st.test { color: var(--cb-test); }
+.cabling .st.hold { color: var(--cb-hold); }
+
+.cabling .note {
+    padding: 10px 14px;
+    margin-block: 1em;
+    border: 1.5px solid var(--cb-rule);
+    border-radius: var(--radius);
+    background: var(--cb-sheet);
+}
+.cabling .note.hold {
+    border-color: var(--cb-hold);
+    background: var(--cb-holdbg);
+}
+.cabling .note.test {
+    border-color: var(--cb-test);
+}
+
+/* Drawings and tables scroll sideways on a phone instead of shrinking. */
+.cabling .draw,
+.cabling .tw {
+    overflow-x: auto;
+    margin-block: 1em;
+    background: var(--cb-sheet);
+    border: 1px solid var(--cb-rule);
+    border-radius: var(--radius);
+}
+.cabling .draw {
+    padding: 8px;
+}
+.cabling .draw svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: auto;
+}
+.cabling svg text {
+    font-family: var(--font-display);
+}
+.cabling .tw table {
+    margin: 0;
+    width: 100%;
+}
+.cabling .tw table.wide {
+    min-width: 560px;
+}
+
+.cabling dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 18px;
+}
+.cabling dt {
+    font-weight: 700;
+}
+.cabling dd {
+    margin: 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Narrow screens                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -889,6 +1057,13 @@ ul#mdbook-searchresults li.focus {
         --bg: #ffffff;
         --fg: #000000;
         --color-scheme: light;
+    }
+    html .cabling {
+        --cb-sheet: #ffffff;
+        --cb-board: #e8f1ea;
+        --cb-boardline: #3c7550;
+        --cb-holdbg: #ffffff;
+        --cb-tag: #ffffff;
     }
     .content table thead {
         border-block-end: 2px solid #000000;

@@ -113,6 +113,12 @@ units in order and leave no gap: unit 3 is reached only through units
 
 ## 5. Fit the boards together and make the core ribbons
 
+The cable-by-cable work for a whole block (parts, steps, a test piece
+first, and what is still on hold) is in
+[Block cabling, cable by cable](block-cabling.md): the core ribbons are
+cables B and C there, the unit clips are under
+[The units on the carrier](block-cabling.md#the-units-on-the-carrier).
+
 **Unit to unit: no cable.** Each unit plugs into its neighbour in the
 plane of the boards through two joints side by side: the 2x7 chain
 and the 2x3 link. A unit's left edge has right-angle pin headers
@@ -194,6 +200,9 @@ accessory, two per row.
 
 ## 8. Connect the nodes
 
+How to make and fit these cables step by step: cables D (front panel)
+and E (node 19 V) in [Block cabling](block-cabling.md#cable-d).
+
 Per slot:
 
 - **Node power**: a 14 AWG pair from the slot's screw terminal (J1 on
@@ -214,6 +223,9 @@ Per slot:
 Label the node cables outside the fluid with their node number.
 
 ## 9. Connect the 48 V power and the controller
+
+Step by step: cable F (48 V feeds), A (controller link), G (switch
+12 V) and H (network) in [Block cabling](block-cabling.md#cable-f).
 
 **48 V.**
 
