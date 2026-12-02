@@ -61,7 +61,10 @@ CLIP_ROOT = 1.5       # 45 degree fillet on both sides of the post root (1.2 mm 
 SLOT_W, SLOT_L = 3.4, 5.2              # screw slots in the struts
 SCREW_Y = (30.4, 155.2)                # slot centres: the frames' pilot holes are 0.7 mm either side
 SCREW_Z = (5.0, 205.0)
-UNIT_CLIPS = [(-1, 12.0), (-1, 40.0), (1, 10.0), (1, 62.0)]   # (edge: -1 = z 0 edge, 1 = far edge; start along the board)
+UNIT_CLIPS = [(-1, 12.0, 8.0), (-1, 40.0, 8.0), (1, 4.8, 5.0), (1, 62.0, 8.0)]   # (edge: -1 = z 0 edge, 1 = far edge; start along the board, width)
+# far edge, board x: J2 front panel GH 10.3..19.7, J1 21.9..32.1, J52 GH 35.3..44.7, J51 46.9..57.1,
+# Q202/Q203 60..71.4 (low). A clip at 10..18 blocked J2's plug; x 0..10.3 is the only free stretch,
+# and below x 4.6 the first unit's clip would stand over the notch for the neighbour's tongue.
 HALF_LEN = 2 * UNIT_PITCH          # 165
 END_GAP = 0.2         # each half is this much shorter at both ends
 
@@ -87,7 +90,7 @@ CTL_W, CTL_H, CTL_SPACER = 105.0, 50.0, 10.0
 CTL_Y0, CTL_Z0 = 51.0, 12.0                # board corner (x 0, y 0), relative to the half
 CTL_HOLES = [(4.0, 4.0), (4.0, 46.0), (101.0, 4.0), (101.0, 46.0)]
 CTL_RAIL = (LEG_H - 3.0, LEG_H + 12.0)     # rail along the top edge, under hole row board_y 4 and its clips
-CTL_CLIPS = [(-1, 37.0), (-1, 77.0), (1, 1.0), (1, 95.0)]
+CTL_CLIPS = [(-1, 37.0, 8.0), (-1, 77.0, 8.0), (1, 1.0, 8.0), (1, 95.0, 8.0)]
 LEAD_WIN_Y, LEAD_WIN_Z = (147.0, 161.0), (66.0, 90.0)   # opening in the second strut for a 48 V lead
 
 
@@ -100,18 +103,18 @@ def prism_xz(pts, y0, y1):
     return Part.Face(w).extrude(V(0, y1 - y0, 0))
 
 
-def clip(sz, y0, ze, xf):
+def clip(sz, y0, ze, xf, w=CLIP_W):
     """Clip on a board edge at z = ze (sz = -1: the board is at higher z, 1: at lower z).
     xf is the board's front face. Post from the ladder, barb with two 30 degree faces."""
     zin = ze + sz * CLIP_GAP
     h = CLIP_NOSE * 1.7320508
     x0 = xf - 0.2
-    post = box(x0 - 2 * h - 0.6, -PLATE_T, y0, y0 + CLIP_W, min(zin, zin + sz * CLIP_T), max(zin, zin + sz * CLIP_T))
-    barb = prism_xz([(x0, zin), (x0 - h, zin - sz * CLIP_NOSE), (x0 - 2 * h, zin)], y0, y0 + CLIP_W)
+    post = box(x0 - 2 * h - 0.6, -PLATE_T, y0, y0 + w, min(zin, zin + sz * CLIP_T), max(zin, zin + sz * CLIP_T))
+    barb = prism_xz([(x0, zin), (x0 - h, zin - sz * CLIP_NOSE), (x0 - 2 * h, zin)], y0, y0 + w)
     zo = zin + sz * CLIP_T                     # outer face of the post
     xr, r = -PLATE_T, CLIP_ROOT
-    fil_in = prism_xz([(xr, zin), (xr, zin - sz * r), (xr - r, zin)], y0, y0 + CLIP_W)
-    fil_out = prism_xz([(xr, zo), (xr, zo + sz * r), (xr - r, zo)], y0, y0 + CLIP_W)
+    fil_in = prism_xz([(xr, zin), (xr, zin - sz * r), (xr - r, zin)], y0, y0 + w)
+    fil_out = prism_xz([(xr, zo), (xr, zo + sz * r), (xr - r, zo)], y0, y0 + w)
     return post.fuse(barb).fuse(fil_in).fuse(fil_out)
 
 
@@ -138,12 +141,12 @@ def half(pins=True):
     for n in range(2):
         for (bx, by) in UNIT_HOLES:
             add.append(standoff(n * UNIT_PITCH + bx, Z0 + by, SPACER, pins))
-        for (sz, bx) in UNIT_CLIPS:
-            add.append(clip(sz, n * UNIT_PITCH + bx, Z0 if sz < 0 else Z0 + UNIT_H, -PLATE_T - SPACER - 1.6))
+        for (sz, bx, w) in UNIT_CLIPS:
+            add.append(clip(sz, n * UNIT_PITCH + bx, Z0 if sz < 0 else Z0 + UNIT_H, -PLATE_T - SPACER - 1.6, w))
     for (bx, by) in CTL_HOLES:
         add.append(standoff(CTL_Y0 + bx, CTL_Z0 + by, CTL_SPACER, pins))
-    for (sz, bx) in CTL_CLIPS:
-        add.append(clip(sz, CTL_Y0 + bx, CTL_Z0 if sz < 0 else CTL_Z0 + CTL_H, -PLATE_T - CTL_SPACER - 1.6))
+    for (sz, bx, w) in CTL_CLIPS:
+        add.append(clip(sz, CTL_Y0 + bx, CTL_Z0 if sz < 0 else CTL_Z0 + CTL_H, -PLATE_T - CTL_SPACER - 1.6, w))
     s = add[0]
     for a in add[1:]:
         s = s.fuse(a)
@@ -173,6 +176,8 @@ def unit_refs(n):
          # mated plug and the start of the lead, before it turns in to the bars
          "Unit%d_XT60_plug" % (n + 1): box(xf - 8.5, xf, y + 59.2, y + 75.8, Z0 - 25.0, Z0 - 0.4),
          "Unit%d_terminals" % (n + 1): box(xf - 14.3, xf, y + 21.5, y + 57.5, Z0 + 61.1, Z0 + 72.3)}
+    for k, gx in enumerate((15.0, 40.0)):      # front panel GH (J2, J52), horizontal: plug and cable leave over the edge
+        r["Unit%d_GH%s_plug" % (n + 1, "AB"[k])] = box(xf - 4.5, xf, y + gx - 4.73, y + gx + 4.73, Z0 + 65.3, Z0 + 72.0 + 12.0)
     for k, bx in enumerate((6.5, 31.5)):       # port modules: 7 mm standoffs, board, parts to 10 mm
         r["Unit%d_module%s" % (n + 1, "AB"[k])] = box(xf - 18.6, xf - 7.0, y + bx, y + bx + 22.9, Z0 + 1.5, Z0 + 59.9)
     return r
