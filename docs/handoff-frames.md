@@ -14,7 +14,7 @@ carrier hooked on the bus bar side.
 - Layout page (the canonical overview): https://claude.ai/artifact/EHnSezyqRZ5oaNb7SHNWJ6
   (version 23). Source copy: `mech/pod-layout/pod-layout.html` with `img/` and `smoke.js`.
 - Moved into this repo (granite) on 2026-11-26; `~/Granite/Hardware` is a symlink to `mech/`.
-- Tank spec sheet: `~/Granite/Documents/DCX_Specsheet_PRO9_V1.pdf`
+- Tank spec sheet: `"~/Granite/Documents/DCX PRO9 immersion tank spec sheet v1.pdf"`
 
 ## The one thing that bites: frame z points DOWN in the tank
 
