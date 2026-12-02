@@ -31,7 +31,15 @@ production prints are with the contact.**
   and undid both (config re-applied, nothing left wrongly on), so the
   2026-11-30 incident did not repeat - but its cause is not gone. Both
   units at once points at something shared (the 3V3 of the chain, the
-  I2C segment, a transient on the plane), not at one board. Next: put
+  I2C segment, a transient on the plane), not at one board. User,
+  2026-12-02: handling / moving the planes is sensitive, so the resets
+  likely line up with the board being touched (compare 2026-11-30:
+  moving node 1's motherboard tripped a slot via PGOOD loss). Suspect
+  the chain contact first (3V3 and I2C between the units): a wiggle
+  test on the chain connectors with the scope armed on a unit's 3V3
+  and the expander RESET, then decide between a mechanical fix
+  (retention, strain relief) and an electrical one (RC on RESET, more
+  bulk on the unit 3V3). Next: put
   the scope (tools/sds_capture.py) on a unit's 3V3 and RESET with a
   trigger on a dip, and see whether the resets line up with anything
   on the bench (a cycle, the switch, mains). `unit reset seen` lines
