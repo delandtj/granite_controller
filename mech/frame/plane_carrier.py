@@ -56,7 +56,8 @@ PLATE_T = 4.0         # ladder thickness
 SPACER = 6.0          # standoff between ladder and unit
 SO_D, PIN_D, PIN_H = 6.0, 2.9, 2.6     # standoff, pin for a 3.2 mm board hole, pin length (board 1.6 + 1)
 PILOT_D = 2.5         # for 3 mm self-tapping screws (switch supply)
-CLIP_T, CLIP_W, CLIP_GAP, CLIP_NOSE = 1.2, 8.0, 0.3, 0.9   # post thickness and width, gap to the board edge, barb height
+CLIP_T, CLIP_W, CLIP_GAP, CLIP_NOSE = 2.0, 8.0, 0.3, 0.9   # post thickness and width, gap to the board edge, barb height
+CLIP_ROOT = 1.5       # 45 degree fillet on both sides of the post root (1.2 mm posts broke off there)
 SLOT_W, SLOT_L = 3.4, 5.2              # screw slots in the struts
 SCREW_Y = (30.4, 155.2)                # slot centres: the frames' pilot holes are 0.7 mm either side
 SCREW_Z = (5.0, 205.0)
@@ -85,7 +86,7 @@ DC_Y0, DC_Z0 = 13.25, 13.0                 # corner of the converter on the pad
 CTL_W, CTL_H, CTL_SPACER = 105.0, 50.0, 10.0
 CTL_Y0, CTL_Z0 = 51.0, 12.0                # board corner (x 0, y 0), relative to the half
 CTL_HOLES = [(4.0, 4.0), (4.0, 46.0), (101.0, 4.0), (101.0, 46.0)]
-CTL_RAIL = (LEG_H, LEG_H + 12.0)           # rail along the top edge, under hole row board_y 4
+CTL_RAIL = (LEG_H - 3.0, LEG_H + 12.0)     # rail along the top edge, under hole row board_y 4 and its clips
 CTL_CLIPS = [(-1, 37.0), (-1, 77.0), (1, 1.0), (1, 95.0)]
 LEAD_WIN_Y, LEAD_WIN_Z = (147.0, 161.0), (66.0, 90.0)   # opening in the second strut for a 48 V lead
 
@@ -107,7 +108,11 @@ def clip(sz, y0, ze, xf):
     x0 = xf - 0.2
     post = box(x0 - 2 * h - 0.6, -PLATE_T, y0, y0 + CLIP_W, min(zin, zin + sz * CLIP_T), max(zin, zin + sz * CLIP_T))
     barb = prism_xz([(x0, zin), (x0 - h, zin - sz * CLIP_NOSE), (x0 - 2 * h, zin)], y0, y0 + CLIP_W)
-    return post.fuse(barb)
+    zo = zin + sz * CLIP_T                     # outer face of the post
+    xr, r = -PLATE_T, CLIP_ROOT
+    fil_in = prism_xz([(xr, zin), (xr, zin - sz * r), (xr - r, zin)], y0, y0 + CLIP_W)
+    fil_out = prism_xz([(xr, zo), (xr, zo + sz * r), (xr - r, zo)], y0, y0 + CLIP_W)
+    return post.fuse(barb).fuse(fil_in).fuse(fil_out)
 
 
 def standoff(y, z, hgt, pin=True):
