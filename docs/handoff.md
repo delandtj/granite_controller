@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-01)
+# Handoff - granite-plane (updated 2026-12-02)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -20,6 +20,38 @@ docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
+
+## 2026-12-02: provider wishes, OTA, expanders still resetting
+
+- **Open bench issue: the TCA6424A expanders still reset.** The plane
+  log of 0x30 (read 2026-12-02, after the controller OTA) has
+  `unit reset seen 0` and `unit reset seen 1` at the same plane time,
+  twice: 56759480 ms and 77498430 ms (about 15.8 h and 21.5 h after the
+  plane boot at `slot on 0 [3350 ms]`). The watcher of a57f5fc caught
+  and undid both (config re-applied, nothing left wrongly on), so the
+  2026-11-30 incident did not repeat - but its cause is not gone. Both
+  units at once points at something shared (the 3V3 of the chain, the
+  I2C segment, a transient on the plane), not at one board. Next: put
+  the scope (tools/sds_capture.py) on a unit's 3V3 and RESET with a
+  trigger on a dip, and see whether the resets line up with anything
+  on the bench (a cycle, the switch, mains). `unit reset seen` lines
+  only reach the controller log when the plane log is read (on
+  demand / on a latch), so poll `GET /api/v1/planes/0/log` to see
+  new ones.
+- Provider wishes (integration with my_provider_compute_metal):
+  `GET /api/v1/jobs/<command id>` (7f78417), `last_job` no longer
+  rewritten by the controller's own re-apply job (same), sim
+  `cert_sha256` over the DER (same); book updated (85112dd); the
+  proper fix is ADR 0008 (firmware/docs/adr, proposed): jobs and
+  commands as explicit state machines.
+- Off verbs on a rail that is already off now end `done` with no write
+  and no `hard_cut` (they read `rail cut, no shutdown` before and
+  wrote the slot off again).
+- API token `metal` installed on granite-b4499b for the provider's
+  bench tests (value given to the user, not stored here).
+- Controller OTA pull 2026-12-02 (ota_1, `valid`), jobs route checked
+  on the board with the `metal` token. The already-off fix is not on
+  the board yet.
 
 ## 2026-11-30 / 12-01: trips renamed, expanders that reset mid-run
 
