@@ -1980,3 +1980,51 @@ fn a_node_without_a_front_panel_is_driven_by_its_rail_alone() {
         "the node with a front panel was pressed"
     );
 }
+
+#[test]
+fn an_off_verb_on_a_rail_that_is_already_off_is_done_without_a_write() {
+    use granite_core::jobs::JobLog;
+    use granite_core::msg::CommandKind;
+    use granite_core::plane::NodeOptions;
+
+    let mut harness = Harness::new(&scenario());
+    harness.client.set_no_front_panel(1 << 9);
+    let opts = NodeOptions::DEFAULT.without_front_panel();
+
+    // The rail goes down once, for real: a hard cut.
+    let job = harness.do_verb(NodeCommand::off(10).with_opts(opts), 10_000);
+    assert_eq!(job.outcome, JobOutcome::Done, "{:?}", job.code);
+    assert!(!job.already_off);
+    assert!(harness.run_until(5_000, |h| h.node(10).power == PowerState::Off));
+
+    // Every off verb again: nothing to do, nothing written, and the
+    // ack is a plain `done`, not "rail cut, no shutdown".
+    for command in [
+        NodeCommand::off(10).with_opts(opts),
+        NodeCommand::force_off(10).with_opts(opts),
+        NodeCommand::ForcePowerOff { node: 10 },
+        NodeCommand::PowerOff { node: 10 },
+    ] {
+        let (_, writes_before) = harness.client.transaction_counts();
+        let job = harness.do_verb(command.clone(), 1_000);
+        let (_, writes_after) = harness.client.transaction_counts();
+        assert_eq!(job.outcome, JobOutcome::Done, "{command:?}");
+        assert!(job.already_off, "{command:?}");
+        assert_eq!(writes_before, writes_after, "{command:?} wrote");
+
+        let mut log = JobLog::new();
+        log.note(
+            "c-1",
+            CommandKind::Off,
+            granite_core::Target::Node(10),
+            &[granite_core::jobs::SubmittedJob::new(job.id, vec![10])],
+            0,
+        );
+        let reply = log.finish(&job, 1).reply.expect("an ack");
+        assert_eq!(reply.result.as_deref(), Some("done"), "{command:?}");
+        assert!(!reply.hard_cut, "{command:?}");
+    }
+    // Still remembered as intended off.
+    assert!(harness.run_until(3_000, |h| h.client.intended_off() == [10]));
+    assert_eq!(harness.node(10).power, PowerState::Off);
+}

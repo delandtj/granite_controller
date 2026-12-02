@@ -1261,6 +1261,7 @@ mod tests {
                 finished_ms: 2_000,
                 rail_cut: false,
                 latched: None,
+                already_off: false,
             }
         }
 

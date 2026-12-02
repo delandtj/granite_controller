@@ -666,6 +666,20 @@ impl NodeCommand {
         }
     }
 
+    /// True for a verb whose goal is met by a rail that is already off:
+    /// every off verb. With the slot reporting its rail off (neither
+    /// ENABLED nor PGD) the client ends such a job `done` without a
+    /// write (ADR 0004: `on` and `off` are idempotent).
+    pub const fn done_if_rail_off(&self) -> bool {
+        matches!(
+            self,
+            NodeCommand::Off { .. }
+                | NodeCommand::ForceOff { .. }
+                | NodeCommand::ForcePowerOff { .. }
+                | NodeCommand::PowerOff { .. }
+        )
+    }
+
     /// True for a verb that ends with the rail up, which clears the
     /// node from the intended-OFF set.
     pub const fn intends_rail_on(&self) -> bool {
@@ -1274,6 +1288,10 @@ pub struct FinishedJob {
     /// latch's name as its text, however well the plane's own result
     /// read: a command the plane accepted is not a rail that is up.
     pub latched: Option<SlotLatch>,
+    /// The verb asked for the rail off and the slot already reported it
+    /// off when the job started, so no write went out. Such a job ends
+    /// `done` and is never a hard cut: nothing was taken away.
+    pub already_off: bool,
 }
 
 impl FinishedJob {

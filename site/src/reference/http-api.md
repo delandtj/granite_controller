@@ -105,7 +105,9 @@ configuration. A completed plane job (an MQTT ack, or a `?wait=1`
 reply) has two more fields, present only when they are true:
 `hard_cut` (the verb took the host's power away with no shutdown tried:
 `force_power_off`, or `off`, `force_off` and `cycle` on a node with no
-front panel; `result` then reads `rail cut, no shutdown`) and
+front panel; `result` then reads `rail cut, no shutdown`; never on a
+node whose rail was already off, where every off verb ends `done`
+without a write) and
 `rail_cut` (the controller cut the slot's rail itself to finish an
 `off` or a `force_off`). A command with `data` (`config_get`,
 `plane_log`) carries it in `data`. A node verb on target `all` becomes one job per present

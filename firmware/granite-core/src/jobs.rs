@@ -380,7 +380,8 @@ impl JobLog {
         // so, in the flag and in words (ADR 0004, "Nodes without a front
         // panel"). A group keeps its count as its text; the flag still
         // records what happened.
-        let hard_cut = finished.command.hard_cut();
+        // A verb that found the rail already off took nothing away.
+        let hard_cut = finished.command.hard_cut() && !finished.already_off;
         let text = if hard_cut && outcome.is_ok() && total <= 1 {
             String::from(crate::plane::HARD_CUT_TEXT)
         } else {
@@ -559,6 +560,7 @@ mod tests {
             finished_ms: 500,
             rail_cut: false,
             latched: None,
+            already_off: false,
         }
     }
 

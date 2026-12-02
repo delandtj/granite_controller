@@ -247,6 +247,9 @@ struct Job {
     /// turns a plane's `ok` into a failed job
     /// ([`StageCondition::SlotUnlatched`]).
     latched: Option<SlotLatch>,
+    /// An off verb found the rail already off and sent nothing
+    /// ([`FinishedJob::already_off`]).
+    already_off: bool,
 }
 
 /// Everything the client knows and schedules for one address.
@@ -1159,15 +1162,53 @@ impl PlaneClient {
             watch: None,
             rail_cut: false,
             latched: None,
+            already_off: false,
         };
         let absent = job.stages.is_empty() || !self.targets_present(&job);
+        let already_off = !absent && self.rail_already_off(&job.command);
         self.jobs.push(job);
         if absent {
             self.finish_job(id, JobOutcome::Absent, now_ms);
             return id;
         }
+        if already_off {
+            if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                job.already_off = true;
+            }
+            self.finish_job(id, JobOutcome::Done, now_ms);
+            return id;
+        }
         self.start_stage(id, now_ms);
         id
+    }
+
+    /// True for an off verb whose every node's slot reports its rail off
+    /// (neither ENABLED nor PGD) on a SUMMARY the client has read: the
+    /// verb has nothing to do. A slot the client has no SUMMARY for yet
+    /// is not known to be off.
+    fn rail_already_off(&self, command: &Command) -> bool {
+        let Command::Node(node_command) = command else {
+            return false;
+        };
+        if !node_command.done_if_rail_off() {
+            return false;
+        }
+        let nodes = node_command.nodes();
+        !nodes.is_empty()
+            && nodes.iter().all(|node| {
+                let Some((address, slot)) = node_location(*node) else {
+                    return false;
+                };
+                let Some(n) = granite_proto::plane_of_address(address) else {
+                    return false;
+                };
+                self.planes[n as usize].plane.node(slot).is_some_and(|s| {
+                    s.summary_ms != 0
+                        && !s.status.intersects(
+                            granite_proto::SlotStatus::ENABLED | granite_proto::SlotStatus::PGD,
+                        )
+                })
+            })
     }
 
     /// True when every node, unit and plane the job names is there.
@@ -1737,6 +1778,7 @@ impl PlaneClient {
             finished_ms: now_ms,
             rail_cut: job.rail_cut,
             latched: job.latched,
+            already_off: job.already_off,
         });
     }
 
