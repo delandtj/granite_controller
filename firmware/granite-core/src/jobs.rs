@@ -43,6 +43,71 @@ pub const MAX_PENDING: usize = crate::MAX_NODES;
 /// Last jobs the log keeps per node. One per node id.
 pub const MAX_LAST: usize = crate::MAX_NODES;
 
+/// Finished commands the log remembers for `GET /api/v1/jobs/<id>`.
+///
+/// A client polls its command soon after it submitted it; sixteen covers
+/// a verb on every node of two planes with room to spare. The oldest is
+/// dropped first, and a forgotten command answers 404.
+pub const MAX_DONE: usize = 16;
+
+/// One command as `GET /api/v1/jobs/<id>` reports it: running, or how it
+/// ended (the same fields as its final ack).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JobRecord {
+    /// The command id.
+    pub id: String,
+    /// `pending` or `done`.
+    pub state: &'static str,
+    /// The verb.
+    pub verb: String,
+    /// What it acts on.
+    pub target: Target,
+    /// The nodes it acts on.
+    pub nodes: Vec<NodeId>,
+    /// The first plane job it became (what its acks carry).
+    pub job: JobId,
+    /// When it was accepted \[ms\].
+    pub started_ms: u64,
+    /// When it finished \[ms\].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_ms: Option<u64>,
+    /// Whether it succeeded, once done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    /// The final result text, once done and ok.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// The error text, once done and failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// As the final ack's `hard_cut`.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub hard_cut: bool,
+    /// As the final ack's `rail_cut`.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub rail_cut: bool,
+}
+
+impl JobRecord {
+    fn pending(p: &PendingJob) -> Self {
+        JobRecord {
+            id: p.command_id.clone(),
+            state: "pending",
+            verb: String::from(p.verb.as_str()),
+            target: p.target,
+            nodes: p.nodes.clone(),
+            job: p.job(),
+            started_ms: p.submitted_ms,
+            finished_ms: None,
+            ok: None,
+            result: None,
+            error: None,
+            hard_cut: false,
+            rail_cut: p.rail_cut,
+        }
+    }
+}
+
 /// One plane job a command became, as [`crate::dispatch::dispatch`]
 /// submitted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +188,7 @@ pub struct JobDone {
 pub struct JobLog {
     pending: VecDeque<PendingJob>,
     last: BTreeMap<NodeId, LastJob>,
+    done: VecDeque<JobRecord>,
 }
 
 impl JobLog {
@@ -258,14 +324,27 @@ impl JobLog {
             nodes = entry.as_ref().map(|e| e.2.clone()).unwrap_or_default();
         }
         for node in &nodes {
-            let mut record = self.last.get(node).cloned().unwrap_or(LastJob {
-                id: command_id.clone(),
-                job: finished.id,
-                verb: String::from(finished.command.verb()),
-                started_ms: finished.submitted_ms,
-                finished_ms: None,
-                result: None,
-            });
+            // Only this command's own record is finished in place. A job
+            // of another command (or one the client submitted itself,
+            // like the intended-OFF re-apply) writes a record of its own,
+            // so a caller's id never ends up next to a job number and an
+            // outcome that are not its own. A record of another command
+            // that is still running is left alone.
+            let existing = self.last.get(node);
+            if existing.is_some_and(|r| r.id != command_id && r.result.is_none()) {
+                continue;
+            }
+            let mut record = existing
+                .filter(|r| r.id == command_id)
+                .cloned()
+                .unwrap_or(LastJob {
+                    id: command_id.clone(),
+                    job: finished.id,
+                    verb: String::from(finished.command.verb()),
+                    started_ms: finished.submitted_ms,
+                    finished_ms: None,
+                    result: None,
+                });
             record.job = finished.id;
             record.finished_ms = Some(now_ms);
             record.result = Some(result.clone());
@@ -341,6 +420,20 @@ impl JobLog {
                 rail_cut,
             }
         };
+        if let Some(p) = pending.as_ref() {
+            while self.done.len() >= MAX_DONE {
+                self.done.pop_front();
+            }
+            let mut record = JobRecord::pending(p);
+            record.state = "done";
+            record.finished_ms = Some(now_ms);
+            record.ok = Some(reply.ok);
+            record.result = reply.result.clone();
+            record.error = reply.error.clone();
+            record.hard_cut = reply.hard_cut;
+            record.rail_cut = reply.rail_cut;
+            self.done.push_back(record);
+        }
         JobDone {
             pending,
             reply: Some(reply),
@@ -354,8 +447,26 @@ impl JobLog {
         self.last.get(&node)
     }
 
-    /// Copy the per-node records into a snapshot.
+    /// A command by id: still running, or among the last [`MAX_DONE`]
+    /// that finished.
+    pub fn record(&self, command_id: &str) -> Option<JobRecord> {
+        if let Some(p) = self.pending.iter().find(|p| p.command_id == command_id) {
+            return Some(JobRecord::pending(p));
+        }
+        self.done.iter().rev().find(|r| r.id == command_id).cloned()
+    }
+
+    /// Every command the log can answer for, running ones first.
+    pub fn records(&self) -> Vec<JobRecord> {
+        let mut out: Vec<JobRecord> = self.pending.iter().map(JobRecord::pending).collect();
+        out.extend(self.done.iter().rev().cloned());
+        out
+    }
+
+    /// Copy the per-node records into a snapshot, and the commands for
+    /// `GET /api/v1/jobs/<id>`.
     pub fn apply(&self, observed: &mut Observed) {
+        observed.jobs = self.records();
         for node in observed.nodes.iter_mut() {
             if let Some(record) = self.last.get(&node.node) {
                 node.last_job = Some(record.clone());
@@ -665,5 +776,66 @@ mod tests {
         }
         assert_eq!(log.len(), MAX_PENDING);
         assert!(log.pending(1).is_none(), "the oldest went first");
+    }
+
+    #[test]
+    fn a_reapply_does_not_rewrite_the_callers_record() {
+        let mut log = JobLog::new();
+        log.note("c-1", CommandKind::Off, Target::Node(3), &one(7, 3), 100);
+        log.finish(&finished(7, JobOutcome::Done), 500);
+        // The controller's own OFF re-apply: no command behind it.
+        let reapply = FinishedJob {
+            id: 9,
+            command: PlaneJobCommand::Node(NodeCommand::PowerOff { node: 3 }),
+            ..finished(9, JobOutcome::Done)
+        };
+        log.finish(&reapply, 900);
+        let record = log.last(3).expect("a last job");
+        assert_eq!(record.job, 9);
+        assert_ne!(record.id, "c-1", "the re-apply has its own record");
+        assert_eq!(record.verb, "power_off");
+        // The caller's command is still answered by id.
+        let mine = log.record("c-1").expect("remembered");
+        assert_eq!((mine.state, mine.job, mine.ok), ("done", 7, Some(true)));
+    }
+
+    #[test]
+    fn another_commands_job_leaves_a_running_record_alone() {
+        let mut log = JobLog::new();
+        log.note("c-1", CommandKind::On, Target::Node(3), &one(7, 3), 100);
+        log.note("c-2", CommandKind::Off, Target::Node(3), &one(8, 3), 200);
+        log.finish(&finished(7, JobOutcome::Done), 500);
+        let record = log.last(3).expect("a last job");
+        assert_eq!((record.id.as_str(), record.job), ("c-2", 8));
+        assert_eq!(record.result, None);
+    }
+
+    #[test]
+    fn a_command_is_found_by_id_while_running_and_after() {
+        let mut log = JobLog::new();
+        log.note("c-1", CommandKind::On, Target::Node(3), &one(7, 3), 100);
+        let running = log.record("c-1").expect("running");
+        assert_eq!((running.state, running.job), ("pending", 7));
+        assert_eq!(running.ok, None);
+        log.finish(&finished(7, JobOutcome::Failed), 500);
+        let done = log.record("c-1").expect("finished");
+        assert_eq!(done.state, "done");
+        assert_eq!(done.ok, Some(false));
+        assert_eq!(done.finished_ms, Some(500));
+        assert!(done.error.is_some());
+        assert!(log.record("c-9").is_none());
+    }
+
+    #[test]
+    fn finished_commands_are_kept_up_to_a_limit() {
+        let mut log = JobLog::new();
+        for i in 0..(MAX_DONE as u32 + 4) {
+            let id = alloc::format!("c-{i}");
+            log.note(&id, CommandKind::On, Target::Node(3), &one(i + 1, 3), 100);
+            log.finish(&finished(i + 1, JobOutcome::Done), 200);
+        }
+        assert!(log.record("c-0").is_none(), "the oldest went first");
+        assert!(log.record(&alloc::format!("c-{}", MAX_DONE + 3)).is_some());
+        assert_eq!(log.records().len(), MAX_DONE);
     }
 }

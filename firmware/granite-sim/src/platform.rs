@@ -291,10 +291,29 @@ pub fn random_token() -> String {
 }
 
 /// SHA-256 of a PEM blob, hex, as the fingerprint the page shows.
-pub fn sha256_hex(data: &str) -> String {
+pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(data.as_bytes());
+    let digest = sha2::Sha256::digest(data);
     digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The certificate fingerprint `/id` reports: SHA-256 of the DER, as the
+/// board computes it (`granite-fw` `identity::cert_fingerprint`) and as
+/// `openssl x509 -outform der | sha256sum` prints it. Empty when the PEM
+/// does not decode.
+pub fn cert_fingerprint(pem: &str) -> String {
+    use base64::Engine as _;
+    let b64: String = pem
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with("-----BEGIN"))
+        .skip(1)
+        .take_while(|l| !l.starts_with("-----END"))
+        .collect();
+    match base64::engine::general_purpose::STANDARD.decode(b64) {
+        Ok(der) => sha256_hex(&der),
+        Err(_) => String::new(),
+    }
 }
 
 impl Identity for SimIdentity {
@@ -307,7 +326,7 @@ impl Identity for SimIdentity {
     }
 
     fn cert_sha256(&self) -> String {
-        sha256_hex(&self.cert_pem)
+        cert_fingerprint(&self.cert_pem)
     }
 
     fn recovery_token_once(&mut self) -> Option<String> {
@@ -504,5 +523,17 @@ impl Rng for SimRng {
     fn fill(&mut self, out: &mut [u8]) {
         use rand::Rng as _;
         rand::rng().fill_bytes(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cert_fingerprint_hashes_the_der() {
+        let pem = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
+        assert_eq!(
+            super::cert_fingerprint(pem),
+            "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+        );
     }
 }

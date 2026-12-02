@@ -1056,6 +1056,8 @@ pub enum Route {
     State,
     /// `GET /api/v1/nodes`.
     Nodes,
+    /// `GET /api/v1/jobs/<command id>`.
+    Job(String),
     /// `POST /api/v1/nodes/<target>/<action>`: `<target>` is a node id,
     /// `all`, `planeN` or `planeN.unitU`.
     NodeAction {
@@ -1197,6 +1199,7 @@ pub fn route_of(path: &str) -> Option<Route> {
         ["status"] => Route::Status,
         ["state"] => Route::State,
         ["nodes"] => Route::Nodes,
+        ["jobs", id] => Route::Job(String::from(*id)),
         ["nodes", target, action] => Route::NodeAction {
             target: Target::parse(target)?,
             action: CommandKind::from_str_opt(action).filter(|k| k.is_plane_verb())?,
@@ -1305,6 +1308,7 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
             }
         }
         (Route::Nodes, Get | Head) => nodes(ctx),
+        (Route::Job(id), Get | Head) => job(id, ctx),
         (Route::NodeAction { target, action }, Post) => node_action(*target, *action, req, ctx),
         (Route::Planes, Get | Head) => planes(ctx),
         (Route::Plane(n), Get | Head) => plane(*n, ctx),
@@ -1795,6 +1799,21 @@ fn plane_log(number: u8, ctx: &mut ApiCtx<'_>) -> ApiResponse {
         .and_then(|d| d.get("stale").and_then(Value::as_bool))
         .unwrap_or(false);
     ApiResponse::ok(json!({"ok": true, "plane": number, "lines": lines, "stale": stale}))
+}
+
+/// `GET /api/v1/jobs/<command id>`: one command, running or among the
+/// last [`crate::jobs::MAX_DONE`] that finished, by the `id` its submit
+/// answered with. A verb whose submit already gave the final answer (a
+/// refusal, `done` with nothing to do) never became a job and answers
+/// 404, as does one the log has forgotten.
+fn job(id: &str, ctx: &mut ApiCtx<'_>) -> ApiResponse {
+    match ctx.observed.jobs.iter().find(|r| r.id == id) {
+        Some(record) => match serde_json::to_value(record) {
+            Ok(v) => ApiResponse::ok(v),
+            Err(e) => ApiResponse::error(500, e.to_string()),
+        },
+        None => ApiResponse::error(404, "no such job"),
+    }
 }
 
 /// Longest a node action may hold its HTTP reply with `?wait=1`.

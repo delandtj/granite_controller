@@ -560,6 +560,11 @@ pub struct Observed {
     pub mqtt_connected: Stamped<bool>,
     /// Seconds since boot.
     pub uptime_s: Stamped<u32>,
+    /// Running and recently finished commands, for
+    /// `GET /api/v1/jobs/<id>` ([`crate::jobs::JobLog::records`]). Not
+    /// part of the published state.
+    #[serde(skip)]
+    pub jobs: Vec<crate::jobs::JobRecord>,
 }
 
 impl Default for Observed {
@@ -577,6 +582,7 @@ impl Default for Observed {
             link_up: Stamped::never(false),
             mqtt_connected: Stamped::never(false),
             uptime_s: Stamped::never(0),
+            jobs: Vec::new(),
         }
     }
 }

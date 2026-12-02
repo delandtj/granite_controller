@@ -1970,3 +1970,32 @@ fn the_switch_routes_report_the_ports_and_the_learned_macs() {
     );
     assert_eq!(r.status, 405);
 }
+
+#[test]
+fn a_submitted_verb_can_be_polled_by_its_id() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+    let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/nodes/1/on")
+        .with_auth(Auth::Session(session.clone()))
+        .with_body(b"{}"));
+    assert_eq!(body_json(&r)["result"], "accepted", "{}", body_text(&r));
+    let id = body_json(&r)["id"].as_str().unwrap().to_string();
+    let job = body_json(&r)["job"].clone();
+
+    // The transport copies the log into the snapshot every tick.
+    rig.commands.jobs.apply(&mut rig.observed);
+    let r = rig.go(ApiRequest::new(Method::Get, format!("/api/v1/jobs/{id}"))
+        .with_auth(Auth::Session(session.clone())));
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    let v = body_json(&r);
+    assert_eq!(v["id"], id.as_str());
+    assert_eq!(v["state"], "pending");
+    assert_eq!(v["verb"], "on");
+    assert_eq!(v["job"], job);
+
+    let r = rig.go(ApiRequest::new(Method::Get, "/api/v1/jobs/api-999")
+        .with_auth(Auth::Session(session.clone())));
+    assert_eq!(r.status, 404);
+    let r = rig.go(ApiRequest::new(Method::Get, format!("/api/v1/jobs/{id}")));
+    assert_eq!(r.status, 401);
+}
