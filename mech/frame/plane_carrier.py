@@ -287,6 +287,13 @@ def main():
     Mesh.export([mf], HERE + "plane_carrier_half.stl")
     Mesh.export([mf], HERE + "plane_carrier_half.3mf")
     doc.removeObject("print_mesh")
+    po = doc.addObject("Part::Feature", "PlaneCarrierHalf")
+    q = p.copy()
+    q.transformShape(q.Placement.toMatrix(), True)   # bake the centring move into the solid
+    q.Placement = App.Placement()
+    po.Shape = q
+    Import.export([po], HERE + "plane_carrier_half.step")   # same orientation, exact solid
+    doc.removeObject("PlaneCarrierHalf")
     chk = Mesh.Mesh(HERE + "plane_carrier_half.stl")
     print("CHK stl bbox", chk.BoundBox, "vol", round(chk.Volume), "solid", chk.isSolid(), "nonmanifold", chk.hasNonManifolds())
 
