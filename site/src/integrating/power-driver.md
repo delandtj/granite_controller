@@ -87,18 +87,38 @@ Submit, then poll, as below.
 
 ## Learning the outcome
 
-Poll `GET /api/v1/nodes` (or `GET /api/v1/state`, which carries the same
-`nodes` array) every one to two seconds and find the node by its
-`node` field. Its `last_job` is the last job the controller gave it:
+Poll `GET /api/v1/jobs/<id>` every one to two seconds, with the `id`
+the submit answered with (not the `job` number):
+
+```json
+{"id":"api-9","state":"done","verb":"off","target":5,"nodes":[5],
+ "job":12,"started_ms":20652,"finished_ms":41802,"ok":true,"result":"done"}
+```
+
+- While `state` is `pending` it is still running (the node also shows
+  `"busy":true`). `state: done` adds `finished_ms`, `ok`, and `result`
+  (or `error` when `ok` is false), the same text as the final MQTT ack
+  and the `?wait=1` reply.
+- A 404 means the controller no longer remembers the command: it keeps
+  the last 16 finished ones, and none across a controller reboot. Read
+  the node's `power` and `host` from `GET /api/v1/nodes` instead.
+
+The node's own `last_job` in `GET /api/v1/nodes` (or
+`GET /api/v1/state`) carries the same outcome for the last command
+that touched it:
 
 ```json
 "last_job":{"id":"api-9","job":12,"verb":"off",
             "started_ms":20652,"finished_ms":41802,"result":"done"}
 ```
 
-- While `job` is the number from the submit and `finished_ms` and
-  `result` are absent, it is still running (the node also shows
-  `"busy":true`).
+Match it on `id`, never on `job`: the job number is the plane's
+counter, and a job the controller starts by itself (putting an
+intended-off node back off after a plane lost power) writes a record
+of its own with its own id. A `last_job` whose `id` is not the
+submitted one means something else has acted on the node since; use
+`GET /api/v1/jobs/<id>` for the submitted command.
+
 - `result` is then one of:
 
 | `result` | Meaning for the client |
@@ -111,10 +131,6 @@ Poll `GET /api/v1/nodes` (or `GET /api/v1/state`, which carries the same
 | `link_lost` | The plane stopped answering mid-job. The node's state tells what happened. |
 | `timed_out` | The plane answered but never finished. |
 
-- A `job` number in `last_job` that is higher than the one submitted
-  means a later command (an operator, a rule) has replaced it; the
-  submitted job's outcome is no longer readable. Read the node's
-  `power` and `host` instead.
 - Give up after the controller's own limit plus a margin: 120 s for
   `on` and `cycle`, and `t_soft_off_s` + 90 s for `off` (the node's
   `t_soft_off_s` is in the `settings` of `GET /api/v1/nodes`, 120 s
@@ -173,7 +189,8 @@ told, and it acts on it without the client:
 
 A controller reboot (update, crash, power) changes no rail and presses
 no button; the planes keep running. Jobs that were pending when it went
-down are not reported: their `last_job` is gone. A client that sees
+down are not reported: their `last_job` is gone and
+`GET /api/v1/jobs/<id>` answers 404. A client that sees
 `uptime_s` in `GET /id` go down, or loses the connection while a job
 runs, re-reads `GET /api/v1/nodes` and takes the node's `power` and
 `host` as the outcome. Job numbers start again after a reboot.

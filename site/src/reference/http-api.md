@@ -43,6 +43,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/state` | yes | The state snapshot (same as the MQTT `state` payload) |
 | GET | `/api/v1/nodes` | yes | `{ok, settings: <nodes section>, nodes: [...], verbs: [...]}`; `nodes` is the `nodes` array of the state payload, `verbs` the fourteen plane verbs |
 | POST | `/api/v1/nodes/<target>/<verb>` | yes | Submit a plane verb. `<target>` is a node id `1`..`64`, `all`, `planeN` or `planeN.unitU`; `<verb>` is one of `on`, `off`, `force_off`, `force_button_off`, `force_power_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. The body is the `args` object, bare or as `{"args":{..}}` (optional). 200 with `accepted` and the `job` id, 400 when refused. Add `?wait=1` to hold the reply until the plane reports (30 s cap, see below). An unknown verb or a malformed target is a 404 |
+| GET | `/api/v1/jobs/<id>` | yes | One submitted command by the `id` its submit answered with: `{id, state, verb, target, nodes, job, started_ms}`, `state` `pending` or `done`; once `done` also `finished_ms`, `ok` and `result` or `error` (the same text as the final ack), and `hard_cut` / `rail_cut` when true. 404 for a command the controller no longer remembers (it keeps the last 16 finished, and none across a reboot) and for one whose submit was already final (a refusal, or `done` with nothing to do) |
 | GET | `/api/v1/planes` | yes | `{ok, planes: [...], update_policy}`; `planes` is the `planes` array of the state payload |
 | GET | `/api/v1/planes/<0-7>` | yes | `{ok, plane: {..}, nodes: [..]}`: the controller's full model of one plane and its present nodes, in raw plane units (see below); 404 if the plane does not answer |
 | GET | `/api/v1/planes/<0-7>/units` | yes | `{ok, plane, units: [..]}`: the unit boards of one plane, raw units; 404 if the plane does not answer |
@@ -110,8 +111,9 @@ front panel; `result` then reads `rail cut, no shutdown`) and
 `plane_log`) carries it in `data`. A node verb on target `all` becomes one job per present
 node, and `job` is the first of the group. A refusal has `ok: false`
 and the reason in `error`. The outcome of a plane job is not in the
-HTTP reply: read `nodes[i].last_job` in `/api/v1/state`, or the MQTT
-`event` and `ack` topics. See
+HTTP reply: poll `GET /api/v1/jobs/<id>` with the reply's `id`, read
+`nodes[i].last_job` in `/api/v1/state`, or follow the MQTT `event` and
+`ack` topics. See
 [Controlling nodes](../operation/nodes.md) for the outcomes and the
 reasons.
 
