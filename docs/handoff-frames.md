@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-02. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -114,6 +114,20 @@ they sit on the carrier's pin standoffs with clips (next section).
 - Boards: standoffs with a 2.9 mm pin (board holes assumed 3.2 mm) and clips whose barb faces
   are 30 degrees off the post, the user's rule for printing without supports. Prints frame
   side down. Clips are untested and bend across the layers.
+- Clips changed 2026-12-02 (89259e5, 809496b), after the first PLA print:
+  - The 1.2 mm posts broke off easily at the root (they bend across the layers). Now
+    CLIP_T 2.0 with 1.5 mm 45 degree fillets on both sides of the root (CLIP_ROOT).
+    Snap-in strain goes from about 0.8 to 1.4 %: fine in PETG, tight in PLA. If a post
+    cracks while snapping in, reduce the catch (CLIP_NOSE / CLIP_GAP), not the post.
+  - The controller rail (CTL_RAIL) starts 3 mm lower so its edge clips stay on plastic.
+  - The units' far-edge clip at board x 10..18 blocked J2, the front panel GH plug, on
+    every unit. Far edge, board x: J2 10.3..19.7, J1 21.9..32.1, J52 35.3..44.7,
+    J51 46.9..57.1, Q202/Q203 60..71.4. The clip is now x 4.8..9.8, 5 mm wide (UNIT_CLIPS
+    carry a width): below x 4.6 the first unit's clip stands over the notch for the
+    neighbour's tongue. unit_refs has both GH plug envelopes, so the clash check catches it.
+  - The generator also writes `plane_carrier_half.step` (one half, print orientation, same
+    as the 3mf). The 3mf is the bare mesh: load it into the slicer settings again.
+  - Reprint of one half started 2026-12-02, not yet checked.
 - Decided (user, 2026-12-01): the unit boards mount this way, on the 2.9 mm pins with clips,
   no screws. The clip fit is still to be checked: make one, test it (open checks below).
   The core (infra frame) and the carrier itself keep the 3 mm self-tapping screws.
@@ -154,6 +168,8 @@ Mon 2026-11-23, controller and plane boards arrive (a carrier half is printed):
 - controller link plug (9.0 mm) has 1.0 mm over the ladder
 - the 2.9 mm pins in the board holes; the clips snapping over the edge without breaking
   (make one, test: the unit mount on pins and clips is decided, 2026-12-01, the fit is not)
+- reprinted half (2026-12-02): the 2.0 mm clips survive snap-in and handling; a GH plug goes
+  into J2 beside the moved clip (about 0.5 mm in the model)
 - front panel cable: the unit connector is 4 pins (JST GH: 1 PWR_SW, 2 RST_SW, 3 PLED+,
   4 PLED-), by design one less than controller rev C (JST PH 5p with node GND on pin 3).
   Presses return through the 19 V cable, so they need it plugged in. With a meter on the
