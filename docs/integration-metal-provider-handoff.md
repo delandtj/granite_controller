@@ -1,7 +1,7 @@
 # Controller integration with my_provider_compute_metal: start here
 
 Restart point for the next big documentation job, written 2026-11-29,
-updated 2026-12-01. Self-contained; bench history is docs/handoff.md.
+updated 2026-12-03. Self-contained; bench history is docs/handoff.md.
 
 ## Status (2026-12-01)
 
@@ -13,6 +13,59 @@ the /api/v1/switch/* routes, node-to-port binding), the provider-specific page i
 the Granite book (integrating/metal-provider.md), not in the
 provider's manual (user, 2026-12-01), the RB5009 layout built
 and tested on a real router, and the broker's home.
+
+## RB5009 metal provider: setup started 2026-12-02 (resume here)
+
+Goal (user, 2026-12-02): the Hero integration. Timur is away for a few
+days, so the router is prepared ahead of him. The guide is the ebook
+"RB5009 -> Granite metal provider" (user's copy:
+~/Downloads/Telegram Desktop/rb5009-granite-metal-provider-ebook.html).
+The bench MQTT broker and the viewer stay.
+
+Where things are:
+
+- Router: MikroTik (Routerboard MAC 38:32:7a:7b:7d:76), ether1 on the
+  bench LAN by DHCP at **192.168.64.132**, link-local
+  fe80::3a32:7aff:fe7b:7d76 on the workstation's `public` bridge.
+  SSH, WebFig and WinBox (8291) answer. 192.168.88.1 is its LAN side;
+  nothing from the workstation is cabled there, so work over ether1.
+  Not yet confirmed that it is the RB5009 (model, RouterOS version
+  unread).
+- Login: `admin` with an empty password is refused. Waiting for the
+  password from the user (or a dedicated setup user).
+- Controller: granite-b4499b, 192.168.64.137, site bench.
+- MQTT: broker on the workstation, 192.168.64.99:8883 TLS + password,
+  CA ~/.local/share/granite-mqtt/ca.crt. Logins and passwords are in
+  **~/granite-bench-mqtt.txt** (mode 600, not in git). Give other
+  clients the `bench` login or a new one, not the controller's.
+
+Next steps:
+
+1. With the login, read only: /system/resource, /system/routerboard,
+   /system/package, /system/device-mode, interfaces, bridge (ports,
+   VLANs), IP addresses, DHCP, firewall, /ip/service, USB disks.
+2. Propose the full command list, apply only after the user's OK, in
+   Safe Mode, bridge vlan-filtering last, one port kept outside the
+   bridge:
+   - RouterOS 7.13 or newer, the container package (ebook 1.1, 1.2);
+   - `/system/device-mode/update container=yes`, then the user presses
+     the reset button within 5 minutes (1.3);
+   - USB stick or SSD, 8 GB or more, plugged in by the user (1.4);
+   - LAN off 192.168.88.0/24 (also not 192.168.0.0/24, 10.20.0.0/24);
+     proposed 10.30.0.0/24, DHCP on, SSH on (1.5, 1.6);
+   - Granite site network (site/src/integrating/site-network.md):
+     management VLAN 10 (proposed 10.30.10.0/24, own firewall) as
+     PVID on the block-uplink port, data VLAN 100 tagged and bridged
+     onto the provider LAN. Which port takes the Sodola uplink: ask;
+   - WireGuard `wg-operator`, 10.77.0.5/24, peer
+     88.99.147.220:51820 with the hub key from the ebook 2.1, in the LAN
+     interface list.
+3. Waiting on others: Timur or Kristof run
+   `/root/wg-add-router <name> <router pubkey> 5 <lan cidr>` on
+   kristof1 (ebook 2.2); then the Cloud Operator page
+   (metal.admin.granite.geomind.io, Metal -> Providers -> Add a
+   router), the broker settings from the ebook (4), Configure, follow
+   idoladc for images, and Timur grants the provider role (6).
 
 ## The job
 
