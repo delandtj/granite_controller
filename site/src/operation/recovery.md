@@ -48,7 +48,7 @@ rate-limited to one attempt per minute and logged as a security event.
 
 ```sh
 curl -sk -X POST -d '{"token":"XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"}' https://<addr>/recover
-# -> {"v":1,"id":"api-7","ok":true,"result":"accepted","error":null}
+# -> {"v":1,"id":"api-7f3a91c2-7","ok":true,"result":"accepted","error":null}
 ```
 
 **With the fleet recovery key**, from the workstation that holds the

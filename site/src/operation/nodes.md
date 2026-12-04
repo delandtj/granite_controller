@@ -214,7 +214,7 @@ A command is checked and **accepted**, and the reply carries the plane
 job it became:
 
 ```json
-{"v":1,"id":"api-9","ok":true,"result":"accepted","error":null,"job":12}
+{"v":1,"id":"api-7f3a91c2-9","ok":true,"result":"accepted","error":null,"job":12}
 ```
 
 The plane reports the outcome some time later. It then shows up as an
@@ -398,9 +398,9 @@ A script that wants the outcome in the reply adds `?wait=1`:
 
 ```sh
 curl -sk -H "Authorization: Bearer $T" -X POST "$B/api/v1/nodes/9/clear_latch?wait=1"
-# {"v":1,"id":"api-11","ok":true,"result":"done","error":null,"job":3}
+# {"v":1,"id":"api-7f3a91c2-11","ok":true,"result":"done","error":null,"job":3}
 curl -sk -H "Authorization: Bearer $T" -X POST "$B/api/v1/nodes/10/on?wait=1"
-# 400: {"v":1,"id":"api-14","ok":false,"result":null,"error":"failed: conflict","job":7}
+# 400: {"v":1,"id":"api-7f3a91c2-14","ok":false,"result":null,"error":"failed: conflict","job":7}
 ```
 
 The wait is capped at 30 seconds; past that the reply is `accepted`
