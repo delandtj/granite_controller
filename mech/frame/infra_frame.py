@@ -51,7 +51,19 @@ CORE_X0, CORE_ZTOP = 130.0, 93.5     # lx of board x = 0 (18 mm in from the bus 
 CORE_YF = 14.0                        # parts side of the board (it faces the back)
 CORE_W, CORE_H = 68.0, 72.0
 
-SO_D, PILOT_D, PILOT_DEPTH = 9.0, 2.5, 10.0   # pilot for 3 x 10 self-tapping screws (was 4.0 x 7 for M3 inserts)
+# The core is mounted like the boards on the plane carrier (plane_carrier.py), no screws:
+# standoffs with a pin through the 3.2 mm board holes, and clips over the top and bottom edge.
+# Pin and clip numbers are the carrier's (2.0 mm posts with root fillets: 1.2 mm posts broke off).
+SO_D, PIN_D, PIN_H = 9.0, 2.9, 2.6            # standoff, pin, pin length (board 1.6 + 1)
+CLIP_T, CLIP_W, CLIP_GAP, CLIP_NOSE, CLIP_ROOT = 2.0, 8.0, 0.3, 0.9, 1.5
+CORE_CLIPS = (12.0, 48.0)     # start of each clip along board x, on both edges: clear of the standoffs
+                              # (x 4 and 64) and of the XT30 plug (x 31.3..45.7, bottom edge)
+CLIP_SLOT = 1.5               # relief in the underside of the shelf behind the top clips, so they can bend
+
+# tails (dovetail tenons) on the legs: clearance per side in the node frame's grooves. The node
+# frame's grooves give dt_clr (0.15), which slid in PLA but not in PETG; the rest is taken off
+# the tails here, so this frame also fits node frames that are already printed.
+TAIL_CLR = 0.30
 
 # cooler of the first node frame, in FRAME axes: centre of the chip, half width of the pocket
 # (cooler base 90 x 90 plus 1 mm around), and how deep it reaches into the infra frame's front
@@ -67,10 +79,40 @@ def cyl(x, z, y0, y1, d):
     return Part.makeCylinder(d / 2.0, y1 - y0, V(x, y0, z), V(0, 1, 0))
 
 
+def prism_zy(pts, x0, x1):
+    w = Part.makePolygon([V(x0, y, z) for (y, z) in pts] + [V(x0, pts[0][0], pts[0][1])])
+    return Part.Face(w).extrude(V(x1 - x0, 0, 0))
+
+
+def clip(sz, x0, ze):
+    """Clip on a core edge at lz = ze (sz = -1: the board is above it, 1: below it), layout axes.
+    A post along y from a foot on the bed, with a barb over the board's front face; the barb's
+    two faces are 30 degrees off the post, so it prints without supports (as on the carrier)."""
+    x1 = x0 + CLIP_W
+    zin = ze + sz * CLIP_GAP                   # inner face of the post
+    zo = zin + sz * CLIP_T                     # outer face
+    h = CLIP_NOSE * 1.7320508
+    yb = CORE_YF + 1.6 + 0.2                   # underside of the barb: 0.2 over the board
+    r = CLIP_ROOT
+    parts = [box(x0, x1, BAR_T, yb + 2 * h + 0.6, min(zin, zo), max(zin, zo)),
+             prism_zy([(yb, zin), (yb + h, zin - sz * CLIP_NOSE), (yb + 2 * h, zin)], x0, x1),
+             prism_zy([(BAR_T, zin), (BAR_T, zin - sz * r), (BAR_T + r, zin)], x0, x1),
+             prism_zy([(BAR_T, zo), (BAR_T, zo + sz * r), (BAR_T + r, zo)], x0, x1),
+             box(x0 - 1, x1 + 1, 0, BAR_T, min(zin - sz * (r + 4), zo + sz * (r + 4)), max(zin - sz * (r + 4), zo + sz * (r + 4)))]
+    s = parts[0]
+    for p in parts[1:]:
+        s = s.fuse(p)
+    return s
+
+
 def build():
     src = App.openDocument(HERE + "Frame.FCStd")
     sh = src.getObject("Params")
     sh.set("B18", str(DEPTH))                      # pitch
+    thin = TAIL_CLR - float(sh.get("dt_clr"))      # taken off each flank and off the tip of the tails
+    for alias in ("dt_neck", "dt_wide", "dt_depth"):
+        cell = sh.getCellFromAlias(alias)
+        sh.set(cell, str(float(sh.get(alias)) - (thin if alias == "dt_depth" else 2 * thin)))
     for n in ("Standoffs", "PilotHoles"):
         src.getObject(n).Suppressed = True
     src.recompute()
@@ -84,20 +126,28 @@ def build():
     App.closeDocument(src.Name)                    # never saved: Frame.FCStd stays as it is
 
     add = []
-    # shelf under the switch, back rib and two front lips
-    add.append(box(band, W - band, 0, DEPTH, SW_Z - SHELF_T, SW_Z))
+    shelf_bot = SW_Z - SHELF_T
+    # shelf under the switch (with a relief behind each top clip of the core), back rib and two front lips
+    shelf = box(band, W - band, 0, DEPTH, shelf_bot, SW_Z)
+    for bx in CORE_CLIPS:
+        shelf = shelf.cut(box(CORE_X0 + bx - 0.5, CORE_X0 + bx + CLIP_W + 0.5, BAR_T, DEPTH + 1, shelf_bot - 1, shelf_bot + CLIP_SLOT))
+    add.append(shelf)
     add.append(box(band, W - band, 0, BAR_T, SW_Z, SW_Z + 8))
     for x0 in (30.0, W - 60.0):
         add.append(box(x0, x0 + 30, SW_Y + SW_T + 0.5, SW_Y + SW_T + 3.5, SW_Z, SW_Z + 3))
     # two back bars that carry the core standoffs, from the lower band to the shelf
-    shelf_bot = SW_Z - SHELF_T
     core_holes = [(CORE_X0 + bx, CORE_ZTOP - by) for bx in (4.0, 64.0) for by in (4.0, 68.0)]
     for bx in (4.0, 64.0):
         add.append(box(CORE_X0 + bx - 5, CORE_X0 + bx + 5, 0, BAR_T, 20.0, shelf_bot))
     cut = []
     for (x, z) in core_holes:
         add.append(cyl(x, z, 0, CORE_YF, SO_D))
-        cut.append(cyl(x, z, CORE_YF - PILOT_DEPTH, CORE_YF + 1, PILOT_D))
+        add.append(cyl(x, z, CORE_YF, CORE_YF + PIN_H - 0.5, PIN_D))
+        add.append(Part.makeCone(PIN_D / 2, PIN_D / 2 - 0.5, 0.5, V(x, CORE_YF + PIN_H - 0.5, z), V(0, 1, 0)))
+    # clips over the bottom and the top edge of the core, each on a foot that lies on the bed
+    for bx in CORE_CLIPS:
+        add.append(clip(-1, CORE_X0 + bx, CORE_ZTOP - CORE_H))
+        add.append(clip(1, CORE_X0 + bx, CORE_ZTOP))
 
     # layout axes -> frame axes
     def turn(sh):
@@ -123,9 +173,12 @@ def build():
     shape = shape.removeSplitter()
 
     yb = CORE_YF + 1.6                 # ribbon header side of the core
+    core = box(CORE_X0, CORE_X0 + CORE_W, CORE_YF, yb, CORE_ZTOP - CORE_H, CORE_ZTOP)
+    for (x, z) in core_holes:
+        core = core.cut(cyl(x, z, CORE_YF - 1, yb + 1, 3.2))      # the pins go through these
     refs = {
         "Switch": box((W - SW_W) / 2, (W + SW_W) / 2, SW_Y, SW_Y + SW_T, SW_Z, SW_Z + SW_H),
-        "Core": box(CORE_X0, CORE_X0 + CORE_W, CORE_YF, yb, CORE_ZTOP - CORE_H, CORE_ZTOP),
+        "Core": core,
         # connector envelopes from the board files (courtyards), with the plug that goes on them
         "Core_J2_link_plug": box(CORE_X0 - 15, CORE_X0 + 8.4, yb, yb + 7.5, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),
         "Core_J3_link_plug": box(CORE_X0 + 57.7, CORE_X0 + 85, yb, yb + 7.5, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),

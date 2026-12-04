@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19, updated 2026-12-02. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-04. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -31,7 +31,7 @@ z = frame height axis.
 | Part | Generator | Print file | State |
 |---|---|---|---|
 | Node frame | `Frame.FCStd` (parametric, sheet `Params`) + `tools/export.py` | `frame.3mf` | 216 x 210, pitch 41.6 |
-| Infra frame | `infra_frame.py` | `infra_frame.3mf` | 36 deep, switch on a ledge + plane core below |
+| Infra frame | `infra_frame.py` | `infra_frame.3mf` | 36 deep, switch on a ledge + plane core below (on 2.9 mm pin standoffs + clips, no screws); tails 0.30 clear per side |
 | End frame | `end_frame.py` | `end_frame.3mf` | 9 mm flat frame, closes the block |
 | Plane carrier | `plane_carrier.py` | `plane_carrier_half.3mf` (print twice) | screwed to the frame legs (3 mm self-tapping); unit boards on 2.9 mm pin standoffs + 30 degree clips, no screws |
 
@@ -84,7 +84,29 @@ Key numbers:
 - Dead end: drop-in claw mount (board slid into top/bottom slots, zip tie): built in
   2149b23, reverted the same day, would not fit.
 
+## Infra frame changes after the first PETG prints (2026-12-04)
+
+- Tails: the print contact reports that the tails on the legs do not slide into the grooves
+  in PETG (fine in PLA). The clearance sits in the node frame's grooves (Params dt_clr 0.15
+  per side). `infra_frame.py` now thins its own tails to TAIL_CLR 0.30 per side (flanks and
+  tip), so it also fits node frames that are already printed. 0.30 is a usual PETG sliding
+  fit, not measured on a print. NOT changed: node frame to node frame and node frame to end
+  frame still have 0.15 (dt_clr in Frame.FCStd widens the grooves of node and end frames;
+  changing it needs export.py, infra_frame.py and end_frame.py rerun, and reprints).
+- Core mount: was four screw standoffs, forgotten when the carrier went to pins and clips.
+  Now the same as on the carrier: 9 mm standoffs with a 2.9 mm pin (core holes are 3.2 mm,
+  4 mm in from the corners, checked in the board file), two clips on the top edge and two on
+  the bottom edge at board x 12..20 and 48..56 (clear of the standoffs and the XT30 plug;
+  no parts on the plug side of the board within 2.5 mm of those edges). Clip numbers are the
+  carrier's: 2.0 mm posts, 1.5 mm root fillets, 0.3 gap, 0.9 barb. The posts stand on feet
+  on the bed and are 14.5 mm free (carrier: 11.5), so they are softer than the carrier's.
+  The shelf has a 1.5 mm relief behind each top clip so it can bend back. The core goes in
+  from the front, straight onto the pins. Not printed yet.
+- Stale: `pod-layout/img/infra-front.png` and `infra-back.png` (run `tools/render_page.sh`).
+
 ## Motherboard and core screws: self-tapping, no inserts (2026-11-27)
+
+Superseded for the core on 2026-12-04 (section above): the core has no screws any more.
 
 Decided (user, 2026-12-01): screws are for the motherboards in the node frames, the core in
 the infra frame and the carrier on the frame legs. The plane's unit boards are not screwed:
