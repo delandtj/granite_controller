@@ -56,18 +56,28 @@ No body is needed. The reply comes as soon as the controller has
 checked the command and handed it to the plane:
 
 ```json
-200 {"v":1,"id":"api-9","ok":true,"result":"accepted","error":null,"job":12}
-400 {"v":1,"id":"api-7","ok":false,"result":null,"error":"node 40 is not present"}
+200 {"v":1,"id":"api-7f3a91c2-9","ok":true,"outcome":"accepted",
+     "result":"accepted","error":null,"job":12}
+400 {"v":1,"id":"api-7f3a91c2-10","ok":false,"outcome":"refused",
+     "code":"not_present","result":null,"error":"node 40 is not present"}
 ```
 
-- **200 `accepted`** with a `job` number: the plane is running it. This
-  is not the outcome.
-- **400** with `error`: refused before anything moved. The reasons are
-  listed under "Refused at once" in
-  [Controlling nodes](../operation/nodes.md#refused-at-once); the ones
-  a driver meets are `node N is not present` and
-  `node N is on plane P which is not present`. Both mean "no such
-  outlet right now"; neither is worth a retry.
+**Act on `outcome` and `code`, show `result` and `error` to people.**
+The two typed fields are closed lists and are what a client branches
+on; the text beside them is one sentence rendered from exactly those
+values, for a log line or an operator's screen, and it may be reworded.
+`ok` is always `outcome` being `accepted` or `done`.
+
+- **200 `outcome: accepted`** with a `job` number: the plane is running
+  it. This is not the outcome of the command.
+- **400 `outcome: refused`** with a `code`: refused before anything
+  moved. The reasons are listed under "Refused at once" in
+  [Controlling nodes](../operation/nodes.md#refused-at-once); the codes
+  a driver meets are `not_present` (`node N is not present`) and
+  `plane_not_present` (`node N is on plane P which is not present`).
+  Both mean "no such outlet right now"; neither is worth a retry. A 400
+  **without** `outcome` is a malformed request, which is a bug in the
+  client.
 - **401**: bad or missing token. **403**: the controller has no admin
   password yet (first setup not done). **404**: a malformed node id or
   an unknown verb, a bug in the client.
@@ -91,25 +101,30 @@ Poll `GET /api/v1/jobs/<id>` every one to two seconds, with the `id`
 the submit answered with (not the `job` number):
 
 ```json
-{"id":"api-9","state":"done","verb":"off","target":5,"nodes":[5],
- "job":12,"started_ms":20652,"finished_ms":41802,"ok":true,"result":"done"}
+{"id":"api-7f3a91c2-9","state":"done","verb":"off","target":5,"nodes":[5],
+ "job":12,"started_ms":20652,"finished_ms":41802,"ok":true,
+ "outcome":"done","result":"done"}
 ```
 
 - While `state` is `pending` it is still running (the node also shows
-  `"busy":true`). `state: done` adds `finished_ms`, `ok`, and `result`
-  (or `error` when `ok` is false), the same text as the final MQTT ack
-  and the `?wait=1` reply.
+  `"busy":true`). `state: done` adds `finished_ms`, `ok`, `outcome`,
+  `code` and `latch` where they apply, and `result` (or `error` when
+  `ok` is false), the same values as the final MQTT ack and the
+  `?wait=1` reply.
 - A 404 means the controller no longer remembers the command: it keeps
-  the last 16 finished ones, and none across a controller reboot. Read
-  the node's `power` and `host` from `GET /api/v1/nodes` instead.
+  the last 16 finished ones, and none across a controller reboot (an id
+  made before a reboot belongs to another boot and can never match
+  again, see below). Read the node's `power` and `host` from
+  `GET /api/v1/nodes` instead.
 
 The node's own `last_job` in `GET /api/v1/nodes` (or
 `GET /api/v1/state`) carries the same outcome for the last command
 that touched it:
 
 ```json
-"last_job":{"id":"api-9","job":12,"verb":"off",
-            "started_ms":20652,"finished_ms":41802,"result":"done"}
+"last_job":{"id":"api-7f3a91c2-9","job":12,"verb":"off",
+            "started_ms":20652,"finished_ms":41802,
+            "outcome":"done","result":"done"}
 ```
 
 Match it on `id`, never on `job`: the job number is the plane's
@@ -119,17 +134,28 @@ of its own with its own id. A `last_job` whose `id` is not the
 submitted one means something else has acted on the node since; use
 `GET /api/v1/jobs/<id>` for the submitted command.
 
-- `result` is then one of:
+- `outcome` and `code` are then one of these, with the sentence the
+  `result` or `error` beside them carries today:
 
-| `result` | Meaning for the client |
-|---|---|
-| `done` | The plane did what was asked. For `off` the host is dark. A hard cut also reads `done` here. |
-| `failed: conflict` | Another sequence was already running on that node. Not queued: wait until `busy` is gone and submit again if the operation is still wanted. |
-| `failed: <code>` | The sequence did not reach its goal (`busy`, `bad_argument`, `refused`, `failed`). For `on`, see below. |
-| `slot latched: <latch>` | `on` or `cycle` brought the rail up and the slot latched (`tripped`, `power_limit_tripped`, `unit_latched_off`): a fault on the node or its module. Report it; do not retry. An operator clears it. |
-| `absent: <code>` | The node or its plane was gone when the plane looked. |
-| `link_lost` | The plane stopped answering mid-job. The node's state tells what happened. |
-| `timed_out` | The plane answered but never finished. |
+| `outcome` | `code` | Text | Meaning for the client |
+|---|---|---|---|
+| `done` | - | `done` | The plane did what was asked. For `off` the host is dark. |
+| `done` | `already` | `done` | Nothing was written: the rail was already off. |
+| `done` | `hard_cut` | `rail cut, no shutdown` | The power went without a shutdown (a node with no front panel). `hard_cut: true` says the same. |
+| `done` | `intent_cleared` | `cleared` | The node is not present and the controller dropped its intended-OFF entry. No job ran. |
+| `failed` | `conflict` | `failed: conflict` | Another sequence was already running on that node. Not queued: wait until `busy` is gone and submit again if the operation is still wanted. |
+| `failed` | `busy`, `bad_argument`, `not_present`, `refused`, `failed` | `failed: <code>` | The sequence did not reach its goal; the code is the plane's own. For `on`, see below. |
+| `failed` | `latched` | `slot latched: <latch>` | `on` or `cycle` brought the rail up and the slot latched. `latch` is `tripped`, `power_limit` or `unit_latched_off`: a fault on the node or its module. Report it; do not retry. An operator clears it. |
+| `absent` | `not_present`, `plane_not_present`, `unit_not_present` | `absent: <code>` | The node or its plane was gone when the plane looked. |
+| `link_lost` | - | `link_lost` | The plane stopped answering mid-job. The node's state tells what happened. |
+| `timed_out` | - | `timed_out` | The plane answered but never finished. |
+
+  A code a client does not know is read as "no code", so a new reason
+  never breaks it; a code never changes meaning. Note the one place the
+  two spellings differ on purpose: the typed `latch` is the fault name
+  (`power_limit`), the sentence keeps the plane's bit name
+  (`power_limit_tripped`), and `faults` on the node uses the fault
+  name.
 
 - Give up after the controller's own limit plus a margin: 120 s for
   `on` and `cycle`, and `t_soft_off_s` + 90 s for `off` (the node's
@@ -156,6 +182,7 @@ not in the client.
 | `host` | The machine behind it: `on`, `off`, `sleep`, or `unknown` (rail off, no front panel, or nothing to tell). |
 | `w` | Watts on the outlet now. |
 | `faults` | Present only when something is set; any entry is worth showing to a human. |
+| `intended_off` | Present and `true` only when the controller means to keep this rail off: it will cut it again after a plane power loss and the node's boot policy will not run. Absent means false. |
 
 A node missing from `nodes` is not present (empty slot, or its plane is
 not answering). Treat it as an outlet that does not exist right now,
@@ -172,7 +199,9 @@ told, and it acts on it without the client:
   that ended with the rail cut, any off on a node with no front panel)
   stays cut: after a plane loses power the controller cuts it again,
   and the node's boot policy does not run for it. Any verb that wants
-  the rail up (`on`, `cycle`, `power_on`) clears that memory.
+  the rail up (`on`, `cycle`, `power_on`) clears that memory. The node
+  says so itself: `intended_off: true` in `GET /api/v1/nodes`, absent
+  when it is not in that set.
 - **A graceful `off` that the host obeyed is not a cut.** The rail
   stays up (standby power: BMC, wake-on-LAN), and nothing is
   remembered. After a site power loss such a node is handled by its
@@ -190,10 +219,23 @@ told, and it acts on it without the client:
 A controller reboot (update, crash, power) changes no rail and presses
 no button; the planes keep running. Jobs that were pending when it went
 down are not reported: their `last_job` is gone and
-`GET /api/v1/jobs/<id>` answers 404. A client that sees
-`uptime_s` in `GET /id` go down, or loses the connection while a job
-runs, re-reads `GET /api/v1/nodes` and takes the node's `power` and
-`host` as the outcome. Job numbers start again after a reboot.
+`GET /api/v1/jobs/<id>` answers 404. A client that loses the connection
+while a job runs re-reads `GET /api/v1/nodes` and takes the node's
+`power` and `host` as the outcome.
+
+**`boot` in `GET /id` is how a restart is noticed.** It is eight hex
+digits made from the random generator at every start and kept in RAM
+only. A different `boot` between two reads means the controller
+restarted, which is firmer than watching `uptime_s` go down.
+
+Command ids the controller makes carry it: `api-<boot>-<n>`, where `n`
+counts from 1 within the boot (`api-7f3a91c2-9`). An id from an earlier
+boot therefore matches nothing after a restart - `GET
+/api/v1/jobs/<id>` answers 404 rather than handing back another
+command's record - and the counter starting over cannot hand out an id
+a client is still holding. A client that supplies its own `id` (on
+`POST /api/v1/cmd`) has it used as given and gets none of this; such a
+client should make its ids unique itself.
 
 ## Concurrency and retries
 

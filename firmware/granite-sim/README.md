@@ -75,6 +75,7 @@ device_id = "granite-510000"
 mac = "02:00:00:51:00:00"
 fw = "sim-0.1.0"
 recovery_token = ""        # empty: a generated one
+boot = ""                  # empty: a random boot id per run
 
 [hardware]
 vin_mv = 12000
@@ -89,6 +90,12 @@ name = "inlet"
 temp_c = 40.0
 ramp_c_per_min = 0.0
 ```
+
+`boot` fixes this run's boot id (firmware ADR 0009 component 4), the
+eight hex digits `GET /id` publishes and every command id the simulator
+makes carries (`api-<boot>-<n>`). Empty is a fresh random one per run
+and per simulated restart, which is what a board does; a fixed value
+makes a whole payload comparable between runs.
 
 A `[crash]` section is the crash record the controller boots with
 (ADR 0007): on the host there is nothing to crash, so the scenario

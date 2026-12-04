@@ -77,7 +77,8 @@ No login, also on plain HTTP. Use it for liveness and to recognise a
 Granite controller in a scan:
 
 ```json
-{"device":"granite-37adc7","mac":"7c:df:a1:37:ad:c7","fw":"0.1.0",
+{"device":"granite-37adc7","boot":"7f3a91c2",
+ "mac":"7c:df:a1:37:ad:c7","fw":"0.1.0",
  "cert_sha256":"..","nonce":"..","password_set":true,"uptime_s":4242,
  "ota":{"running":"ota_0","state":"valid","pending_verify":false},
  "modbus_map_version":2,"v":1}
@@ -86,11 +87,12 @@ Granite controller in a scan:
 | Field | Use |
 |---|---|
 | `device` | The controller's id: `granite-` plus the last three bytes of its MAC unless provisioning set another. It is also the MQTT topic segment and the mDNS name. |
+| `boot` | This run's boot id: eight lower-case hex digits, made from the random generator at every start and never written to flash. A different value between two reads is the statement "the controller restarted". It is also the middle part of every command id the controller makes (`api-7f3a91c2-9`), which is what keeps an id from an earlier boot from matching this one. |
 | `mac` | Its Ethernet MAC, lower case with colons: what the router's DHCP lease and host table show. |
 | `fw` | Firmware version. |
 | `cert_sha256` | The certificate to pin. |
 | `password_set` | `false` on a controller nobody has set up: every authenticated route answers 403 until it is. |
-| `uptime_s` | A value lower than the last one read means the controller rebooted; see "Controller reboots" in [Driving power](power-driver.md). |
+| `uptime_s` | A value lower than the last one read means the controller rebooted; `boot` says it more firmly. See "Controller reboots" in [Driving power](power-driver.md). |
 | `v` | Protocol version of this API. A client checks it and refuses anything but `1`. |
 
 A host that answers `/id` with these fields is a Granite controller;

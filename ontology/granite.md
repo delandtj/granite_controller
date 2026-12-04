@@ -114,7 +114,7 @@ what the words mean, not so that it uses them.
 | **Not** | The client's record of what should be on. It is the controller's own, and it wins after a plane power loss. |
 | **States** | A node is in the set or not. Enters: `power_off`, `force_power_off`, an `off` or `force_off` that ended with the rail cut, any off on a node without front panel. Leaves: any verb that wants the rail up, whatever its outcome. A graceful `off` that the host obeyed does not enter. |
 | **Owner** | The controller. A client changes it only as a side effect of Verbs. |
-| **Bound to** | `granite:firmware/granite-core/src/plane/intent.rs`; event `intended_off_reapplied` |
+| **Bound to** | `granite:firmware/granite-core/src/plane/intent.rs`; `intended_off` on the node in `GET /api/v1/nodes`, `GET /api/v1/state` and the retained MQTT `state` (present only when true); event `intended_off_reapplied`; `code: intent_cleared` when an entry for an absent node is dropped |
 
 ### Verb
 
@@ -130,9 +130,9 @@ what the words mean, not so that it uses them.
 | | |
 |---|---|
 | **Is** | One accepted request: a verb, a target, and who is waiting for the answer. |
-| **Identity** | Command id, a string the controller makes for an HTTP request (`api-9`). This is the key a client keeps. |
+| **Identity** | Command id, a string the controller makes for an HTTP request: `api-<boot>-<n>` (`api-7f3a91c2-9`), where `<boot>` is the Boot id and `n` counts from 1 within that boot. This is the key a client keeps. An id a client supplies itself (MQTT `cmd`, `POST /api/v1/cmd`) is used as given. |
 | **Not** | A Job. A command with target `all` is many jobs; a refusal is a command with no job. |
-| **States** | `pending`, `done`. The controller remembers the last 16 finished commands and none across its own reboot. |
+| **States** | `pending`, `done`. The controller remembers the last 16 finished commands and none across its own reboot; an id from an earlier boot answers 404 and can never match another command. |
 | **Owner** | The controller. |
 | **Bound to** | `POST /api/v1/nodes/<node>/<verb>` (reply `Reply`), `GET /api/v1/jobs/<command id>`; `JobRecord` in `granite:firmware/granite-core/src/jobs.rs` |
 
@@ -153,9 +153,9 @@ what the words mean, not so that it uses them.
 |---|---|
 | **Is** | How a command ended. |
 | **Identity** | Belongs to one command id. |
-| **States** | Refused at once (HTTP 400, no job, nothing moved); or after acceptance one of `done`, `failed: <code>` (`conflict`, `busy`, `bad_argument`, `not_present`, `refused`, `failed`), `slot latched: <latch>`, `absent: <code>`, `link_lost`, `timed_out`. Flags `hard_cut` and `rail_cut` say that power was pulled without a shutdown; they are not states. |
-| **Not** | `accepted`. That is the receipt, not the outcome. |
-| **Bound to** | `JobOutcome` in `granite:firmware/granite-core/src/plane/command.rs`; table in `granite:site/src/integrating/power-driver.md` |
+| **States** | The typed `outcome`, from a closed list: `accepted` (the receipt, not an end), `done`, `refused` (checked and turned down: no job, nothing moved, HTTP 400), `failed`, `absent`, `link_lost`, `timed_out`. Beside it `code` says why (`already`, `hard_cut`, `intent_cleared`, `not_present`, `plane_not_present`, `unit_not_present`, `none_present`, `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`, `refused`, `failed`, `latched`), and `latch` exactly when `code` is `latched`. A command over several nodes carries `total` and `failed_count` and no code. Flags `hard_cut` and `rail_cut` say that power was pulled without a shutdown; they are not states. |
+| **Not** | The sentence. `result` and `error` are one text rendered from the typed values, for people; a client acts on `outcome` and `code` and may see the wording change. `ok` is exactly `outcome` being `accepted` or `done`. |
+| **Bound to** | `Outcome`, `Code`, `Latch` and the renderer in `granite:firmware/granite-core/src/msg.rs`; `JobOutcome` in `granite:firmware/granite-core/src/plane/command.rs`; ADR `granite:firmware/docs/adr/0009-typed-command-outcome.md`; table in `granite:site/src/integrating/power-driver.md` |
 
 ### Fault
 
@@ -175,9 +175,9 @@ what the words mean, not so that it uses them.
 | **Is** | A protective cut of a slot that stays until someone clears it. |
 | **Identity** | (node id, latch kind). |
 | **Also called** | trip; `ov_latched` before 2026-11-30 |
-| **States** | `tripped` (module overvoltage kill, or loss of power-good: a short or overload), `power_limit_tripped`, `unit_latched_off`. Note the spelling: as a Fault the second reads `power_limit`. |
+| **States** | `tripped` (module overvoltage kill, or loss of power-good: a short or overload), `power_limit_tripped`, `unit_latched_off`. Note the spelling: as a Fault and in the typed `latch` field the second reads `power_limit`, while the sentence `slot latched: power_limit_tripped` keeps the plane's bit name. |
 | **Owner** | The plane sets it; an operator clears it with `clear_latch` or `unit_reset`. |
-| **Bound to** | `SlotLatch` in `granite:firmware/granite-core/src/plane/command.rs` |
+| **Bound to** | `SlotLatch` (the text name) in `granite:firmware/granite-core/src/plane/command.rs`; `Latch` (the typed field) in `granite:firmware/granite-core/src/msg.rs` |
 
 ### API token
 
@@ -188,6 +188,17 @@ what the words mean, not so that it uses them.
 | **States** | exists or not. Replacing the value takes effect at once. |
 | **Owner** | The installer, or a client installing its own value under its own name (`PUT /api/v1/security/tokens/<name>`), the same on every controller of a fleet. |
 | **Bound to** | `granite:site/src/integrating/overview.md` ("Connecting"); `granite:firmware/granite-core/src/api.rs` |
+
+### Boot id
+
+| | |
+|---|---|
+| **Is** | An identifier for one run of the controller: eight lower-case hex digits from its random generator, made at start and kept in RAM. |
+| **Identity** | One per boot. Nothing is written to flash, so it is not an identity of the device. |
+| **Not** | The Boot reason, and not a counter: it says nothing about how many times the controller has started. |
+| **States** | Set for the life of the run; a new one at every start. |
+| **Owner** | The controller. |
+| **Bound to** | `boot` in `GET /id` and in the retained MQTT `status`; the middle part of every Command id the controller makes; `granite:firmware/granite-core/src/api.rs` (`new_boot_id`). ADR `granite:firmware/docs/adr/0009-typed-command-outcome.md` |
 
 ### Certificate pin
 
@@ -317,6 +328,10 @@ Reading is not a verb: `GET /id`, `GET /api/v1/nodes`,
 - **G2** `accepted` is a receipt. The outcome is read from
   `GET /api/v1/jobs/<command id>`, or from the node's `last_job`
   matched on `id`.
+- **G2a** A client branches on the typed `outcome` and `code` and shows
+  `result` / `error` to people. The text is rendered from those fields
+  and may be reworded; the two lists are closed, an unknown code reads
+  as "no code", and a code never changes meaning.
 - **G3** A command is keyed by its command id, never by the job number.
 - **G4** At most one job per node. A second verb fails `conflict`; it
   is never queued.
@@ -324,8 +339,9 @@ Reading is not a verb: `GET /id`, `GET /api/v1/nodes`,
   time, and a client does not use `?wait=1`.
 - **G6** A controller reboot moves no rail and presses no button.
   Pending commands are forgotten; the node's `power` and `host` are
-  then the outcome. `uptime_s` in `GET /id` going down marks the
-  reboot.
+  then the outcome. `boot` in `GET /id` changing marks the reboot
+  (`uptime_s` going down says the same, less firmly), and an id made
+  before it matches nothing after it.
 - **G7** The controller alone talks to the block switch. A client never
   writes switch config, never sends a `switch_*` command and never
   connects to the switch's own address.
@@ -360,5 +376,7 @@ Reading is not a verb: `GET /id`, `GET /api/v1/nodes`,
 | job / command | The plane's sequence / the client's request. | Key on the command id. |
 | action / verb | Same thing: field name / doc word. | |
 | tripped / ov_latched | Same latch; renamed 2026-11-30. | `tripped`. |
-| `power_limit` / `power_limit_tripped` | The fault name / the latch name in an outcome text. | |
+| `power_limit` / `power_limit_tripped` | The fault name, which is also the typed `latch` value / the latch name in an outcome text. | Branch on `latch`. |
+| outcome / result | The typed field from a closed list / the sentence for people. | Act on `outcome` and `code`; log `result` or `error`. |
+| boot id / boot reason | `boot`, eight hex digits identifying this run / `boot_reason`, why the controller started. | |
 | last_job / last_action | Same field; older documents say `last_action`. | `last_job`. |

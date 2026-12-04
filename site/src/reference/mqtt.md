@@ -11,7 +11,7 @@ changed with the plane model. The firmware's own operator guide,
 
 | Topic | Direction | Retained | Payload |
 |---|---|---|---|
-| `<base>/status` | out | yes | `{"v":1,"online":true,"fw":"0.1.0","ip":"..","uptime_s":N,"boot_reason":"..","ota":"<slot state>","heap":{"free":N,"low":N,"largest":N}}`; the last will writes `{"v":1,"online":false}` |
+| `<base>/status` | out | yes | `{"v":1,"online":true,"fw":"0.1.0","ip":"..","uptime_s":N,"boot_reason":"..","boot":"7f3a91c2","ota":"<slot state>","heap":{"free":N,"low":N,"largest":N}}`; the last will writes `{"v":1,"online":false}` |
 | `<base>/state` | out | yes | Full snapshot, on change (coalesced 200 ms) and every `t_state_s` |
 | `<base>/crash` | out | yes | The crash record: `{"count":N,"unacked":N,"last":{..}\|null}`, republished on every broker session and after every change |
 | `<base>/event` | out | no | One event object per message |
@@ -35,6 +35,12 @@ lines it has not seen before.
 The block switch topics, its `state` objects, verbs and events are
 described in the firmware guide `firmware/docs/switch.md` (sections 8,
 9 and 12); this book does not repeat them.
+
+`boot` is this run's boot id: eight lower-case hex digits made from the
+random generator at every start and never written to flash, the same
+value `GET /id` answers with. A different value between two reads means
+the controller restarted, and it is the middle part of every command id
+the controller makes (`api-7f3a91c2-9`).
 
 `boot_reason` is one of `power_on`, `software`, `task_watchdog`,
 `int_watchdog`, `brown_out`, `panic`, `external`, `unknown`.
@@ -68,8 +74,9 @@ publishes a `sys`/`heap_low` event.
            "power":"on","host":"on","front_panel":true,
            "v":48.0,"a":1.3,"w":62,"w_min":62,"w_max":62,"temp_c":25,
            "energy_wh":0,"module_class":5,"module_id_raw":2815,
-           "last_job":{"id":"api-11","job":3,"verb":"clear_latch",
-                       "started_ms":20652,"finished_ms":20802,"result":"done"}}, "..."],
+           "last_job":{"id":"api-7f3a91c2-11","job":3,"verb":"clear_latch",
+                       "started_ms":20652,"finished_ms":20802,
+                       "outcome":"done","result":"done"}}, "..."],
  "planes":[{"plane":1,"address":49,"type":"pp48_chained","firmware":"0.1.0",
             "bus_v":48.0,"temp_c":25,"boot_count":1,"uptime_s":12,"image_state":"confirmed",
             "units":[{"unit":0,"present":true,"v":48.0,"a":2.0,"w":96,"temp_c":25},
@@ -94,6 +101,7 @@ does not answer is left out. Do not index it by position; select by
 | `host` | The host LED: `off`, `on`, `sleep`, `unknown`. `off` needs standby-power evidence as well as a dark LED - see [Controlling nodes](../operation/nodes.md) and the `host_detect_w` setting. On a node with `front_panel: false` it is always `unknown`. |
 | `front_panel` | `false` on a node configured with no PWR / RST / LED cable (`front_panel` in its node settings): its verbs are the rail alone, `reset`, `press` and `force_button_off` are refused, and the LED cross-check faults are not reported for it. |
 | `busy` | `true` while the plane runs a sequence on the slot; left out otherwise. |
+| `intended_off` | `true` when the node is in the controller's intended-OFF set: the controller last commanded this rail off, will cut it again after a plane power loss and skips the node's boot policy. Left out when false. A node that is not present has no entry here at all; `code: intent_cleared` on a rail-on verb is how a client learns such an entry was dropped. |
 | `v`, `a`, `w` | Slot volts (0.1 V), amperes (0.1 A) and whole watts. |
 | `w_min`, `w_max` | Lowest and highest power since the plane last cleared them, whole watts. |
 | `temp_c` | Slot temperature, whole degrees. |
@@ -102,7 +110,7 @@ does not answer is left out. Do not index it by position; select by
 | `module_id_raw` | The same ID as the plane's ADC read it, in counts of 4096 full scale - the raw figure the class was decided from, which is what you check a module against the table's window with. Full scale is an open ID, which is what an empty slot reads. |
 | `id_fault` | `true` when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch the slot on and cuts it if it is on. Left out when false, and deliberately not one of the `faults` below: an empty slot reads an open ID too, and that is `absent`. |
 | `faults` | Names of the faults that are set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`, `powered_while_off`. Left out when there are none. `powered_while_off` is the plane holding the slot off with its hot-swap still reporting power good for a second or more - the rail is up under a node that should be cut, so `power` reads `on` and not `off`; see the recovery page. `tripped` is the slot trip latch, which has three sources (a short or an overload on the node port, the power limit, or a real overvoltage); it was called `ov_latched` until 2026-11-30. |
-| `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms` and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`, `slot latched: <latch>`). A hard cut reads `done` here; the ack and the event carry the hard-cut flag. Left out until the first command. |
+| `last_job` | The last job the controller gave this node: `id` (the command id), `job`, `verb`, `started_ms`, and once it ended `finished_ms`, the typed `outcome` (`done`, `failed`, `absent`, `link_lost`, `timed_out`) with `code` and `latch` where they apply, and `result` (`done`, or `failed: <code>`, `absent: <code>`, `link_lost`, `timed_out`, `slot latched: <latch>`), which is that text rendered. A hard cut reads `done` here and carries no code; the ack, the job record and the event carry the hard cut. Left out until the first command. |
 
 `planes[]` lists every plane that answers: `plane` (0..7), `address`,
 `type`, `firmware`, `bus_v` (the plane's input, 0.1 V), `temp_c`,
@@ -236,11 +244,20 @@ acked at once. The exceptions:
   restart.
 
 ```json
-{"v":1,"id":"c-1","ok":true,"result":"done","error":null,"job":12}
-{"v":1,"id":"c-2","ok":false,"result":null,"error":"failed: conflict","job":13}
-{"v":1,"id":"c-3","ok":false,"result":null,"error":"node 3 is not present"}
-{"v":1,"id":"c-12","ok":true,"result":"ok","error":null,"data":{"nodes":[],"plane_update":"manual","..."}}
+{"v":1,"id":"c-1","ok":true,"outcome":"done","result":"done","error":null,"job":12}
+{"v":1,"id":"c-2","ok":false,"outcome":"failed","code":"conflict","result":null,"error":"failed: conflict","job":13}
+{"v":1,"id":"c-3","ok":false,"outcome":"refused","code":"not_present","result":null,"error":"node 3 is not present"}
+{"v":1,"id":"c-12","ok":true,"outcome":"done","result":"ok","error":null,"data":{"nodes":[],"plane_update":"manual","..."}}
 ```
+
+Every ack carries the typed `outcome`, and `code` and `latch` where
+they apply; `ok` is exactly `outcome` being `accepted` or `done`. Act
+on those and show `result` / `error` to people: the sentence is
+rendered from the typed values and may be reworded, the closed lists
+are not. A command over several nodes carries `total` and
+`failed_count` instead of a code. The whole table of outcomes and codes
+is in
+[Driving power](../integrating/power-driver.md#learning-the-outcome).
 
 `result` values: `done` (a plane job that did what was asked),
 `rail cut, no shutdown` (a hard cut, with `"hard_cut":true`), `ok`,
@@ -274,9 +291,9 @@ Common fields `v`, `ts` (milliseconds since boot), `kind`.
 | `kind` | Fields |
 |---|---|
 | `node_state` | `node`, `power`, `host` (published when either axis changes) |
-| `accepted` | `id`, `action`, `target`, `job` |
-| `action_done` | `id`, `node` (null for a unit, plane or group job), `action`, `result` (`done`, or `rail cut, no shutdown`); `hard_cut` and `rail_cut` when true |
-| `action_failed` | `id`, `node`, `action`, `error`; optional `hard_cut`, `rail_cut` (a `force_off` with escalation `none` ends `failed` with the rail cut) |
+| `accepted` | `id`, `action`, `target`, `job`, `outcome` (always `accepted`) |
+| `action_done` | `id`, `node` (null for a unit, plane or group job), `action`, `outcome` (`done`), `code` (`already`, `hard_cut`) where there is one, `result` (`done`, or `rail cut, no shutdown`); `hard_cut` and `rail_cut` when true |
+| `action_failed` | `id`, `node`, `action`, `outcome` (`failed`, `absent`, `link_lost`, `timed_out`; `refused` for a command of a rule or a boot policy that never reached a plane), `code` and `latch` where they apply, `error`; optional `hard_cut`, `rail_cut` (a `force_off` with escalation `none` ends `failed` with the rail cut) |
 | `plane` | `what`, and when they apply `address`, `node`, `unit`, `detail`; see below |
 | `switch` | `what` (`switch_port`, `switch_reboot`, `switch_unreachable`, `switch_reachable`, `switch_drift`, `switch_reconciled`, `switch_reverted`, `switch_refused`, `switch_mismatch`, `switch_fw_unknown`, `switch_saved`, `switch_mgmt_exposed`, `switch_mgmt_closed`, `switch_node_bound`, `switch_node_moved`, `switch_node_unbound`, `switch_node_mismatch`), and when they apply `switch` (`2` for the second switch), `port`, `node`, `detail`; see `firmware/docs/switch.md` |
 | `rule_fired` | `rule`, `name`, `action`, `target`, `value`, `needs_ack` |
@@ -317,8 +334,8 @@ planes report. `what` is one of:
 
 ```json
 {"v":1,"ts":602,"kind":"node_state","node":9,"power":"on","host":"on"}
-{"v":1,"ts":20647,"kind":"accepted","id":"api-9","action":"unit_reset","target":"plane1.unit0","job":1}
-{"v":1,"ts":20652,"kind":"action_done","id":"api-9","node":null,"action":"unit_reset","result":"done"}
+{"v":1,"ts":20647,"kind":"accepted","id":"api-7f3a91c2-9","action":"unit_reset","target":"plane1.unit0","job":1,"outcome":"accepted"}
+{"v":1,"ts":20652,"kind":"action_done","id":"api-7f3a91c2-9","node":null,"action":"unit_reset","result":"done","outcome":"done"}
 {"v":1,"ts":20652,"kind":"plane","what":"slot_off","address":49,"node":9,"detail":"slot_off"}
 {"v":1,"ts":20956,"kind":"plane","what":"plane_rebooted","address":49,"detail":"boot 2, reset cause 4"}
 {"v":1,"ts":1500,"kind":"rule_fired","rule":10,"name":"node 4 hot","action":"force_off","target":4,"value":8620,"needs_ack":false}

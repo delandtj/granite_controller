@@ -34,7 +34,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/id` | none | Identity: `device`, `mac`, `fw`, `cert_sha256`, `nonce`, `password_set`, `uptime_s`, `ota{running,state,pending_verify}`, `modbus_map_version`, `v` |
+| GET | `/id` | none | Identity: `device`, `boot`, `mac`, `fw`, `cert_sha256`, `nonce`, `password_set`, `uptime_s`, `ota{running,state,pending_verify}`, `modbus_map_version`, `v`. `boot` is this run's boot id: eight lower-case hex digits made at start and kept in RAM, so a different value between two reads means the controller restarted |
 | POST | `/recover` | none | Factory reset with `{"token":..}` or `{"device","nonce","sig"}`; 1 attempt per minute |
 | POST | `/api/v1/session` | none | Login `{"password":..}` -> `{ok, session_hours}` + cookie |
 | DELETE | `/api/v1/session` | none | Logout |
@@ -43,7 +43,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/state` | yes | The state snapshot (same as the MQTT `state` payload) |
 | GET | `/api/v1/nodes` | yes | `{ok, settings: <nodes section>, nodes: [...], verbs: [...]}`; `nodes` is the `nodes` array of the state payload, `verbs` the fourteen plane verbs |
 | POST | `/api/v1/nodes/<target>/<verb>` | yes | Submit a plane verb. `<target>` is a node id `1`..`64`, `all`, `planeN` or `planeN.unitU`; `<verb>` is one of `on`, `off`, `force_off`, `force_button_off`, `force_power_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. The body is the `args` object, bare or as `{"args":{..}}` (optional). 200 with `accepted` and the `job` id, 400 when refused. Add `?wait=1` to hold the reply until the plane reports (30 s cap, see below). An unknown verb or a malformed target is a 404 |
-| GET | `/api/v1/jobs/<id>` | yes | One submitted command by the `id` its submit answered with: `{id, state, verb, target, nodes, job, started_ms}`, `state` `pending` or `done`; once `done` also `finished_ms`, `ok` and `result` or `error` (the same text as the final ack), and `hard_cut` / `rail_cut` when true. 404 for a command the controller no longer remembers (it keeps the last 16 finished, and none across a reboot) and for one whose submit was already final (a refusal, or `done` with nothing to do) |
+| GET | `/api/v1/jobs/<id>` | yes | One submitted command by the `id` its submit answered with: `{id, state, verb, target, nodes, job, started_ms}`, `state` `pending` or `done`; once `done` also `finished_ms`, `ok`, the typed `outcome` with `code` and `latch` where they apply, `total` and `failed_count` for a group, and `result` or `error` (the same text as the final ack), plus `hard_cut` / `rail_cut` when true. 404 for a command the controller no longer remembers (it keeps the last 16 finished, and none across a reboot - an id carries the boot it was made in, so one from before a restart can never match) and for one whose submit was already final (a refusal, or `done` with nothing to do) |
 | GET | `/api/v1/planes` | yes | `{ok, planes: [...], update_policy}`; `planes` is the `planes` array of the state payload |
 | GET | `/api/v1/planes/<0-7>` | yes | `{ok, plane: {..}, nodes: [..]}`: the controller's full model of one plane and its present nodes, in raw plane units (see below); 404 if the plane does not answer |
 | GET | `/api/v1/planes/<0-7>/units` | yes | `{ok, plane, units: [..]}`: the unit boards of one plane, raw units; 404 if the plane does not answer |
@@ -94,15 +94,29 @@ Node actions, `/api/v1/cmd`, `/recover`, reboot and factory reset
 return the same reply object MQTT publishes as an ack:
 
 ```json
-{"v":1,"id":"api-9","ok":true,"result":"accepted","error":null,"job":1}
-{"v":1,"id":"api-7","ok":false,"result":null,"error":"node 40 is on plane 4 which is not present"}
-{"v":1,"id":"api-4","ok":false,"result":null,"error":"this action needs a plane target"}
+{"v":1,"id":"api-7f3a91c2-9","ok":true,"outcome":"accepted","result":"accepted","error":null,"job":1}
+{"v":1,"id":"api-7f3a91c2-10","ok":false,"outcome":"refused","code":"plane_not_present","result":null,"error":"node 40 is on plane 4 which is not present"}
+{"v":1,"id":"api-7f3a91c2-11","ok":false,"outcome":"refused","code":"bad_target","result":null,"error":"this action needs a plane target"}
 ```
+
+**`outcome` and `code` are what a client acts on; `result` and `error`
+are the same thing in words, for people.** `outcome` is always present
+and is one of `accepted`, `done`, `refused`, `failed`, `absent`,
+`link_lost`, `timed_out`; `ok` is exactly `accepted` or `done`.
+`code` is present when there is a reason to name and `latch` when
+`code` is `latched`; both are closed lists, a code never changes
+meaning, and a client reads a code it does not know as "no code". The
+sentence is rendered from those values alone, so the two cannot
+disagree. The whole table of codes, texts and what each means is in
+[Driving power](../integrating/power-driver.md#learning-the-outcome).
+A 400 with no `outcome` at all is a malformed request, not a refusal.
 
 `result` is `accepted` for anything queued (every plane verb, OTA,
 reboot), with `job` set for a plane verb; `ok`, `staged` or `saved` for
-configuration. A completed plane job (an MQTT ack, or a `?wait=1`
-reply) has two more fields, present only when they are true:
+configuration. A command that is not a node verb carries `outcome`
+(`done` or `refused`) and no code. A completed plane job (an MQTT ack,
+or a `?wait=1` reply) has two more fields, present only when they are
+true:
 `hard_cut` (the verb took the host's power away with no shutdown tried:
 `force_power_off`, or `off`, `force_off` and `cycle` on a node with no
 front panel; `result` then reads `rail cut, no shutdown`; never on a
@@ -111,8 +125,11 @@ without a write) and
 `rail_cut` (the controller cut the slot's rail itself to finish an
 `off` or a `force_off`). A command with `data` (`config_get`,
 `plane_log`) carries it in `data`. A node verb on target `all` becomes one job per present
-node, and `job` is the first of the group. A refusal has `ok: false`
-and the reason in `error`. The outcome of a plane job is not in the
+node, and `job` is the first of the group; its finished reply carries
+`total` (how many jobs) and `failed_count` (how many did not end
+`done`) instead of a `code`, and `outcome` is the worst of the group.
+A refusal has `ok: false`, `outcome: refused`, a `code` and the reason
+in `error`. The outcome of a plane job is not in the
 HTTP reply: poll `GET /api/v1/jobs/<id>` with the reply's `id`, read
 `nodes[i].last_job` in `/api/v1/state`, or follow the MQTT `event` and
 `ack` topics. See
@@ -124,13 +141,15 @@ reasons.
 `POST /api/v1/nodes/<target>/<verb>?wait=1` (also `wait=true`,
 `wait=yes`) holds the reply until the plane reports the job, and
 answers with the outcome instead of the queue ack: 200 with
-`"result":"done"` (or `rail cut, no shutdown` for a hard cut), or 400
-with `"error":"failed: conflict"`, `"absent: not_present"`,
-`"link_lost"`, `"slot latched: tripped"` and so on, `job` set in
-both. `slot latched: <latch>` (`tripped`, `power_limit_tripped`,
-`unit_latched_off`) is a verb that asked for a rail (`on`, `power_on`,
-`cycle`, `clear_latch`) on a slot that then reports a latch: the plane
-took the write, but the rail is not carrying. It
+`"outcome":"done"` and `"result":"done"` (or `code: hard_cut` and
+`rail cut, no shutdown`), or 400 with `"outcome":"failed"` and
+`"code":"conflict"` (`"error":"failed: conflict"`), `absent` with
+`not_present`, `link_lost`, `latched` with `"latch":"tripped"` and so
+on, `job` set in both. `code: latched` with its `latch` (`tripped`,
+`power_limit`, `unit_latched_off`; the text spells the plane's bit
+name, `power_limit_tripped`) is a verb that asked for a rail (`on`,
+`power_on`, `cycle`, `clear_latch`) on a slot that then reports a
+latch: the plane took the write, but the rail is not carrying. It
 is meant for scripts that would otherwise poll `/api/v1/state`.
 
 Two limits:

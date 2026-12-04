@@ -1,10 +1,7 @@
 # ADR 0009: A typed outcome on every command reply, and ids that survive a reboot
 
-Status: proposed, 2026-12-04. Not scheduled. Three choices in it were
-taken on the author's recommendation and are still the user's to
-confirm: the boot id inside the command id (component 4), codes on
-successful outcomes (component 2), and the `intended_off` flag in the
-same change (component 6).
+Status: accepted, 2026-12-04; built in "a typed outcome, a code and a
+latch on every command reply; command ids with a boot id".
 
 ## Context
 

@@ -52,7 +52,10 @@ a plane. Payloads marked "captured" come from the simulator.
    reconnects.
 8. **Use a fresh, plain `id` per command** (letters, digits, `-`, `_`).
    It becomes a topic level (`.../ack/<id>`); a reused id can pick up
-   the wrong ack. A command with no `id` is dropped silently.
+   the wrong ack. A command with no `id` is dropped silently. An id you
+   bring yourself is used as given; the ids the controller makes for
+   its own surfaces carry its boot id (`api-7f3a91c2-9`), so one of
+   those can never come back after a restart (ADR 0009 component 4).
 
 ## 2. Topics
 
@@ -142,16 +145,33 @@ mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/crash" | jq .
 ### 4.2 The reply (ack)
 
 ```json
-{"v":1,"id":"c-42","ok":true,"result":"done","error":null,"job":7}
-{"v":1,"id":"c2","ok":false,"result":null,"error":"node 6 is not present"}
-{"v":1,"id":"c7","ok":true,"result":"ok","error":null,"data":{...}}
+{"v":1,"id":"c-42","ok":true,"outcome":"done","result":"done","error":null,"job":7}
+{"v":1,"id":"c2","ok":false,"outcome":"refused","code":"not_present","result":null,"error":"node 6 is not present"}
+{"v":1,"id":"c7","ok":true,"outcome":"done","result":"ok","error":null,"data":{...}}
 ```
 
 (captured)
 
-- `ok` true: `result` says what happened, `error` is null.
+- `outcome`: how it ended, from a closed list (ADR 0009): `accepted`,
+  `done`, `refused`, `failed`, `absent`, `link_lost`, `timed_out`.
+  This and `code` are what a client acts on.
+- `code`: why, when there is a reason to name, also from a closed list:
+  `already`, `hard_cut`, `intent_cleared`, `not_present`,
+  `plane_not_present`, `unit_not_present`, `none_present`,
+  `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`,
+  `refused`, `failed`, `latched`. Left out when there is none, and
+  never set on a command over several nodes, which carries `total` and
+  `failed_count` instead. A code a client does not know is read as "no
+  code"; a code never changes meaning. A command that is not a node
+  verb carries an outcome and no code.
+- `latch`: `tripped`, `power_limit` or `unit_latched_off`, present
+  exactly when `code` is `latched`. The fault spelling, while the text
+  keeps the plane's bit name (`power_limit_tripped`).
+- `ok` true: `result` says what happened, `error` is null. `ok` is
+  exactly `outcome` being `accepted` or `done`.
 - `ok` false: `error` is the reason in plain text, `result` is null.
-  There are no error codes; match on `ok`, show `error`.
+  The text is rendered from the typed fields above, so the two cannot
+  disagree; show the text to people and branch on the fields.
 - `job`: the plane job the command became (node, unit and plane verbs
   only). The `accepted` event carries the same number.
 - `data`: for `config_get` (the configuration), `config_confirm` /
@@ -778,10 +798,16 @@ default: `docs/switch.md` section 12.
 ### 9.1 `status`
 
 ```json
-{"v":1,"online":true,"fw":"0.1.0","ip":"192.168.64.50","uptime_s":5321,"boot_reason":"software","ota":"valid",
+{"v":1,"online":true,"fw":"0.1.0","ip":"192.168.64.50","uptime_s":5321,"boot_reason":"software","boot":"7f3a91c2","ota":"valid",
  "heap":{"free":138240,"low":61440,"largest":73728}}
 ```
 
+- `boot` (ADR 0009 component 4): this run's boot id, eight lower-case
+  hex digits made from the hardware random generator at start and never
+  written to flash. The same value `GET /id` answers with, and the
+  middle part of every command id the controller makes
+  (`api-7f3a91c2-9`). A different value between two reads means the
+  controller restarted.
 - `boot_reason`: `power_on`, `software`, `task_watchdog`,
   `int_watchdog`, `brown_out`, `panic`, `external` (reset pin, USB
   Serial/JTAG - a host opening the console port - or JTAG), `unknown`.
@@ -809,7 +835,7 @@ the first. The simulator's HTTP route prints `a` as
           {"node":9,"name":"node9","plane":1,"slot":0,"unit":0,"power":"off","host":"unknown",
            "front_panel":true,
            "v":48.0,"a":1.3,"w":62,"w_min":62,"w_max":62,"temp_c":25,"energy_wh":0,"module_class":5,"module_id_raw":2815,
-           "last_job":{"id":"api-3","job":5,"verb":"power_off","started_ms":21217,"finished_ms":21317,"result":"done"}}],
+           "last_job":{"id":"api-7f3a91c2-3","job":5,"verb":"power_off","started_ms":21217,"finished_ms":21317,"outcome":"done","result":"done"}}],
  "planes":[{"plane":0,"address":48,"type":"pp48_chained","firmware":"0.1.0","bus_v":48.0,"temp_c":25,
             "boot_count":1,"uptime_s":2,"image_state":"confirmed","intended_state_lost":true,
             "units":[{"unit":0,"present":true,"v":48.0,"a":3.0,"w":144,"temp_c":25}]}],
@@ -836,7 +862,8 @@ the first. The simulator's HTTP route prints `a` as
 | `nodes[].module_id_raw` | The module ID as the plane's ADC read it, in counts of 4096 full scale: the raw figure `module_class` was decided from, for a bench check against the ID table's window. Full scale is an open ID, which is what an empty slot reads. |
 | `nodes[].id_fault` | Present and `true` only when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch it on and cuts it if it is on (plane ADR 0002 decision 7e). Not in `faults`: an empty slot reads an open ID too, and that is `absent`. |
 | `nodes[].faults` | Present only when something is set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`, `powered_while_off`. `tripped` is the slot trip latch, which has three sources (section 5.5); it was called `ov_latched` until 2026-11-30, when the name was changed because a short on the node port sets it too. `powered_while_off` is the plane holding the slot off with its hot-swap still reporting power good for a second or more: the rail is up under a node that should be cut, so `power` reads `on` and not `off`. The second is a dwell, so a rail that has not finished decaying by the poll after a cut is not it. |
-| `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms` and `result`. |
+| `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms`, the typed `outcome` with `code` and `latch` where they apply, and `result`, which is that text rendered (ADR 0009). |
+| `nodes[].intended_off` | Present and `true` only when the node is in the controller's intended-OFF set (section 5.4): the rail was commanded off, it is cut again after a plane power loss and the boot policy is skipped for it. |
 | `planes[]` | Every plane that answers: `plane`, I2C `address` (48 = 0x30), `type`, `firmware`, `bus_v`, `temp_c`, `boot_count`, `uptime_s`, `image_state`. `sequence_running` and `intended_state_lost` appear only when true. |
 | `planes[].temp_c` | Core (MCU) temperature, whole degrees, `null` when the plane sends no reading: it leaves STATUS 0x11 out when its sensor has no factory calibration or stops answering. A plane whose firmware predates the sensor reads `null` too, never 0. |
 | `planes[].units[]` | `unit`, `present`, input `v` / `a` / `w` / `temp_c`; `latched_off` appears only when the unit's hot-swap latched off. |
@@ -858,9 +885,9 @@ shown as `null` are present with a null value; fields marked
 | `kind` | Fields | When |
 |---|---|---|
 | `node_state` | `node`, `power`, `host` | A node's power or host state changed (and once per node when the controller first sees it). |
-| `accepted` | `id`, `action`, `target`, `job` | A node, unit or plane verb became a plane job. |
-| `action_done` | `id`, `node` (null for a group, unit or plane), `action`, `result`; optional `hard_cut`, `rail_cut` | That job (or the last of a group) finished as asked. `hard_cut`: the rail went away with no shutdown tried (section 8.3, `force_power_off`). `rail_cut`: the controller had to cut the rail to finish an `off` or a `force_off` (section 5.2). On a group, either flag is set when any node of it needed that. |
-| `action_failed` | `id`, `node`, `action`, `error`; optional `hard_cut`, `rail_cut` | It did not; also a rule that could not act. The two flags mean what they do on `action_done`, and a failed job carries them for the case they were made for: a `force_off` with escalation `none` ends `failed` - the plane never saw the host go dark - with the rail cut. |
+| `accepted` | `id`, `action`, `target`, `job`, `outcome` (always `accepted`) | A node, unit or plane verb became a plane job. |
+| `action_done` | `id`, `node` (null for a group, unit or plane), `action`, `result`, `outcome` (`done`), `code` where there is one (`already`, `hard_cut`); optional `hard_cut`, `rail_cut` | That job (or the last of a group) finished as asked. `hard_cut`: the rail went away with no shutdown tried (section 8.3, `force_power_off`). `rail_cut`: the controller had to cut the rail to finish an `off` or a `force_off` (section 5.2). On a group, either flag is set when any node of it needed that. |
+| `action_failed` | `id`, `node`, `action`, `error`, `outcome`, `code` and `latch` where they apply; optional `hard_cut`, `rail_cut` | It did not; also a rule that could not act. The two flags mean what they do on `action_done`, and a failed job carries them for the case they were made for: a `force_off` with escalation `none` ends `failed` - the plane never saw the host go dark - with the rail cut. |
 | `plane` | `what`; optional `address`, `node`, `unit`, `detail` | The plane client learned something (below). |
 | `switch` | `what`; optional `switch` (`2`, left out for the first switch), `port`, `node`, `detail` | `docs/switch.md` sections 9 and 12. |
 | `rule_fired` | `rule`, `name`, `action` (`"event"` or the verb), `target`, `value` (null when it tripped on a missing value), `needs_ack` | A rule fired. |
@@ -890,8 +917,8 @@ Examples (from the payload tests in `granite-core/tests/msg_json.rs`):
 
 ```json
 {"v":1,"ts":1000,"kind":"node_state","node":3,"power":"on","host":"sleep"}
-{"v":1,"ts":1100,"kind":"accepted","id":"c-1","action":"on_all","target":"all","job":3}
-{"v":1,"ts":1200,"kind":"action_done","id":"c-1","node":3,"action":"on","result":"done"}
+{"v":1,"ts":1100,"kind":"accepted","id":"c-1","action":"on_all","target":"all","job":3,"outcome":"accepted"}
+{"v":1,"ts":1200,"kind":"action_done","id":"c-1","node":3,"action":"on","result":"done","outcome":"done"}
 {"v":1,"ts":1300,"kind":"action_failed","id":"c-2","node":4,"action":"force_off","error":"failed: failed"}
 {"v":1,"ts":1400,"kind":"plane","what":"plane_lost","address":49}
 {"v":1,"ts":1,"kind":"plane","what":"tripped","address":48,"node":3,"detail":"tripped"}
