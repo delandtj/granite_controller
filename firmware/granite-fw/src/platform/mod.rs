@@ -451,6 +451,15 @@ pub struct Platform {
     pub mqtt: Mutex<MqttStatus>,
     /// Sections that were staged at boot and are waiting for a confirm.
     pub staged_at_boot: Vec<Section>,
+    /// This run's boot id: eight lower-case hex digits from the
+    /// hardware random generator, made once here and never written to
+    /// flash (ADR 0009 component 4).
+    ///
+    /// It goes into the command ids the API hands out
+    /// (`granite_core::api::AuthState::with_boot_id`), into `GET /id`
+    /// and into the retained MQTT `status` payload, so an id from an
+    /// earlier run of the controller matches nothing in this one.
+    pub boot_id: String,
 }
 
 impl Platform {
@@ -710,6 +719,11 @@ pub fn init(
         last_error: String::new(),
     };
 
+    // This run's boot id (ADR 0009 component 4). The hardware RNG is
+    // up from reset, so this costs four bytes and no flash write.
+    let boot_id = granite_core::api::new_boot_id(&mut api_impl::EspRng);
+    log::info!("boot id {boot_id}");
+
     Ok(Arc::new(Platform {
         store: Mutex::new(store),
         identity,
@@ -720,5 +734,6 @@ pub fn init(
         commands,
         mqtt: Mutex::new(mqtt),
         staged_at_boot,
+        boot_id,
     }))
 }

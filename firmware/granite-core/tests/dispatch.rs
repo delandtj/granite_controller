@@ -12,7 +12,7 @@ use granite_core::config::Config;
 use granite_core::dispatch::{DispatchCtx, Dispatched, SideEffect, dispatch};
 use granite_core::jobs::JobLog;
 use granite_core::modbus_map::{cmd_word, command_from_coil, command_from_holding};
-use granite_core::msg::{Args, Command, CommandKind, Reply};
+use granite_core::msg::{Args, Code, Command, CommandKind, Outcome, Reply};
 use granite_core::node::{Escalation, NodeSettings};
 use granite_core::observed::{NodeObs, Observed, PlaneObs, UnitObs};
 use granite_core::plane::model::{HostState, PowerState};
@@ -98,6 +98,25 @@ impl Harness {
     }
 
     fn dispatched(&mut self, cmd: &Command) -> Dispatched {
+        let out = self.dispatched_raw(cmd);
+        // Every reply this file produces holds ADR 0009's invariants:
+        // `ok` is the outcome, and a latch belongs to one code.
+        assert_eq!(
+            out.reply.ok,
+            matches!(out.reply.outcome, Outcome::Accepted | Outcome::Done),
+            "ok disagrees with the outcome: {:?}",
+            out.reply
+        );
+        assert_eq!(
+            out.reply.latch.is_some(),
+            out.reply.code == Some(Code::Latched),
+            "a latch belongs to the `latched` code: {:?}",
+            out.reply
+        );
+        out
+    }
+
+    fn dispatched_raw(&mut self, cmd: &Command) -> Dispatched {
         let mut ctx = DispatchCtx {
             now_ms: self.now_ms,
             device_id: "granite-test",
@@ -182,15 +201,20 @@ fn an_absent_node_fails_at_once() {
     let absent = h.verb(CommandKind::On, Target::Node(5));
     assert!(!absent.ok, "a node whose slot is empty is refused");
     assert!(absent.job.is_none(), "nothing was submitted");
+    // The refusal is typed as well as worded (ADR 0009 component 2).
+    assert_eq!(absent.outcome, Outcome::Refused);
+    assert_eq!(absent.code, Some(Code::NotPresent));
 
     // Node 9 is on plane 1, which does not answer at all.
     let no_plane = h.verb(CommandKind::On, Target::Node(9));
     assert!(!no_plane.ok);
+    assert_eq!(no_plane.code, Some(Code::PlaneNotPresent));
     assert!(no_plane.error.unwrap().contains("plane 1"));
 
     // A node id that is not one.
     let nonsense = h.verb(CommandKind::On, Target::Node(200));
     assert!(!nonsense.ok);
+    assert_eq!(nonsense.code, Some(Code::BadTarget));
 }
 
 /// A plane moved to another address leaves its old node ids in the
@@ -211,6 +235,8 @@ fn a_rail_on_verb_clears_an_absent_node_from_the_intended_off_set() {
     let cleared = h.verb(CommandKind::PowerOn, Target::Node(58));
     assert!(cleared.ok, "{:?}", cleared.error);
     assert_eq!(cleared.result.as_deref(), Some("cleared"));
+    assert_eq!(cleared.outcome, Outcome::Done);
+    assert_eq!(cleared.code, Some(Code::IntentCleared));
     assert!(cleared.job.is_none(), "nothing goes to a plane");
     assert_eq!(h.plane.intended_off(), &[59]);
     assert!(h.plane.take_intent_dirty(), "the firmware stores the change");
@@ -422,6 +448,7 @@ fn all_with_no_present_node_is_refused() {
     let reply = h.verb(CommandKind::ForceOff, Target::All);
     assert!(!reply.ok);
     assert_eq!(reply.error.as_deref(), Some("no node is present"));
+    assert_eq!(reply.code, Some(Code::NonePresent));
 }
 
 #[test]
@@ -525,6 +552,7 @@ fn the_explicit_force_verbs_dispatch() {
     });
     let reply = h.verb(CommandKind::ForceButtonOff, Target::Node(1));
     assert!(!reply.ok, "the hold reaches nothing on node 1");
+    assert_eq!(reply.code, Some(Code::NoFrontPanel));
     assert!(
         reply.error.unwrap_or_default().contains("no front panel"),
         "the reason names the cabling"
@@ -656,6 +684,10 @@ fn plane_log_names_a_plane_and_answers_with_its_lines() {
     let absent = h.verb(CommandKind::PlaneLog, Target::Plane(3));
     assert!(!absent.ok);
     assert_eq!(absent.error.as_deref(), Some("plane 3 is not present"));
+    // `plane_log` is answered by the dispatcher, not by a plane job, so
+    // it reports as the other non-verb commands do: no code
+    // (ADR 0009 component 2).
+    assert_eq!((absent.outcome, absent.code), (Outcome::Refused, None));
     let not_a_plane = h.verb(CommandKind::PlaneLog, Target::Node(1));
     assert!(!not_a_plane.ok);
     assert_eq!(

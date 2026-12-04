@@ -23,7 +23,7 @@ use crate::hal::{BootReason, Switch, rom_id_hex};
 use crate::node::LastJob;
 use crate::observed::{Observed, PlaneObs};
 use crate::plane::event::{ClientEvent, kind_name};
-use crate::plane::{JobOutcome, NodeOptions};
+use crate::plane::{JobOutcome, NodeOptions, SlotLatch};
 use crate::rules::{Fired, RuleAction};
 use crate::{DRY_COUNT, NodeId, Target};
 
@@ -39,6 +39,26 @@ const fn default_v() -> u8 {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+/// The outcome of an `accepted` event, which is always the same one.
+const fn accepted_outcome() -> Outcome {
+    Outcome::Accepted
+}
+
+/// What an `action_failed` event from before [`Outcome`] parses as.
+const fn failed_outcome() -> Outcome {
+    Outcome::Failed
+}
+
+/// What a payload from before [`Outcome`] existed parses as.
+///
+/// Nothing in the firmware deserialises a [`Reply`] or a [`LastJob`] -
+/// both are published, not read - so this only covers a tool that
+/// parses an older payload with these types. `ok` is the field to read
+/// in that case.
+const fn legacy_outcome() -> Outcome {
+    Outcome::Done
 }
 
 /// Everything a client can ask for.
@@ -461,6 +481,356 @@ impl Command {
     }
 }
 
+// ---------------------------------------------------------------------
+// The typed end of a command (ADR 0009)
+// ---------------------------------------------------------------------
+
+/// How a command ended, from a closed list (ADR 0009 component 1).
+///
+/// The wire type beside the text: a client switches on this and shows
+/// `result` / `error` to people. It is [`JobOutcome`] plus the two
+/// states a plane job cannot be in ([`Outcome::Accepted`] before the
+/// plane has answered, [`Outcome::Refused`] for a command that never
+/// became a job).
+///
+/// Rules, which [`crate::msg::Reply`] and the tests hold to:
+///
+/// - `ok` is true exactly for `accepted` and `done`;
+/// - `accepted` appears only on a submit reply and on the `accepted`
+///   event, never on a finished command;
+/// - `refused` appears only on a submit reply: a refused command has no
+///   job and no [`crate::jobs::JobRecord`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// Handed to the plane; not an end.
+    Accepted,
+    /// Did what was asked, or there was nothing to do.
+    Done,
+    /// Checked and turned down: nothing was sent and no job exists.
+    Refused,
+    /// A plane refused it or the sequence did not reach its goal.
+    Failed,
+    /// The node, unit or plane was gone when the plane looked.
+    Absent,
+    /// The plane stopped answering before it reported.
+    LinkLost,
+    /// The plane answered but never finished.
+    TimedOut,
+}
+
+impl Outcome {
+    /// Lowercase wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Accepted => "accepted",
+            Outcome::Done => "done",
+            Outcome::Refused => "refused",
+            Outcome::Failed => "failed",
+            Outcome::Absent => "absent",
+            Outcome::LinkLost => "link_lost",
+            Outcome::TimedOut => "timed_out",
+        }
+    }
+
+    /// True for the two outcomes a reply reports as `ok`.
+    pub const fn is_ok(self) -> bool {
+        matches!(self, Outcome::Accepted | Outcome::Done)
+    }
+}
+
+impl core::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<JobOutcome> for Outcome {
+    fn from(o: JobOutcome) -> Self {
+        match o {
+            JobOutcome::Done => Outcome::Done,
+            JobOutcome::Failed => Outcome::Failed,
+            JobOutcome::Absent => Outcome::Absent,
+            JobOutcome::LinkLost => Outcome::LinkLost,
+            JobOutcome::TimedOut => Outcome::TimedOut,
+        }
+    }
+}
+
+/// Why a command ended the way it did (ADR 0009 component 2).
+///
+/// Optional and from one closed list; which values go with which
+/// [`Outcome`] is the ADR's table. A code never changes meaning, a new
+/// reason gets a new code, and a client treats a code it does not know
+/// as "no code".
+///
+/// Commands that are not node verbs (`config_set`, `rule_ack`, `ota`,
+/// `switch_*`, ...) carry an outcome and no code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    /// `done`: nothing was written, the node was already there
+    /// ([`crate::plane::FinishedJob::already_off`]).
+    Already,
+    /// `done`: power was taken without a shutdown, because the node has
+    /// no front panel ([`crate::plane::HARD_CUT_TEXT`]).
+    HardCut,
+    /// `done`: the node is not present and its intended-OFF entry was
+    /// dropped. No job.
+    IntentCleared,
+    /// `refused` or `absent`: the node is not present.
+    NotPresent,
+    /// `refused` or `absent`: the node's plane, or the named plane, is
+    /// not present.
+    PlaneNotPresent,
+    /// `refused` or `absent`: the named unit is not present.
+    UnitNotPresent,
+    /// `refused`: a group target with no present node.
+    NonePresent,
+    /// `refused`: the target is not one this verb takes.
+    BadTarget,
+    /// `refused`: the verb presses a button the node has not got.
+    NoFrontPanel,
+    /// `refused`, or the plane's result code: an argument is missing or
+    /// out of range.
+    BadArgument,
+    /// `failed`: another sequence was running on the node. Not queued.
+    Conflict,
+    /// `failed`: the plane's result code.
+    Busy,
+    /// `failed`: the plane's result code.
+    Refused,
+    /// `failed`: the plane's result code.
+    Failed,
+    /// `failed`: the plane's result code. Not in the ADR's table, which
+    /// lists the five a plane sends in practice; it is here so every
+    /// [`granite_proto::ResultCode`] has a code and the text can always
+    /// be rendered from the typed values.
+    UnknownTag,
+    /// `failed`: the plane's result code, as above. A sequence can fail
+    /// with every write accepted (ADR 0004, "As built").
+    Ok,
+    /// `failed`: the plane's result code, as above.
+    Accepted,
+    /// `failed`: a rail-on verb ended with the slot latched; see
+    /// [`Latch`].
+    Latched,
+}
+
+impl Code {
+    /// Lowercase wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Code::Already => "already",
+            Code::HardCut => "hard_cut",
+            Code::IntentCleared => "intent_cleared",
+            Code::NotPresent => "not_present",
+            Code::PlaneNotPresent => "plane_not_present",
+            Code::UnitNotPresent => "unit_not_present",
+            Code::NonePresent => "none_present",
+            Code::BadTarget => "bad_target",
+            Code::NoFrontPanel => "no_front_panel",
+            Code::BadArgument => "bad_argument",
+            Code::Conflict => "conflict",
+            Code::Busy => "busy",
+            Code::Refused => "refused",
+            Code::Failed => "failed",
+            Code::UnknownTag => "unknown_tag",
+            Code::Ok => "ok",
+            Code::Accepted => "accepted",
+            Code::Latched => "latched",
+        }
+    }
+}
+
+impl core::fmt::Display for Code {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<granite_proto::ResultCode> for Code {
+    /// The plane's result code, unchanged. The names are
+    /// [`crate::jobs::result_code_name`]'s, which is what the text of a
+    /// failed job has always carried.
+    fn from(code: granite_proto::ResultCode) -> Self {
+        use granite_proto::ResultCode as R;
+        match code {
+            R::Ok => Code::Ok,
+            R::Accepted => Code::Accepted,
+            R::Busy => Code::Busy,
+            R::BadArgument => Code::BadArgument,
+            R::Conflict => Code::Conflict,
+            R::NotPresent => Code::NotPresent,
+            R::UnknownTag => Code::UnknownTag,
+            R::Refused => Code::Refused,
+            R::Failed => Code::Failed,
+        }
+    }
+}
+
+/// Which latch held a rail down, present exactly when [`Code`] is
+/// `latched` (ADR 0009 component 3).
+///
+/// The values are the fault names of [`crate::observed::NodeFaultsObs`],
+/// not the text names of [`SlotLatch`]: the typed field ends the double
+/// spelling of `power_limit` without renaming anything that exists, and
+/// the text keeps saying `slot latched: power_limit_tripped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Latch {
+    /// The slot's trip latch (`tripped`).
+    Tripped,
+    /// The plane's power limit tripped on this slot (`power_limit`).
+    PowerLimit,
+    /// The plane holds the slot's whole unit off (`unit_latched_off`).
+    UnitLatchedOff,
+}
+
+impl Latch {
+    /// The fault name, which is the wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Latch::Tripped => "tripped",
+            Latch::PowerLimit => "power_limit",
+            Latch::UnitLatchedOff => "unit_latched_off",
+        }
+    }
+}
+
+impl core::fmt::Display for Latch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<SlotLatch> for Latch {
+    fn from(latch: SlotLatch) -> Self {
+        match latch {
+            SlotLatch::Tripped => Latch::Tripped,
+            SlotLatch::PowerLimitTripped => Latch::PowerLimit,
+            SlotLatch::UnitLatchedOff => Latch::UnitLatchedOff,
+        }
+    }
+}
+
+impl From<Latch> for SlotLatch {
+    /// Back to the latch's text name, which is what the sentence of a
+    /// latched job carries.
+    fn from(latch: Latch) -> Self {
+        match latch {
+            Latch::Tripped => SlotLatch::Tripped,
+            Latch::PowerLimit => SlotLatch::PowerLimitTripped,
+            Latch::UnitLatchedOff => SlotLatch::UnitLatchedOff,
+        }
+    }
+}
+
+/// The typed end of a command: the three fields every carrier reports
+/// under the same names (ADR 0009 component 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct End {
+    /// How it ended.
+    pub outcome: Outcome,
+    /// Why, when there is a reason to name.
+    pub code: Option<Code>,
+    /// Which latch, present exactly when `code` is `latched`.
+    pub latch: Option<Latch>,
+}
+
+impl End {
+    /// An end with no code.
+    pub const fn of(outcome: Outcome) -> Self {
+        End {
+            outcome,
+            code: None,
+            latch: None,
+        }
+    }
+
+    /// An end with a code.
+    pub const fn coded(outcome: Outcome, code: Code) -> Self {
+        End {
+            outcome,
+            code: Some(code),
+            latch: None,
+        }
+    }
+
+    /// The end of a rail-on verb whose slot stayed latched: `failed`
+    /// with `latched` and the latch itself.
+    pub const fn latched(latch: Latch) -> Self {
+        End {
+            outcome: Outcome::Failed,
+            code: Some(Code::Latched),
+            latch: Some(latch),
+        }
+    }
+
+    /// The text for this end, as one command's `result` or `error`
+    /// (ADR 0009 component 7).
+    pub fn text(&self) -> String {
+        self.rendered(1, 0).to_string()
+    }
+
+    /// The text for a command that became `total` plane jobs, `failed`
+    /// of which did not end `done`.
+    pub const fn rendered(&self, total: u16, failed: u16) -> EndText {
+        EndText {
+            end: *self,
+            total,
+            failed,
+        }
+    }
+}
+
+/// The one renderer of a command's text (ADR 0009 component 7).
+///
+/// `result` and `error` are this `Display`, so the sentence and the
+/// typed fields cannot disagree. The strings are byte for byte the ones
+/// the firmware has always produced, which the table test over the
+/// ADR's `code` table pins.
+///
+/// A refusal is the exception by design: its sentence names the node or
+/// the plane it is about, so it travels with the code in
+/// [`crate::dispatch::Refusal`] and this renderer never sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndText {
+    end: End,
+    total: u16,
+    failed: u16,
+}
+
+impl core::fmt::Display for EndText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // A command over more than one node reports the group: how many
+        // of its jobs failed, and the worst outcome of them.
+        if self.total > 1 {
+            if self.failed > 0 {
+                return write!(
+                    f,
+                    "{} of {} failed: {}",
+                    self.failed, self.total, self.end.outcome
+                );
+            }
+            return f.write_str(self.end.outcome.as_str());
+        }
+        match (self.end.outcome, self.end.code, self.end.latch) {
+            (Outcome::Done, Some(Code::HardCut), _) => f.write_str(crate::plane::HARD_CUT_TEXT),
+            (Outcome::Done, Some(Code::IntentCleared), _) => f.write_str("cleared"),
+            (_, Some(Code::Latched), Some(latch)) => {
+                write!(f, "{}", SlotLatch::from(latch).text())
+            }
+            // The plane's reason behind a job that did not do what it
+            // was asked: `failed: conflict`, `absent: not_present`.
+            (outcome, Some(code), _) if !outcome.is_ok() && outcome != Outcome::Refused => {
+                write!(f, "{outcome}: {code}")
+            }
+            (outcome, _, _) => f.write_str(outcome.as_str()),
+        }
+    }
+}
+
 /// The ack published on `.../ack/<id>` and returned by the HTTP API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reply {
@@ -470,7 +840,31 @@ pub struct Reply {
     /// Id of the command this answers.
     pub id: String,
     /// Whether the command was accepted or completed successfully.
+    ///
+    /// Always `outcome.is_ok()` (ADR 0009 component 1).
     pub ok: bool,
+    /// How the command ended, typed (ADR 0009 component 1). This and
+    /// [`Reply::code`] are what a client acts on; `result` and `error`
+    /// are the same thing in words, for people.
+    #[serde(default = "legacy_outcome")]
+    pub outcome: Outcome,
+    /// Why it ended that way, when there is a reason to name
+    /// (ADR 0009 component 2). Left out of the payload when there is
+    /// none, and never present on a group command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+    /// Which latch held the rail down, present exactly when `code` is
+    /// `latched` (ADR 0009 component 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latch: Option<Latch>,
+    /// How many plane jobs this command became, for a command over more
+    /// than one node (ADR 0009 component 5). Absent for a single node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u16>,
+    /// How many of those jobs did not end `done`. Absent for a single
+    /// node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_count: Option<u16>,
     /// Short outcome string ("accepted", "ok", "done", "absent", ...).
     pub result: Option<String>,
     /// Error text when `ok` is false.
@@ -501,12 +895,19 @@ pub struct Reply {
 }
 
 impl Reply {
-    /// A successful reply.
+    /// A successful reply: `done` with no code, which is what every
+    /// command that is not a node verb answers when it worked
+    /// (ADR 0009 component 2).
     pub fn ok(id: impl Into<String>, result: impl Into<String>) -> Self {
         Reply {
             v: PROTOCOL_VERSION,
             id: id.into(),
             ok: true,
+            outcome: Outcome::Done,
+            code: None,
+            latch: None,
+            total: None,
+            failed_count: None,
             result: Some(result.into()),
             error: None,
             job: None,
@@ -520,7 +921,7 @@ impl Reply {
     /// as an `action_done` event and the ack on completion (ADR 0004
     /// decision 6).
     pub fn accepted(id: impl Into<String>) -> Self {
-        Reply::ok(id, "accepted")
+        Reply::ok(id, "accepted").with_end(End::of(Outcome::Accepted))
     }
 
     /// Builder: note the plane job this command became.
@@ -544,12 +945,20 @@ impl Reply {
         self
     }
 
-    /// A failed reply.
+    /// A failed reply: `refused` with no code, which is what a command
+    /// that is not a node verb answers when it is turned down
+    /// (ADR 0009 component 2). A node verb's refusal names its reason
+    /// and goes through [`Reply::refused`].
     pub fn err(id: impl Into<String>, error: impl Into<String>) -> Self {
         Reply {
             v: PROTOCOL_VERSION,
             id: id.into(),
             ok: false,
+            outcome: Outcome::Refused,
+            code: None,
+            latch: None,
+            total: None,
+            failed_count: None,
             result: None,
             error: Some(error.into()),
             job: None,
@@ -559,22 +968,80 @@ impl Reply {
         }
     }
 
+    /// A node verb the dispatcher turned down: the refusal's own
+    /// sentence, with its code (ADR 0009 components 2 and 7).
+    pub fn refused(id: impl Into<String>, refusal: &crate::dispatch::Refusal) -> Self {
+        Reply::err(id, refusal.text.clone()).with_end(End::coded(Outcome::Refused, refusal.code))
+    }
+
     /// Builder: attach data.
     pub fn with_data(mut self, data: Value) -> Self {
         self.data = Some(data);
         self
     }
 
-    /// The reply for a job the plane has finished.
-    pub fn of_outcome(id: impl Into<String>, outcome: JobOutcome, detail: Option<&str>) -> Self {
-        if outcome.is_ok() {
-            Reply::ok(id, outcome.as_str())
-        } else {
-            match detail {
-                Some(d) => Reply::err(id, alloc::format!("{}: {d}", outcome.as_str())),
-                None => Reply::err(id, outcome.as_str()),
+    /// Builder: the typed end, with the text left where it is.
+    ///
+    /// `ok` follows the outcome and the text moves to the field that
+    /// matches it, so `ok == outcome.is_ok()` holds for every reply the
+    /// firmware builds (ADR 0009 component 1).
+    pub fn with_end(mut self, end: End) -> Self {
+        self.outcome = end.outcome;
+        self.code = end.code;
+        self.latch = end.latch;
+        let ok = end.outcome.is_ok();
+        if ok != self.ok {
+            let text = self.result.take().or_else(|| self.error.take());
+            if ok {
+                self.result = text;
+            } else {
+                self.error = text;
             }
+            self.ok = ok;
         }
+        self
+    }
+
+    /// The reply for one finished command: the typed end and the text
+    /// rendered from it (ADR 0009 component 7).
+    pub fn of_end(id: impl Into<String>, end: End) -> Self {
+        Reply::of_group(id, end, 1, 0)
+    }
+
+    /// The reply for a finished command that became `total` plane jobs,
+    /// `failed` of which did not end `done` (ADR 0009 component 5).
+    ///
+    /// The group counts are published only when there is a group: a
+    /// command on one node answers as it always did.
+    pub fn of_group(id: impl Into<String>, end: End, total: u16, failed: u16) -> Self {
+        let text = end.rendered(total, failed).to_string();
+        let reply = if end.outcome.is_ok() {
+            Reply::ok(id, text)
+        } else {
+            Reply::err(id, text)
+        }
+        .with_end(end);
+        if total > 1 {
+            Reply {
+                total: Some(total),
+                failed_count: Some(failed),
+                ..reply
+            }
+        } else {
+            reply
+        }
+    }
+
+    /// The reply for a job the plane has finished.
+    pub fn of_outcome(id: impl Into<String>, outcome: JobOutcome, code: Option<Code>) -> Self {
+        Reply::of_end(
+            id,
+            End {
+                outcome: outcome.into(),
+                code,
+                latch: None,
+            },
+        )
     }
 
     /// Serialise to JSON.
@@ -608,6 +1075,11 @@ pub enum EventKind {
         target: Target,
         /// The plane job it became.
         job: crate::plane::JobId,
+        /// Always [`Outcome::Accepted`]: this event is the one place
+        /// besides a submit reply where that outcome appears
+        /// (ADR 0009 component 1).
+        #[serde(default = "accepted_outcome")]
+        outcome: Outcome,
     },
     /// A plane job finished as asked.
     ActionDone {
@@ -618,8 +1090,19 @@ pub enum EventKind {
         /// Verb.
         action: CommandKind,
         /// Outcome string ("done", or
-        /// [`crate::plane::HARD_CUT_TEXT`] for a hard cut).
+        /// [`crate::plane::HARD_CUT_TEXT`] for a hard cut), rendered
+        /// from the typed fields below (ADR 0009 component 7).
         result: String,
+        /// How it ended, typed (ADR 0009 component 5): `done` here.
+        #[serde(default = "legacy_outcome")]
+        outcome: Outcome,
+        /// Why, when there is a reason to name (`already`, `hard_cut`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<Code>,
+        /// Never set on a done job; the field is here so every carrier
+        /// of an end has the same three names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latch: Option<Latch>,
         /// True when the verb cut the node's rail with no shutdown,
         /// because it has no front panel (ADR 0004, "Nodes without a
         /// front panel"). Rules and Modbus command words run the same
@@ -642,8 +1125,20 @@ pub enum EventKind {
         node: Option<NodeId>,
         /// Verb.
         action: CommandKind,
-        /// Why ("failed: not_present", "absent", "link_lost", ...).
+        /// Why ("failed: not_present", "absent", "link_lost", ...),
+        /// rendered from the typed fields below (ADR 0009 component 7).
         error: String,
+        /// How it ended, typed (ADR 0009 component 5): `failed`,
+        /// `absent`, `link_lost` or `timed_out`.
+        #[serde(default = "failed_outcome")]
+        outcome: Outcome,
+        /// Why, when the plane named a reason or the slot was latched.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<Code>,
+        /// Which latch, present exactly when `code` is `latched`
+        /// (ADR 0009 component 3).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latch: Option<Latch>,
         /// True when the verb cut the node's rail with no shutdown, as
         /// in [`EventKind::ActionDone`].
         #[serde(default, skip_serializing_if = "is_false")]
@@ -801,6 +1296,37 @@ pub enum EventKind {
         /// Free text.
         detail: Option<String>,
     },
+}
+
+impl EventKind {
+    /// The typed end this event carries, for the three kinds that
+    /// report how a command went (ADR 0009 component 5).
+    ///
+    /// The transports build the final ack of an accepted command out of
+    /// the event (`mqtt::resolve_from_event`, `http::finished_reply`),
+    /// so this is what carries the typed fields into that ack.
+    pub fn end(&self) -> Option<End> {
+        match self {
+            EventKind::Accepted { outcome, .. } => Some(End::of(*outcome)),
+            EventKind::ActionDone {
+                outcome,
+                code,
+                latch,
+                ..
+            }
+            | EventKind::ActionFailed {
+                outcome,
+                code,
+                latch,
+                ..
+            } => Some(End {
+                outcome: *outcome,
+                code: *code,
+                latch: *latch,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// An event with its timestamp.
@@ -1000,6 +1526,12 @@ pub struct Status {
     pub uptime_s: u32,
     /// Why this boot happened.
     pub boot_reason: String,
+    /// This run's boot id: eight lower-case hex digits, made once at
+    /// start and never written to flash (ADR 0009 component 4). A
+    /// different value between two reads is the statement "the
+    /// controller restarted". Absent on a build that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot: Option<String>,
     /// The heap figures, when the platform reported them (ADR 0001
     /// component 27). Left out of the payload when it did not, so a
     /// consumer written before this field still sees what it knew.
@@ -1017,8 +1549,16 @@ impl Status {
             ip: String::from(ip),
             uptime_s,
             boot_reason: String::from(boot_reason.as_str()),
+            boot: None,
             heap: None,
         }
+    }
+
+    /// Builder: attach this run's boot id (ADR 0009 component 4).
+    pub fn with_boot(mut self, boot: impl Into<String>) -> Self {
+        let boot = boot.into();
+        self.boot = if boot.is_empty() { None } else { Some(boot) };
+        self
     }
 
     /// Builder: attach the heap figures.
@@ -1066,6 +1606,13 @@ pub struct NodeStatePayload {
     /// True while the plane runs a sequence on this slot.
     #[serde(skip_serializing_if = "is_false")]
     pub busy: bool,
+    /// True when the node is in the controller's intended-OFF set
+    /// (ADR 0009 component 6): it will be cut again after a plane power
+    /// loss, with its boot policy skipped. Absent from the payload when
+    /// false. A node that is not present has no payload at all, so a
+    /// dropped entry is told through `code: intent_cleared` instead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub intended_off: bool,
     /// Volts.
     pub v: f32,
     /// Amperes.
@@ -1225,6 +1772,7 @@ impl State {
                 host: String::from(obs.host.as_str()),
                 front_panel: obs.front_panel,
                 busy: obs.busy,
+                intended_off: obs.intended_off,
                 v: f32::from(obs.telemetry.volts_tenths()) / 10.0,
                 a: f32::from(obs.telemetry.amps_tenths()) / 10.0,
                 w: obs.telemetry.watts_whole(),

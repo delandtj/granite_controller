@@ -55,6 +55,10 @@
 //! reassembles with `granite_proto::can` and can be told to lose
 //! frames.
 //!
+//! `boot = "7f3a91c2"` fixes the boot id this run reports (controller
+//! ADR 0009 component 4); left out, every run and every simulated
+//! restart gets a random one, which is what the board does.
+//!
 //! Everything is optional; the defaults are one plane at 0x30 with its
 //! four units populated and a module in every slot (nodes 1-8, every
 //! host off), one probe at 40 C and 12 V in.
@@ -493,6 +497,11 @@ pub struct Scenario {
     pub fw: String,
     /// Per-device recovery token. Empty means a generated one.
     pub recovery_token: String,
+    /// The boot id this run reports (ADR 0009 component 4), eight
+    /// lower-case hex digits. Empty means a random one per run, which
+    /// is what the board does; a fixed value lets a test compare whole
+    /// payloads, command ids included.
+    pub boot: String,
     /// Board sensors.
     pub hardware: HardwareScenario,
     /// Which transport the planes are reached over (ADR 0005).
@@ -515,6 +524,7 @@ impl Default for Scenario {
             mac: String::from("02:00:00:51:00:00"),
             fw: String::from(concat!("sim-", env!("CARGO_PKG_VERSION"))),
             recovery_token: String::new(),
+            boot: String::new(),
             hardware: HardwareScenario::default(),
             link: LinkTransport::default(),
             can: CanScenario::default(),

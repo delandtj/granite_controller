@@ -28,7 +28,9 @@ use serde_json::Value;
 
 use crate::config::{Config, Section, SwitchId};
 use crate::jobs::{JobLog, SubmittedJob};
-use crate::msg::{Args, Command, CommandKind, PROTOCOL_VERSION, Reply, TargetKind};
+use crate::msg::{
+    Args, Code, Command, CommandKind, End, Outcome, PROTOCOL_VERSION, Reply, TargetKind,
+};
 use crate::observed::Observed;
 use crate::plane::model::{HostState, PowerState};
 use crate::plane::{
@@ -36,6 +38,85 @@ use crate::plane::{
 };
 use crate::rules::RuleEngine;
 use crate::{NodeId, Target};
+
+/// A node verb the dispatcher turned down, with the reason typed
+/// (ADR 0009 components 2 and 7).
+///
+/// The sentence is kept as it is, because it names the node, the plane
+/// or the verb it is about and no renderer can put those back from a
+/// code alone; the code is what a client switches on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// Why it was turned down.
+    pub code: Code,
+    /// The sentence for people, unchanged from before the code existed.
+    pub text: String,
+}
+
+impl Refusal {
+    /// A refusal with its own sentence.
+    pub fn new(code: Code, text: impl Into<String>) -> Self {
+        Refusal {
+            code,
+            text: text.into(),
+        }
+    }
+
+    /// The node is not present.
+    pub fn not_present(node: NodeId) -> Self {
+        Refusal::new(
+            Code::NotPresent,
+            alloc::format!("node {node} is not present"),
+        )
+    }
+
+    /// The node's plane is not present.
+    pub fn node_plane_not_present(node: NodeId, plane: u8) -> Self {
+        Refusal::new(
+            Code::PlaneNotPresent,
+            alloc::format!("node {node} is on plane {plane} which is not present"),
+        )
+    }
+
+    /// The named plane is not present.
+    pub fn plane_not_present(plane: u8) -> Self {
+        Refusal::new(
+            Code::PlaneNotPresent,
+            alloc::format!("plane {plane} is not present"),
+        )
+    }
+
+    /// The named unit is not present.
+    pub fn unit_not_present(plane: u8, unit: u8) -> Self {
+        Refusal::new(
+            Code::UnitNotPresent,
+            alloc::format!("unit {unit} of plane {plane} is not present"),
+        )
+    }
+
+    /// A group target with no present node.
+    pub fn none_present() -> Self {
+        Refusal::new(Code::NonePresent, "no node is present")
+    }
+
+    /// The target is not one this verb takes.
+    pub fn bad_target(text: impl Into<String>) -> Self {
+        Refusal::new(Code::BadTarget, text)
+    }
+
+    /// The verb presses a button the node has not got.
+    pub fn no_front_panel(node: NodeId, verb: &str) -> Self {
+        Refusal::new(
+            Code::NoFrontPanel,
+            alloc::format!("node {node} has no front panel, so {verb} reaches nothing"),
+        )
+    }
+
+    /// An argument is missing or out of range.
+    pub fn bad_argument(text: impl Into<String>) -> Self {
+        Refusal::new(Code::BadArgument, text)
+    }
+}
 
 /// Work the firmware has to do on behalf of a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,7 +547,10 @@ fn plane_log(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Result<(Value, SideEff
         .target
         .plane()
         .ok_or_else(|| String::from("plane_log needs a planeN target"))?;
-    let address = plane_address(plane, ctx)?;
+    // `plane_log` is answered by the dispatcher itself, not by a plane
+    // job, so it reports as the other non-verb commands do: an outcome
+    // and no code (ADR 0009 component 2).
+    let address = plane_address(plane, ctx).map_err(|r| r.text)?;
     ctx.plane.request_plane_log(address);
     let data = plane_log_data(plane, ctx.plane.plane_log(address), true)?;
     Ok((data, SideEffect::ReadPlaneLog { address, plane }))
@@ -511,12 +595,14 @@ fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
     }
     let plane_jobs = match plane_jobs(cmd, ctx) {
         Ok(jobs) => jobs,
-        Err(e) => return done(Reply::err(&cmd.id, e), Vec::new()),
+        Err(e) => return done(Reply::refused(&cmd.id, &e), Vec::new()),
     };
     if plane_jobs.is_empty() {
         // `on_all` with every present node already running: the verb
-        // has nothing left to ask a plane for, so it is done.
-        return done(Reply::ok(&cmd.id, "done"), Vec::new());
+        // has nothing left to ask a plane for, so it is done. No code:
+        // ADR 0009 keeps `already` for the one no-op the controller
+        // knows per node (`FinishedJob::already_off`).
+        return done(Reply::of_end(&cmd.id, End::of(Outcome::Done)), Vec::new());
     }
     let mut submitted: Vec<SubmittedJob> = Vec::new();
     for job in plane_jobs {
@@ -559,7 +645,10 @@ fn clear_absent_intent(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Option<Reply
     if !ctx.plane.forget_intended_off(node) {
         return None;
     }
-    Some(Reply::ok(&cmd.id, "cleared"))
+    Some(Reply::of_end(
+        &cmd.id,
+        End::coded(Outcome::Done, Code::IntentCleared),
+    ))
 }
 
 /// The plane commands a verb and a target become, or why they cannot.
@@ -574,16 +663,19 @@ fn clear_absent_intent(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Option<Reply
 /// written (ADR 0004 decision 6, "commands to an absent node or plane
 /// fail at once"). A node the controller has not read yet is let
 /// through: the plane has the last word on presence.
-fn plane_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, String> {
+fn plane_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Refusal> {
     if !cmd.target.is_valid() {
-        return Err(alloc::format!("{} is not a target", cmd.target));
+        return Err(Refusal::bad_target(alloc::format!(
+            "{} is not a target",
+            cmd.target
+        )));
     }
     match cmd.action.wants() {
         TargetKind::Plane => {
             let plane = cmd
                 .target
                 .plane()
-                .ok_or_else(|| String::from("this action needs a plane target"))?;
+                .ok_or_else(|| Refusal::bad_target("this action needs a plane target"))?;
             let address = plane_address(plane, ctx)?;
             Ok(alloc::vec![PlaneJob::Plane(PlaneCommand::Reboot {
                 address
@@ -593,12 +685,10 @@ fn plane_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Str
             let (plane, unit) = cmd
                 .target
                 .unit()
-                .ok_or_else(|| String::from("this action needs a unit target"))?;
+                .ok_or_else(|| Refusal::bad_target("this action needs a unit target"))?;
             let address = plane_address(plane, ctx)?;
             if !ctx.observed.unit(plane, unit).is_some_and(|u| u.present) {
-                return Err(alloc::format!(
-                    "unit {unit} of plane {plane} is not present"
-                ));
+                return Err(Refusal::unit_not_present(plane, unit));
             }
             Ok(alloc::vec![PlaneJob::Plane(PlaneCommand::UnitReset {
                 address,
@@ -610,15 +700,15 @@ fn plane_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Str
 }
 
 /// The address of a plane that answers.
-fn plane_address(plane: u8, ctx: &DispatchCtx<'_>) -> Result<u8, String> {
+fn plane_address(plane: u8, ctx: &DispatchCtx<'_>) -> Result<u8, Refusal> {
     ctx.observed
         .plane(plane)
         .map(|p| p.address)
-        .ok_or_else(|| alloc::format!("plane {plane} is not present"))
+        .ok_or_else(|| Refusal::plane_not_present(plane))
 }
 
 /// A node verb over one node or over every present node.
-fn node_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, String> {
+fn node_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Refusal> {
     // `on_all` is a group by definition and ignores a node target, the
     // way rev C did.
     if cmd.action == CommandKind::OnAll {
@@ -630,10 +720,10 @@ fn node_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Stri
     if cmd.target == Target::All {
         let nodes = ctx.observed.present_nodes();
         if nodes.is_empty() {
-            return Err(String::from("no node is present"));
+            return Err(Refusal::none_present());
         }
         let mut jobs = Vec::new();
-        let mut refused: Option<String> = None;
+        let mut refused: Option<Refusal> = None;
         for node in nodes {
             // A node the verb cannot apply to is left out of the group
             // rather than failing it: `reset` on `all` still reaches
@@ -646,16 +736,16 @@ fn node_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Stri
             }
         }
         if jobs.is_empty() {
-            return Err(refused.unwrap_or_else(|| String::from("no node is present")));
+            return Err(refused.unwrap_or_else(Refusal::none_present));
         }
         return Ok(jobs);
     }
     let Target::Node(node) = cmd.target else {
         // What is left is a plane or unit target under a node verb.
-        return Err(alloc::format!(
+        return Err(Refusal::bad_target(alloc::format!(
             "{} needs a single node target",
             cmd.action.as_str()
-        ));
+        )));
     };
     check_present(node, ctx)?;
     Ok(alloc::vec![PlaneJob::Node(node_verb(
@@ -675,10 +765,10 @@ fn node_jobs(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Stri
 ///
 /// `Ok(vec![])` means "nothing to do": every present node is already
 /// running, which the caller answers with a plain `done`.
-fn on_all_job(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, String> {
+fn on_all_job(cmd: &Command, ctx: &DispatchCtx<'_>) -> Result<Vec<PlaneJob>, Refusal> {
     let present = ctx.observed.present_nodes();
     if present.is_empty() {
-        return Err(String::from("no node is present"));
+        return Err(Refusal::none_present());
     }
     let mut nodes: Vec<NodeId> = Vec::new();
     let mut stagger: Vec<NodeId> = Vec::new();
@@ -719,7 +809,7 @@ fn node_verb(
     node: NodeId,
     args: &Args,
     ctx: &DispatchCtx<'_>,
-) -> Result<NodeCommand, String> {
+) -> Result<NodeCommand, Refusal> {
     node_verb_with(action, node, args, args.apply_to(node_options(node, ctx)))
 }
 
@@ -729,7 +819,7 @@ fn node_verb_with(
     node: NodeId,
     args: &Args,
     opts: NodeOptions,
-) -> Result<NodeCommand, String> {
+) -> Result<NodeCommand, Refusal> {
     // No front panel, so no button to press: `reset` and `press` are
     // refused here rather than sent to a plane that would pulse a
     // contact nothing is wired to (ADR 0004, "Nodes without a front
@@ -745,10 +835,7 @@ fn node_verb_with(
             CommandKind::Reset | CommandKind::Press | CommandKind::ForceButtonOff
         )
     {
-        return Err(alloc::format!(
-            "node {node} has no front panel, so {} reaches nothing",
-            action.as_str()
-        ));
+        return Err(Refusal::no_front_panel(node, action.as_str()));
     }
     let verb = match action {
         CommandKind::On => NodeCommand::on(node),
@@ -766,24 +853,29 @@ fn node_verb_with(
         CommandKind::PowerOn => NodeCommand::PowerOn { node },
         CommandKind::PowerOff => NodeCommand::PowerOff { node },
         CommandKind::ClearLatch => NodeCommand::ClearLatch { node },
-        other => return Err(alloc::format!("{} is not a node action", other.as_str())),
+        other => {
+            return Err(Refusal::bad_target(alloc::format!(
+                "{} is not a node action",
+                other.as_str()
+            )));
+        }
     };
     Ok(verb.with_opts(opts))
 }
 
 /// A node the controller knows is not there is refused at once.
-fn check_present(node: NodeId, ctx: &DispatchCtx<'_>) -> Result<(), String> {
+fn check_present(node: NodeId, ctx: &DispatchCtx<'_>) -> Result<(), Refusal> {
     let (address, _) = crate::plane::node_location(node)
-        .ok_or_else(|| alloc::format!("{node} is not a node id"))?;
+        .ok_or_else(|| Refusal::bad_target(alloc::format!("{node} is not a node id")))?;
     if ctx.observed.plane_at(address).is_none() {
-        return Err(alloc::format!(
-            "node {node} is on plane {} which is not present",
-            address - granite_proto::ADDR_BASE
+        return Err(Refusal::node_plane_not_present(
+            node,
+            address - granite_proto::ADDR_BASE,
         ));
     }
     match ctx.observed.node(node) {
         Some(n) if n.present => Ok(()),
-        Some(_) => Err(alloc::format!("node {node} is not present")),
+        Some(_) => Err(Refusal::not_present(node)),
         // The plane answers but this slot has not been read yet.
         None if ctx
             .observed
@@ -792,7 +884,7 @@ fn check_present(node: NodeId, ctx: &DispatchCtx<'_>) -> Result<(), String> {
         {
             Ok(())
         }
-        None => Err(alloc::format!("node {node} is not present")),
+        None => Err(Refusal::not_present(node)),
     }
 }
 

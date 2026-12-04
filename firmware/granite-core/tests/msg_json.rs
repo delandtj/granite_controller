@@ -6,8 +6,8 @@ use granite_core::config::{NodesCfg, Section, SwitchId};
 use granite_core::hal::{BootReason, Switch};
 use granite_core::jobs::{JobLog, SubmittedJob};
 use granite_core::msg::{
-    Args, Command, CommandKind, Event, EventKind, LWT_PAYLOAD, PROTOCOL_VERSION, Reply, State,
-    Status, Topics, event_from_client, event_from_rule, switch_event, sys_event,
+    Args, Code, Command, CommandKind, Event, EventKind, LWT_PAYLOAD, Outcome, PROTOCOL_VERSION,
+    Reply, State, Status, Topics, event_from_client, event_from_rule, switch_event, sys_event,
 };
 use granite_core::node::NodeSettings;
 use granite_core::observed::{NodeObs, Observed, PlaneObs, ProbeObs, Stamped, UnitObs};
@@ -251,19 +251,22 @@ fn reply_fixtures() {
     let accepted = Reply::accepted("c-1");
     assert_eq!(
         serde_json::from_str::<Value>(&accepted.to_json().unwrap()).unwrap(),
-        json!({"v":1,"id":"c-1","ok":true,"result":"accepted","error":null})
+        json!({"v":1,"id":"c-1","ok":true,"outcome":"accepted",
+               "result":"accepted","error":null})
     );
 
     let queued = Reply::accepted("c-9").with_job(12);
     assert_eq!(
         serde_json::from_str::<Value>(&queued.to_json().unwrap()).unwrap(),
-        json!({"v":1,"id":"c-9","ok":true,"result":"accepted","error":null,"job":12})
+        json!({"v":1,"id":"c-9","ok":true,"outcome":"accepted",
+               "result":"accepted","error":null,"job":12})
     );
 
-    let failed = Reply::of_outcome("c-2", JobOutcome::Failed, Some("not_present"));
+    let failed = Reply::of_outcome("c-2", JobOutcome::Failed, Some(Code::NotPresent));
     assert_eq!(
         serde_json::from_str::<Value>(&failed.to_json().unwrap()).unwrap(),
-        json!({"v":1,"id":"c-2","ok":false,"result":null,
+        json!({"v":1,"id":"c-2","ok":false,"outcome":"failed",
+               "code":"not_present","result":null,
                "error":"failed: not_present"})
     );
     let absent = Reply::of_outcome("c-3", JobOutcome::Absent, None);
@@ -274,8 +277,8 @@ fn reply_fixtures() {
     let data = Reply::ok("c-3", "ok").with_data(json!({"log_level":"warn"}));
     assert_eq!(
         serde_json::from_str::<Value>(&data.to_json().unwrap()).unwrap(),
-        json!({"v":1,"id":"c-3","ok":true,"result":"ok","error":null,
-               "data":{"log_level":"warn"}})
+        json!({"v":1,"id":"c-3","ok":true,"outcome":"done","result":"ok",
+               "error":null,"data":{"log_level":"warn"}})
     );
 }
 
@@ -300,10 +303,11 @@ fn event_fixtures() {
                 action: CommandKind::OnAll,
                 target: Target::All,
                 job: 3,
+                outcome: Outcome::Accepted,
             },
         ),
         json!({"v":1,"ts":1100,"kind":"accepted","id":"c-1","action":"on_all",
-               "target":"all","job":3}),
+               "target":"all","job":3,"outcome":"accepted"}),
     );
     roundtrip_event(
         &Event::new(
@@ -313,12 +317,15 @@ fn event_fixtures() {
                 node: Some(3),
                 action: CommandKind::On,
                 result: "done".into(),
+                outcome: Outcome::Done,
+                code: None,
+                latch: None,
                 hard_cut: false,
                 rail_cut: false,
             },
         ),
         json!({"v":1,"ts":1200,"kind":"action_done","id":"c-1","node":3,
-               "action":"on","result":"done"}),
+               "action":"on","result":"done","outcome":"done"}),
     );
     // A `force_off` the controller had to cut the rail for (ADR 0004,
     // "`force_off` always ends with the rail down").
@@ -330,12 +337,16 @@ fn event_fixtures() {
                 node: Some(7),
                 action: CommandKind::ForceOff,
                 result: "done".into(),
+                outcome: Outcome::Done,
+                code: None,
+                latch: None,
                 hard_cut: false,
                 rail_cut: true,
             },
         ),
         json!({"v":1,"ts":1220,"kind":"action_done","id":"c-9","node":7,
-               "action":"force_off","result":"done","rail_cut":true}),
+               "action":"force_off","result":"done","outcome":"done",
+               "rail_cut":true}),
     );
     // A node with no front panel: the rail went down with no shutdown,
     // and the event says so (ADR 0004, "Nodes without a front panel").
@@ -347,13 +358,16 @@ fn event_fixtures() {
                 node: Some(5),
                 action: CommandKind::Off,
                 result: granite_core::plane::HARD_CUT_TEXT.into(),
+                outcome: Outcome::Done,
+                code: Some(Code::HardCut),
+                latch: None,
                 hard_cut: true,
                 rail_cut: false,
             },
         ),
         json!({"v":1,"ts":1250,"kind":"action_done","id":"c-3","node":5,
                "action":"off","result":"rail cut, no shutdown",
-               "hard_cut":true}),
+               "outcome":"done","code":"hard_cut","hard_cut":true}),
     );
     roundtrip_event(
         &Event::new(
@@ -363,12 +377,16 @@ fn event_fixtures() {
                 node: Some(4),
                 action: CommandKind::ForceOff,
                 error: "failed: failed".into(),
+                outcome: Outcome::Failed,
+                code: Some(Code::Failed),
+                latch: None,
                 hard_cut: false,
                 rail_cut: false,
             },
         ),
         json!({"v":1,"ts":1300,"kind":"action_failed","id":"c-2","node":4,
-               "action":"force_off","error":"failed: failed"}),
+               "action":"force_off","error":"failed: failed",
+               "outcome":"failed","code":"failed"}),
     );
     // A force_off whose sequence failed and whose rail the controller
     // cut anyway: the flag travels on the failed event too, so the ack
@@ -382,12 +400,16 @@ fn event_fixtures() {
                 node: Some(9),
                 action: CommandKind::ForceOff,
                 error: "failed: failed".into(),
+                outcome: Outcome::Failed,
+                code: Some(Code::Failed),
+                latch: None,
                 hard_cut: false,
                 rail_cut: true,
             },
         ),
         json!({"v":1,"ts":1350,"kind":"action_failed","id":"c-3","node":9,
-               "action":"force_off","error":"failed: failed","rail_cut":true}),
+               "action":"force_off","error":"failed: failed",
+               "outcome":"failed","code":"failed","rail_cut":true}),
     );
     roundtrip_event(
         &Event::new(
@@ -536,12 +558,13 @@ fn a_finished_job_becomes_an_ack_and_an_event() {
     let event = done.event.expect("and it has an event");
     assert_eq!(
         serde_json::from_str::<Value>(&reply.to_json().unwrap()).unwrap(),
-        json!({"v":1,"id":"c-7","ok":true,"result":"done","error":null,"job":5})
+        json!({"v":1,"id":"c-7","ok":true,"outcome":"done","result":"done",
+               "error":null,"job":5})
     );
     assert_eq!(
         serde_json::from_str::<Value>(&Event::new(900, event).to_json().unwrap()).unwrap(),
         json!({"v":1,"ts":900,"kind":"action_done","id":"c-7","node":2,
-               "action":"force_off","result":"done"})
+               "action":"force_off","result":"done","outcome":"done"})
     );
 }
 
@@ -578,6 +601,27 @@ fn status_and_lwt_fixtures() {
         serde_json::from_str::<Value>(LWT_PAYLOAD).unwrap(),
         json!({"v":1,"online":false})
     );
+}
+
+/// ADR 0009 component 4: the retained `status` payload carries this
+/// run's boot id, and a payload without one is what it always was.
+#[test]
+fn status_carries_the_boot_id() {
+    let s = Status::online("0.1.0", "192.168.1.5", 4_242, BootReason::PowerOn)
+        .with_boot("7f3a91c2");
+    assert_eq!(
+        serde_json::from_str::<Value>(&s.to_json().unwrap()).unwrap(),
+        json!({"v":1,"online":true,"fw":"0.1.0","ip":"192.168.1.5",
+               "uptime_s":4242,"boot_reason":"power_on","boot":"7f3a91c2"})
+    );
+    // A build with no boot id leaves the field out rather than
+    // publishing an empty string.
+    let none = Status::online("0.1.0", "", 1, BootReason::PowerOn).with_boot("");
+    assert_eq!(none.boot, None);
+    let old = json!({"v":1,"online":true,"fw":"0.1.0","ip":"","uptime_s":1,
+                     "boot_reason":"power_on"});
+    let parsed: Status = serde_json::from_value(old).unwrap();
+    assert_eq!(parsed.boot, None);
 }
 
 #[test]

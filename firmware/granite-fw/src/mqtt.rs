@@ -156,7 +156,9 @@ use serde_json::Value;
 use granite_core::config::{Config, NodesCfg, Secrets};
 use granite_core::dispatch::ack_timeout_ms;
 use granite_core::hal::BootReason;
-use granite_core::msg::{Command, CommandKind, Event, EventKind, LWT_PAYLOAD, Reply, State, Status, Topics};
+use granite_core::msg::{
+    Command, CommandKind, End, Event, EventKind, LWT_PAYLOAD, Reply, State, Status, Topics,
+};
 use granite_core::observed::{Observed, Stamped};
 use granite_core::plane::JobId;
 
@@ -313,6 +315,10 @@ pub struct HostStatus {
     pub boot_reason: BootReason,
     /// OTA state of the running image, as the firmware page names it.
     pub ota_state: String,
+    /// This run's boot id (ADR 0009 component 4), eight lower-case hex
+    /// digits. Published as `boot` in the retained `status` payload,
+    /// the same value `GET /id` answers with.
+    pub boot: String,
 }
 
 impl Default for HostStatus {
@@ -322,6 +328,7 @@ impl Default for HostStatus {
             uptime_s: 0,
             boot_reason: BootReason::Unknown,
             ota_state: String::new(),
+            boot: String::new(),
         }
     }
 }
@@ -1043,10 +1050,12 @@ fn note_connected(observed: &Arc<RwLock<Observed>>, up: bool) {
 }
 
 /// The retained `status` payload: the ADR's shape plus the OTA state of
-/// the running image and the heap figures (ADR 0001 component 27).
+/// the running image, the heap figures (ADR 0001 component 27) and this
+/// run's boot id (ADR 0009 component 4).
 fn status_json(host: &HostStatus, fw: &str) -> Vec<u8> {
     let (free, low, largest) = crate::platform::mem::figures();
     let status = Status::online(fw, &host.ip, host.uptime_s, host.boot_reason)
+        .with_boot(host.boot.clone())
         .with_heap(free, low, largest);
     match serde_json::to_value(&status) {
         Ok(Value::Object(mut map)) => {
@@ -1295,10 +1304,18 @@ fn resolve_from_event(
         EventKind::ActionDone {
             id,
             result,
+            outcome,
+            code,
+            latch,
             hard_cut,
             rail_cut,
             ..
         } => Reply::ok(id, result.clone())
+            .with_end(End {
+                outcome: *outcome,
+                code: *code,
+                latch: *latch,
+            })
             .with_hard_cut(*hard_cut)
             .with_rail_cut(*rail_cut),
         // A failed job carries the cut flags too: a `force_off` with
@@ -1308,10 +1325,18 @@ fn resolve_from_event(
         EventKind::ActionFailed {
             id,
             error,
+            outcome,
+            code,
+            latch,
             hard_cut,
             rail_cut,
             ..
         } => Reply::err(id, error.clone())
+            .with_end(End {
+                outcome: *outcome,
+                code: *code,
+                latch: *latch,
+            })
             .with_hard_cut(*hard_cut)
             .with_rail_cut(*rail_cut),
         // An `ota` pull ends in `verified` (then a reboot) or `failed`;

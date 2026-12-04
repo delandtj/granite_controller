@@ -26,7 +26,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::msg::{CommandKind, EventKind, Reply};
+use crate::msg::{Code, CommandKind, End, EventKind, Latch, Outcome, Reply};
 use crate::node::LastJob;
 use crate::observed::Observed;
 use crate::plane::{FinishedJob, JobId, JobOutcome};
@@ -80,6 +80,23 @@ pub struct JobRecord {
     /// The error text, once done and failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How it ended, typed, once `state` is `done`
+    /// (ADR 0009 component 5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    /// Why, when there is a reason to name. Never set for a group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+    /// Which latch, present exactly when `code` is `latched`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latch: Option<Latch>,
+    /// How many plane jobs this command became, for a command over more
+    /// than one node. Absent for a single node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u16>,
+    /// How many of those did not end `done`. Absent for a single node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_count: Option<u16>,
     /// As the final ack's `hard_cut`.
     #[serde(skip_serializing_if = "core::ops::Not::not")]
     pub hard_cut: bool,
@@ -102,6 +119,11 @@ impl JobRecord {
             ok: None,
             result: None,
             error: None,
+            outcome: None,
+            code: None,
+            latch: None,
+            total: None,
+            failed_count: None,
             hard_cut: false,
             rail_cut: p.rail_cut,
         }
@@ -224,6 +246,9 @@ impl JobLog {
                         started_ms: now_ms,
                         finished_ms: None,
                         result: None,
+                        outcome: None,
+                        code: None,
+                        latch: None,
                     },
                 );
             }
@@ -306,17 +331,26 @@ impl JobLog {
             .as_ref()
             .map(|e| e.0.clone())
             .unwrap_or_else(|| alloc::format!("job-{}", finished.id));
-        let detail = finished.code.map(result_code_name);
+        // How this one job ended, typed (ADR 0009 components 1 to 3).
         // A rail-on verb whose slot ended latched names the latch: the
         // plane's own result was `ok` and would read "failed: ok"
         // otherwise (ADR 0004, "As built").
-        let result = match (finished.latched, detail) {
-            (Some(latch), _) => latch.text(),
-            (None, Some(code)) if !finished.outcome.is_ok() => {
-                alloc::format!("{}: {code}", finished.outcome.as_str())
-            }
-            _ => String::from(finished.outcome.as_str()),
+        //
+        // The per-node record's end carries `already` and nothing else:
+        // a hard cut is the ack's and the job record's to report, where
+        // the text says so too (see `ack_end` below).
+        let node_end = match (finished.latched, finished.code) {
+            (Some(latch), _) => End::latched(Latch::from(latch)),
+            (None, code) if !finished.outcome.is_ok() => End {
+                outcome: finished.outcome.into(),
+                code: code.map(Code::from),
+                latch: None,
+            },
+            _ if finished.already_off => End::coded(Outcome::Done, Code::Already),
+            _ => End::of(finished.outcome.into()),
         };
+        // One renderer for every text (ADR 0009 component 7).
+        let result = node_end.text();
         // This job's own nodes, so a fan-out writes one record per node
         // as each of its jobs reports.
         let mut nodes: Vec<NodeId> = finished.command.nodes();
@@ -344,10 +378,16 @@ impl JobLog {
                     started_ms: finished.submitted_ms,
                     finished_ms: None,
                     result: None,
+                    outcome: None,
+                    code: None,
+                    latch: None,
                 });
             record.job = finished.id;
             record.finished_ms = Some(now_ms);
             record.result = Some(result.clone());
+            record.outcome = Some(node_end.outcome);
+            record.code = node_end.code;
+            record.latch = node_end.latch;
             self.note_last(*node, record);
         }
         let complete = entry.as_ref().is_none_or(|e| e.3);
@@ -368,46 +408,45 @@ impl JobLog {
             Some(p) if p.jobs.len() > 1 => None,
             _ => nodes.first().copied(),
         };
-        let text = if total > 1 && failures > 0 {
-            alloc::format!("{failures} of {total} failed: {}", outcome.as_str())
-        } else if total > 1 {
-            String::from(outcome.as_str())
-        } else {
-            result.clone()
-        };
         let job = pending.as_ref().map_or(finished.id, PendingJob::job);
         // A verb that took the host's power away without a shutdown says
-        // so, in the flag and in words (ADR 0004, "Nodes without a front
-        // panel"). A group keeps its count as its text; the flag still
-        // records what happened.
+        // so, in the flag, in the code and in words (ADR 0004, "Nodes
+        // without a front panel"; ADR 0009 component 2). A group keeps
+        // its count as its text and carries no code at all; the flag
+        // still records what happened.
         // A verb that found the rail already off took nothing away.
         let hard_cut = finished.command.hard_cut() && !finished.already_off;
-        let text = if hard_cut && outcome.is_ok() && total <= 1 {
-            String::from(crate::plane::HARD_CUT_TEXT)
+        // What the ack, the event and the job record report. A group is
+        // the worst outcome of its jobs with the counts beside it and no
+        // code (ADR 0009 component 5); a single job is its own end, with
+        // `hard_cut` taking the code where the verb cut the rail and the
+        // job still ended well - a failed one keeps the reason it has.
+        let ack_end = if total > 1 {
+            End::of(Outcome::from(outcome))
+        } else if hard_cut && outcome.is_ok() {
+            End::coded(Outcome::Done, Code::HardCut)
         } else {
-            text
+            node_end
         };
+        let (total_u16, failed_u16) = (count(total), count(failures));
+        let text = ack_end.rendered(total_u16, failed_u16).to_string();
         // The controller cut a rail to finish the verb (ADR 0004,
         // "`force_off` always ends with the rail down"). A group reports
         // it when any of its jobs needed it.
         let rail_cut = finished.rail_cut || pending.as_ref().is_some_and(|p| p.rail_cut);
-        let reply = if outcome.is_ok() {
-            Reply::ok(&command_id, text.clone())
-                .with_job(job)
-                .with_hard_cut(hard_cut)
-                .with_rail_cut(rail_cut)
-        } else {
-            Reply::err(&command_id, text.clone())
-                .with_job(job)
-                .with_hard_cut(hard_cut)
-                .with_rail_cut(rail_cut)
-        };
+        let reply = Reply::of_group(&command_id, ack_end, total_u16, failed_u16)
+            .with_job(job)
+            .with_hard_cut(hard_cut)
+            .with_rail_cut(rail_cut);
         let event = if outcome.is_ok() {
             EventKind::ActionDone {
                 id: command_id.clone(),
                 node,
                 action,
                 result: text,
+                outcome: ack_end.outcome,
+                code: ack_end.code,
+                latch: ack_end.latch,
                 hard_cut,
                 rail_cut,
             }
@@ -417,6 +456,9 @@ impl JobLog {
                 node,
                 action,
                 error: text,
+                outcome: ack_end.outcome,
+                code: ack_end.code,
+                latch: ack_end.latch,
                 hard_cut,
                 rail_cut,
             }
@@ -431,6 +473,11 @@ impl JobLog {
             record.ok = Some(reply.ok);
             record.result = reply.result.clone();
             record.error = reply.error.clone();
+            record.outcome = Some(reply.outcome);
+            record.code = reply.code;
+            record.latch = reply.latch;
+            record.total = reply.total;
+            record.failed_count = reply.failed_count;
             record.hard_cut = reply.hard_cut;
             record.rail_cut = reply.rail_cut;
             self.done.push_back(record);
@@ -523,6 +570,12 @@ const fn outcome_rank(outcome: JobOutcome) -> u8 {
         JobOutcome::LinkLost => 3,
         JobOutcome::TimedOut => 4,
     }
+}
+
+/// A job count as the payload carries it. More than 64 jobs cannot
+/// exist (one per node), so the cast never loses anything.
+fn count(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
 }
 
 /// The lowercase name of a plane result code, for an ack's error text.

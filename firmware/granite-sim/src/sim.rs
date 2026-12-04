@@ -225,11 +225,19 @@ impl SimCore {
                 if let Some(cmd) = f.command() {
                     let reply = self.dispatch(&cmd);
                     if !reply.ok {
+                        // The typed end is the submit's own: the text
+                        // is the refusal's sentence, so the event says
+                        // `refused` with its code rather than a
+                        // `failed` no renderer could have written
+                        // (ADR 0009 components 2 and 7).
                         self.events.push(EventKind::ActionFailed {
                             id: cmd.id.clone(),
                             node: f.target.node(),
                             action: cmd.action,
                             error: reply.error.unwrap_or_default(),
+                            outcome: reply.outcome,
+                            code: reply.code,
+                            latch: reply.latch,
                             hard_cut: false,
                             rail_cut: false,
                         });
@@ -313,6 +321,9 @@ impl SimCore {
                     node: Some(node),
                     action,
                     error: reply.error.unwrap_or_default(),
+                    outcome: reply.outcome,
+                    code: reply.code,
+                    latch: reply.latch,
                     hard_cut: false,
                     rail_cut: false,
                 });
@@ -384,6 +395,7 @@ impl Dispatcher for SimCore {
                 action: cmd.action,
                 target: cmd.target,
                 job,
+                outcome: granite_core::msg::Outcome::Accepted,
             });
         }
         self.effects.extend(out.effects);
@@ -420,6 +432,17 @@ impl SimCore {
     pub fn finished_reply(&self, id: &str) -> Option<Reply> {
         self.acks.iter().rev().find(|r| r.id == id).cloned()
     }
+}
+
+/// This run's boot id: the scenario's when it fixes one, a fresh
+/// random one otherwise, which is what the board does
+/// (ADR 0009 component 4).
+fn boot_id(scenario: &Scenario) -> String {
+    let fixed = scenario.boot.trim();
+    if fixed.is_empty() {
+        return granite_core::api::new_boot_id(&mut SimRng);
+    }
+    fixed.to_ascii_lowercase()
 }
 
 /// The whole simulator. Every field is borrowed mutably and separately
@@ -467,7 +490,7 @@ impl Sim {
             started: Instant::now(),
             now_ms: 0,
             observed: Observed::new(),
-            auth: AuthState::new(),
+            auth: AuthState::with_boot_id(boot_id(&scenario)),
             store: SimStore::default(),
             platform: SimPlatform::new(&scenario),
             identity: SimIdentity::new(&scenario, cert_pem, key_pem),
@@ -673,7 +696,11 @@ impl Sim {
     /// rediscovers them.
     fn reboot(&mut self) {
         let config = self.config.clone();
-        self.auth.close_all();
+        // A restart is a new boot id, so an id from before it matches
+        // nothing afterwards (ADR 0009 component 4). A scenario that
+        // fixes `boot` keeps its value, which is what makes a payload
+        // comparable across runs.
+        self.auth = AuthState::with_boot_id(boot_id(&self.scenario));
         // The planes are not rebuilt: ADR 0004 ("the controller
         // reboots, does any node change state?") answers no. They keep
         // running, the fresh client rediscovers them, and whatever a

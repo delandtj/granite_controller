@@ -678,6 +678,23 @@ pub fn hex(bytes: &[u8]) -> String {
     s
 }
 
+/// Bytes of randomness behind a boot id.
+const BOOT_ID_BYTES: usize = 4;
+
+/// A boot id: eight lower-case hex digits from the hardware random
+/// generator (ADR 0009 component 4).
+///
+/// Made once at start and held in RAM; nothing is written to flash, so
+/// a boot id says "this run" and nothing more. The firmware hands it to
+/// [`AuthState::with_boot_id`], to `GET /id` through that, and to the
+/// retained MQTT `status` payload
+/// ([`crate::msg::Status::with_boot`]).
+pub fn new_boot_id(rng: &mut dyn Rng) -> String {
+    let mut raw = [0u8; BOOT_ID_BYTES];
+    rng.fill(&mut raw);
+    hex(&raw)
+}
+
 /// Parse lowercase or uppercase hex. `None` on any non-hex input.
 pub fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
@@ -847,12 +864,32 @@ pub struct AuthState {
     nonce: Option<(String, u64)>,
     last_recover_ms: Option<u64>,
     next_cmd: u32,
+    boot: String,
 }
 
 impl AuthState {
-    /// Empty state.
+    /// Empty state, with no boot id: the command ids it hands out are
+    /// the bare `<prefix>-<n>` of before ADR 0009.
+    ///
+    /// Every transport uses [`AuthState::with_boot_id`] instead; this
+    /// is for a caller that makes no command ids.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Empty state for one run of the controller, with the boot id its
+    /// command ids carry (ADR 0009 component 4).
+    pub fn with_boot_id(boot: impl Into<String>) -> Self {
+        AuthState {
+            boot: boot.into(),
+            ..Self::default()
+        }
+    }
+
+    /// This run's boot id: eight lower-case hex digits, or empty on a
+    /// transport that did not set one.
+    pub fn boot_id(&self) -> &str {
+        &self.boot
     }
 
     /// Live sessions, after dropping the expired ones.
@@ -956,10 +993,20 @@ impl AuthState {
         self.last_recover_ms = Some(now_ms);
     }
 
-    /// A command id for a request that did not bring one.
+    /// A command id for a request that did not bring one:
+    /// `<prefix>-<boot>-<n>` (ADR 0009 component 4).
+    ///
+    /// `n` counts from 1 within a boot and the boot id is what keeps an
+    /// id from an earlier run of the controller from matching this
+    /// run's: `GET /api/v1/jobs/<id>` answers 404 for it instead of
+    /// handing back another command's record. An id a client brings
+    /// itself is used as given and never passes through here.
     pub fn next_command_id(&mut self, prefix: &str) -> String {
         self.next_cmd = self.next_cmd.wrapping_add(1);
-        format!("{prefix}-{}", self.next_cmd)
+        if self.boot.is_empty() {
+            return format!("{prefix}-{}", self.next_cmd);
+        }
+        format!("{prefix}-{}-{}", self.boot, self.next_cmd)
     }
 }
 
@@ -1470,6 +1517,10 @@ fn identity_response(ctx: &mut ApiCtx<'_>) -> ApiResponse {
     let ota = ctx.platform.ota();
     ApiResponse::ok(json!({
         "device": ctx.identity.device_id(),
+        // This run's boot id (ADR 0009 component 4): a different value
+        // between two reads is the statement "the controller
+        // restarted", firmer than `uptime_s` going down.
+        "boot": ctx.auth.boot_id(),
         "mac": ctx.identity.mac(),
         "fw": ctx.platform.fw_version(),
         "cert_sha256": ctx.identity.cert_sha256(),
@@ -1869,7 +1920,10 @@ fn node_action(
 /// leaves the `accepted` reply as it was.
 fn dispatch_action(cmd: &Command, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> Reply {
     let reply = ctx.commands.dispatch(cmd);
-    if !wants_wait(req) || reply.result.as_deref() != Some("accepted") {
+    // Only a command that really became a plane job has an outcome to
+    // wait for (ADR 0009 component 1: `accepted` is the one outcome
+    // that is not an end).
+    if !wants_wait(req) || reply.outcome != crate::msg::Outcome::Accepted {
         return reply;
     }
     match ctx.commands.wait_for(cmd, ACTION_WAIT_MS) {

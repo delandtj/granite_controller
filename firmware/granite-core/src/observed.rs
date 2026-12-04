@@ -243,6 +243,16 @@ pub struct NodeObs {
     pub front_panel: bool,
     /// True while the plane runs a sequence on this slot.
     pub busy: bool,
+    /// True when the node is in the controller's intended-OFF set
+    /// ([`PlaneClient::intended_off`], ADR 0009 component 6): the
+    /// controller last commanded this rail off and will cut it again
+    /// after a plane power loss, with the node's boot policy skipped.
+    ///
+    /// Copied in by [`Observed::refresh_planes`], which is the one
+    /// place the snapshot is taken from the client, so the API, MQTT
+    /// and the rules all read the same answer.
+    #[serde(default)]
+    pub intended_off: bool,
     /// Why it is in fault, when it is.
     pub faults: NodeFaultsObs,
     /// Everything measured.
@@ -269,6 +279,7 @@ impl NodeObs {
             id_fault: false,
             front_panel: true,
             busy: false,
+            intended_off: false,
             faults: NodeFaultsObs::default(),
             telemetry: NodeTelemetryObs::default(),
             last_job: None,
@@ -292,6 +303,9 @@ impl NodeObs {
             id_fault: status.contains(SlotStatus::ID_FAULT),
             front_panel: node.front_panel,
             busy: node.is_busy(),
+            // Filled in by `refresh_planes`: the set lives on the
+            // client, not on the node model.
+            intended_off: false,
             faults: NodeFaultsObs {
                 absent: !node.is_present(),
                 tripped: status.contains(SlotStatus::TRIPPED),
@@ -624,6 +638,7 @@ impl Observed {
             for node in plane.present_nodes() {
                 let unit = &plane.units[(node.unit() as usize).min(UNIT_COUNT - 1)];
                 let mut obs = NodeObs::of_node(node, unit);
+                obs.intended_off = client.intended_off().contains(&obs.node);
                 obs.last_job = self
                     .nodes
                     .iter()

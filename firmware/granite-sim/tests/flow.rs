@@ -348,3 +348,116 @@ async fn the_fleet_recovery_round_trip_works_over_http() {
     let (status, _) = s.get("/api/v1/status").await;
     assert_eq!(status, 403);
 }
+
+/// ADR 0009 over the real routes: the typed fields on a submit and on a
+/// finished command, the boot id in `/id` and in the command ids, and
+/// what an id from an earlier boot answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn typed_outcomes_and_boot_ids_over_http() {
+    let mut s = Server::start().await;
+
+    // `boot` is eight lower-case hex digits and needs no login.
+    let (status, id) = s.get("/id").await;
+    assert_eq!(status, 200);
+    let boot = id["boot"].as_str().unwrap_or_default().to_string();
+    assert_eq!(boot.len(), 8, "boot id {boot}");
+    assert!(
+        boot.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()),
+        "boot id {boot}"
+    );
+
+    let (status, _) = s
+        .post(
+            "/api/v1/security/password",
+            serde_json::json!({"password": "correct horse battery"}),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, _) = s
+        .post(
+            "/api/v1/session",
+            serde_json::json!({"password": "correct horse battery"}),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    // Wait for the plane's slots, so a verb on node 3 is not refused
+    // for a reason this test is not about.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let (_, st) = s.get("/api/v1/state").await;
+        if st["nodes"].as_array().map(|a| a.len()).unwrap_or(0) == 8 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // And let the plane finish whatever it is doing to its own slots at
+    // power-up: a verb that lands on a busy slot ends `conflict`, which
+    // is a different test.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    // An accepted submit: the id carries the boot id and `n` counts
+    // from 1 within the boot (ADR 0009 component 4).
+    let (status, reply) = s.post("/api/v1/nodes/3/on", serde_json::json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+    let first = reply["id"].as_str().unwrap().to_string();
+    assert_eq!(first, format!("api-{boot}-1"), "{reply}");
+    assert_eq!(reply["outcome"], "accepted");
+    assert_eq!(reply["result"], "accepted");
+    assert!(reply["code"].is_null(), "an accepted command has no code");
+
+    // A refusal: the same HTTP status as before, with the reason typed
+    // beside the sentence. Node 40 sits on plane 4, which the default
+    // scenario has not got.
+    let (status, reply) = s.post("/api/v1/nodes/40/on", serde_json::json!({})).await;
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["outcome"], "refused");
+    assert_eq!(reply["code"], "plane_not_present");
+    assert_eq!(
+        reply["error"], "node 40 is on plane 4 which is not present",
+        "the sentence is the one it always was"
+    );
+
+    // The finished command, by its id: `done` with no code, and the
+    // text rendered from it.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut job = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (status, body) = s.get(&format!("/api/v1/jobs/{first}")).await;
+        if status == 200 && body["state"] == "done" {
+            job = body;
+            break;
+        }
+    }
+    assert_eq!(job["state"], "done", "the command never finished: {job}");
+    assert_eq!(job["ok"], true, "{job}");
+    assert_eq!(job["outcome"], "done");
+    assert_eq!(job["result"], "done");
+    assert!(job["code"].is_null());
+    assert!(job["total"].is_null(), "one node is no group");
+
+    // A restart: a new boot id, so the id from before it is not this
+    // boot's and the counter starting over cannot hand it out again.
+    let (status, reply) = s.post("/api/v1/reboot", serde_json::json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+    let (_, id) = s.get("/id").await;
+    let second = id["boot"].as_str().unwrap_or_default().to_string();
+    assert_ne!(second, boot, "a restart is a new boot id");
+
+    let (status, _) = s
+        .post(
+            "/api/v1/session",
+            serde_json::json!({"password": "correct horse battery"}),
+        )
+        .await;
+    assert_eq!(status, 200, "the restart closed the session");
+    let (status, body) = s.get(&format!("/api/v1/jobs/{first}")).await;
+    assert_eq!(status, 404, "an id from the boot before answers 404: {body}");
+    let (status, reply) = s.post("/api/v1/nodes/3/on", serde_json::json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["id"], format!("api-{second}-1"));
+    assert_ne!(reply["id"].as_str().unwrap(), first, "and never the old id");
+}

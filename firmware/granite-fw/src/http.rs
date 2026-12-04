@@ -54,7 +54,7 @@ use granite_core::api::{
     OtaSink, Platform, Rng, Store, StreamKind, UploadOutcome,
 };
 use granite_core::config::Config;
-use granite_core::msg::{Command, Event, EventKind, Reply};
+use granite_core::msg::{Command, End, Event, EventKind, Reply};
 use granite_core::observed::Observed;
 
 use crate::platform::EventBus;
@@ -299,22 +299,38 @@ fn finished_reply(event: &Event, id: &str) -> Option<Reply> {
         EventKind::ActionDone {
             id: done,
             result,
+            outcome,
+            code,
+            latch,
             hard_cut,
             rail_cut,
             ..
         } if done == id => Some(
             Reply::ok(id, result.clone())
+                .with_end(End {
+                    outcome: *outcome,
+                    code: *code,
+                    latch: *latch,
+                })
                 .with_hard_cut(*hard_cut)
                 .with_rail_cut(*rail_cut),
         ),
         EventKind::ActionFailed {
             id: failed,
             error,
+            outcome,
+            code,
+            latch,
             hard_cut,
             rail_cut,
             ..
         } if failed == id => Some(
             Reply::err(id, error.clone())
+                .with_end(End {
+                    outcome: *outcome,
+                    code: *code,
+                    latch: *latch,
+                })
                 .with_hard_cut(*hard_cut)
                 .with_rail_cut(*rail_cut),
         ),
@@ -368,7 +384,7 @@ impl HttpCtx {
     /// let ctx = HttpCtx {
     ///     config: config.clone(),
     ///     observed: observed.clone(),
-    ///     auth: HttpCtx::new_auth(),
+    ///     auth: HttpCtx::new_auth(&platform.boot_id),
     ///     store, platform, identity, net, ota, rng, commands, events,
     ///     cert_pem, key_pem,
     ///     https_port: 443,
@@ -376,8 +392,11 @@ impl HttpCtx {
     /// };
     /// let handle = http::start(ctx)?;
     /// ```
-    pub fn new_auth() -> Arc<Mutex<AuthState>> {
-        Arc::new(Mutex::new(AuthState::new()))
+    /// `boot` is this run's boot id, which every command id the API
+    /// hands out carries and `GET /id` publishes (ADR 0009
+    /// component 4).
+    pub fn new_auth(boot: &str) -> Arc<Mutex<AuthState>> {
+        Arc::new(Mutex::new(AuthState::with_boot_id(boot)))
     }
 }
 
@@ -1037,7 +1056,7 @@ fn write_response(
 mod tests {
     use super::*;
     use granite_core::api::Dispatcher as _;
-    use granite_core::msg::CommandKind;
+    use granite_core::msg::{CommandKind, Outcome};
 
     fn done(id: &str, result: &str) -> Event {
         Event::new(
@@ -1047,6 +1066,9 @@ mod tests {
                 node: Some(1),
                 action: CommandKind::On,
                 result: result.into(),
+                outcome: Outcome::Done,
+                code: None,
+                latch: None,
                 hard_cut: false,
                 rail_cut: false,
             },
@@ -1061,6 +1083,9 @@ mod tests {
                 node: Some(1),
                 action: CommandKind::On,
                 error: error.into(),
+                outcome: Outcome::Failed,
+                code: None,
+                latch: None,
                 hard_cut: false,
                 rail_cut: false,
             },

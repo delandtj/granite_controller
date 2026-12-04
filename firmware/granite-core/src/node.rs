@@ -204,9 +204,24 @@ pub struct LastJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_ms: Option<u64>,
     /// Outcome, once known ("done", "failed", "absent", "link_lost",
-    /// "timed_out").
+    /// "timed_out"), rendered from the typed fields below
+    /// (ADR 0009 component 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    /// How it ended, typed, once it has (ADR 0009 component 5).
+    ///
+    /// The record's text is the plain outcome of this one node's job,
+    /// so the one code it can carry beside `latched` is `already`: a
+    /// hard cut is reported in the ack, the event and the job record,
+    /// where the text says so as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<crate::msg::Outcome>,
+    /// Why, when there is a reason to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::msg::Code>,
+    /// Which latch, present exactly when `code` is `latched`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latch: Option<crate::msg::Latch>,
 }
 
 #[cfg(test)]

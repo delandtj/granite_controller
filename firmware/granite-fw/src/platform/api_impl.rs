@@ -665,7 +665,7 @@ pub fn http_ctx(platform: &Arc<Platform>) -> HttpCtx {
     HttpCtx {
         config: Arc::clone(&platform.config),
         observed: Arc::clone(&platform.observed),
-        auth: HttpCtx::new_auth(),
+        auth: HttpCtx::new_auth(&platform.boot_id),
         store: Arc::new(Mutex::new(StoreApi(Arc::clone(platform)))),
         platform: Arc::new(Mutex::new(PlatformApi(Arc::clone(platform)))),
         identity: Arc::new(Mutex::new(IdentityApi(Arc::clone(platform)))),

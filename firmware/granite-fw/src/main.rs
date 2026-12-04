@@ -422,6 +422,7 @@ fn main() -> anyhow::Result<()> {
                 uptime_s: (platform::now_ms() / 1000) as u32,
                 boot_reason: platform::boot_reason(),
                 ota_state: platform::ota::ota_state().to_string(),
+                boot: p.boot_id.clone(),
             }
         }),
         device_id: platform.device_id().to_string(),
@@ -735,6 +736,7 @@ fn dispatcher<L: PlaneLink>(
                             action: cmd.action,
                             target: cmd.target,
                             job,
+                            outcome: granite_core::msg::Outcome::Accepted,
                         },
                     ));
                 }
@@ -1007,6 +1009,13 @@ fn dispatcher<L: PlaneLink>(
                                 node: cmd.target.node(),
                                 action: cmd.action,
                                 error: out.reply.error.unwrap_or_default(),
+                                // The submit's own typed end: the text
+                                // is the refusal's sentence, so the
+                                // event says `refused` with its code
+                                // (ADR 0009 components 2 and 7).
+                                outcome: out.reply.outcome,
+                                code: out.reply.code,
+                                latch: out.reply.latch,
                                 // A rule that could not even dispatch
                                 // cut nothing.
                                 hard_cut: false,

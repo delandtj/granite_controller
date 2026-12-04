@@ -13,7 +13,7 @@ use granite_core::modbus_map::{
     FwVersion, Image, NODE_CMD_BASE, PLANE_CMD_BASE, ResultCode, cmd_word, plane_cmd_word,
 };
 use granite_core::modbus_server::{MBAP_HEADER, handle_frame};
-use granite_core::msg::{Command, CommandKind, EventKind, Reply};
+use granite_core::msg::{Code, Command, CommandKind, EventKind, Outcome, Reply};
 use granite_core::node::{BootPolicy, Escalation, NodeSettings};
 use granite_core::plane::model::{HostState, PowerState};
 use granite_core::{NodeId, Target};
@@ -71,13 +71,13 @@ impl Rig {
     /// `.../cmd` topic.
     fn mqtt(&mut self, payload: &str) -> Reply {
         let cmd = Command::from_json(payload).expect("a command payload");
-        self.core.dispatch(&cmd)
+        checked(self.core.dispatch(&cmd))
     }
 
     /// Send one command the way the HTTP API does.
     fn verb(&mut self, id: &str, action: CommandKind, target: Target) -> Reply {
         let cmd = Command::new(id, action).with_target(target);
-        self.core.dispatch(&cmd)
+        checked(self.core.dispatch(&cmd))
     }
 
     /// Write one Modbus holding register, the way a PLC does.
@@ -108,7 +108,7 @@ impl Rig {
         let want = String::from(id);
         let got = self.run_until(ms, |core| core.finished_reply(&want).is_some());
         assert!(got, "no ack for {id} within {ms} ms");
-        self.core.finished_reply(id).expect("checked")
+        checked(self.core.finished_reply(id).expect("checked"))
     }
 
     fn power(&self, node: NodeId) -> PowerState {
@@ -132,6 +132,22 @@ impl Rig {
             })
             .collect()
     }
+}
+
+/// Every reply this file sees holds ADR 0009's invariants: `ok` is the
+/// typed outcome, and a latch belongs to the `latched` code alone.
+fn checked(reply: Reply) -> Reply {
+    assert_eq!(
+        reply.ok,
+        matches!(reply.outcome, Outcome::Accepted | Outcome::Done),
+        "ok disagrees with the outcome: {reply:?}"
+    );
+    assert_eq!(
+        reply.latch.is_some(),
+        reply.code == Some(Code::Latched),
+        "a latch belongs to the `latched` code: {reply:?}"
+    );
+    reply
 }
 
 /// One plane at 0x30, units 0 and 1, every host dark.
@@ -1095,4 +1111,88 @@ fn plane_log_answers_from_a_fresh_read_and_not_from_the_cache() {
             .any(|l| l["text"] == "slot tripped 1"),
         "and the cache is what the last read brought: {data}"
     );
+}
+
+/// The node payload says whether the controller means to keep this rail
+/// off (ADR 0009 component 6), and the three steps of the ADR's
+/// Verification: true after `force_power_off`, false after a following
+/// `on`, and absent after a graceful `off` the host obeyed.
+#[test]
+fn a_node_says_when_it_is_in_the_intended_off_set() {
+    /// The node's payload, as `GET /api/v1/state` and the retained
+    /// MQTT `state` carry it.
+    fn payload(rig: &Rig, node: NodeId) -> serde_json::Value {
+        let state = granite_core::msg::State::from_observed(
+            &rig.core.observed,
+            &rig.core.config.nodes,
+            rig.now_ms,
+        );
+        let value = serde_json::to_value(&state).expect("the state payload");
+        value["nodes"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .find(|n| n["node"] == node)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    let mut rig = Rig::new();
+    assert!(
+        payload(&rig, 2)["intended_off"].is_null(),
+        "a node nobody put off carries no flag"
+    );
+
+    // 1. The rail is cut on purpose: the node is in the set and says so.
+    let reply = rig.verb("c-cut", CommandKind::ForcePowerOff, Target::Node(2));
+    assert!(reply.ok, "{:?}", reply.error);
+    let ack = rig.ack("c-cut", 30_000);
+    assert!(ack.ok, "{:?}", ack.error);
+    assert!(rig.run_until(10_000, |core| {
+        core.observed.node_power(2) == PowerState::Off
+    }));
+    assert_eq!(rig.core.plane.intended_off(), &[2]);
+    assert_eq!(payload(&rig, 2)["intended_off"], true);
+    assert!(
+        payload(&rig, 1)["intended_off"].is_null(),
+        "and nobody else does"
+    );
+
+    // 2. A rail-on verb takes it out again, whatever its outcome: the
+    //    set is read when the job reports (`PlaneClient::note_intent`).
+    let reply = rig.verb("c-on", CommandKind::On, Target::Node(2));
+    assert!(reply.ok, "{:?}", reply.error);
+    let ack = rig.ack("c-on", 60_000);
+    assert!(ack.ok, "{:?}", ack.error);
+    assert!(rig.core.plane.intended_off().is_empty());
+    assert!(
+        payload(&rig, 2)["intended_off"].is_null(),
+        "the flag is left out when it is false"
+    );
+    assert!(
+        rig.run_until(30_000, |core| core.observed.node_host(2) == HostState::On),
+        "the host behind node 2 never came up"
+    );
+
+    // 3. A graceful `off` the host obeyed: its standby rail stays up,
+    //    so nothing has to be re-applied after a plane power loss and
+    //    the node is not in the set.
+    let reply = rig.verb("c-off", CommandKind::Off, Target::Node(2));
+    assert!(reply.ok, "{:?}", reply.error);
+    let ack = rig.ack("c-off", 60_000);
+    assert!(ack.ok, "{:?}", ack.error);
+    assert_eq!(ack.result.as_deref(), Some("done"));
+    assert!(
+        rig.run_until(10_000, |core| core.observed.node_host(2) == HostState::Off),
+        "the host never went dark"
+    );
+    // The intent is decided on the first SUMMARY after the sequence
+    // (`plane::intent::INTENT_SETTLE_MS`).
+    rig.run(5_000);
+    assert_eq!(rig.power(2), PowerState::On, "the standby rail stayed up");
+    assert!(
+        rig.core.plane.intended_off().is_empty(),
+        "a host that obeyed its button needs nothing re-applied"
+    );
+    assert!(payload(&rig, 2)["intended_off"].is_null());
 }

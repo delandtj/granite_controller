@@ -21,6 +21,10 @@ use granite_core::rules::RuleEngine;
 
 const DEVICE: &str = "granite-a1b2c3";
 
+/// This run's boot id, fixed here so a command id is comparable
+/// (ADR 0009 component 4).
+const BOOT: &str = "7f3a91c2";
+
 // ---------------------------------------------------------------------
 // Fakes
 // ---------------------------------------------------------------------
@@ -378,7 +382,9 @@ impl Rig {
             now_ms: 10_000,
             config: Config::default(),
             observed: snapshot(),
-            auth: AuthState::new(),
+            // A fixed boot id, so the command ids this file asserts on
+            // are the same on every run (ADR 0009 component 4).
+            auth: AuthState::with_boot_id(BOOT),
             store: FakeStore::default(),
             platform: FakePlatform::default(),
             identity: FakeIdentity::default(),
@@ -640,6 +646,7 @@ fn first_boot_refuses_everything_but_the_password() {
     assert_eq!(r.status, 200);
     let id = body_json(&r);
     assert_eq!(id["device"], DEVICE);
+    assert_eq!(id["boot"], BOOT, "this run's boot id (ADR 0009)");
     assert_eq!(id["password_set"], false);
     assert!(id["nonce"].as_str().unwrap().len() >= 32);
     assert_eq!(id["cert_sha256"].as_str().unwrap().len(), 64);
@@ -828,13 +835,25 @@ fn a_node_action_becomes_the_same_command_mqtt_takes() {
     assert_eq!(cmd.target, granite_core::Target::Node(3));
     assert_eq!(cmd.args.duration_ms, Some(250));
     assert_eq!(body_json(&r)["ok"], true);
+    // The id the API made carries this run's boot id, and `n` counts
+    // from 1 within the boot (ADR 0009 component 4).
+    assert_eq!(cmd.id, format!("api-{BOOT}-1"));
+    assert_eq!(body_json(&r)["id"], format!("api-{BOOT}-1"));
+    assert_eq!(body_json(&r)["outcome"], "accepted");
 
-    // The raw command route takes the MQTT payload byte for byte.
+    // The raw command route takes the MQTT payload byte for byte, and
+    // an id a client brings itself is used as given.
     let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/cmd")
         .with_auth(Auth::Session(session.clone()))
         .with_body(br#"{"v":1,"id":"c-7","action":"on","target":2,"args":{}}"#));
     assert_eq!(r.status, 200, "{}", body_text(&r));
     assert_eq!(body_json(&r)["id"], "c-7");
+    // A raw command with no id of its own gets the next API id.
+    let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/cmd")
+        .with_auth(Auth::Session(session.clone()))
+        .with_body(br#"{"v":1,"id":"","action":"on","target":2,"args":{}}"#));
+    assert_eq!(r.status, 200, "{}", body_text(&r));
+    assert_eq!(body_json(&r)["id"], format!("api-{BOOT}-2"));
 
     // A refused action is a client error, with the reason in the ack:
     // node 5 is on a plane that does not answer.
