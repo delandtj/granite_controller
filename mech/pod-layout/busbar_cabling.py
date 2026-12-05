@@ -27,7 +27,10 @@ ROW_Y = [G0, G0 + FW + PLANE + G0]                  # 6, 258
 STRIP_Y0 = G0 + 2 * (FW + PLANE + G0)               # 510
 BAR_IN = 7.7                                        # block bar centre from the plane-side face
 H_NEG, H_POS = FRAME_H - 112.0, FRAME_H - 130.0     # 98, 80 above the frame bottom
-STUB = 18.0                                         # block bar end standing into the lane
+BLOCK_BAR = 352.0                                   # the aluminium bars in hand
+BAR_A = (SLOT - BLOCK_BAR) / 2                      # 12.9: the bar is centred in the block, no end reaches a face
+BAR_B = BAR_A + BLOCK_BAR                           # 364.9, from the infra frame's outer face
+H_FEED = 24.0                                       # feed hole, in the infra frame's window
 
 L_INFRA = (GAPX + ENDF + NB * PITCH, GAPX + SLOT)   # 342.4 .. 378.4
 R_INFRA = (HALF + 30.0 + GAPX, HALF + 30.0 + GAPX + INFRA)   # 409.6 .. 445.6
@@ -77,7 +80,7 @@ def feed_len(b, layer):
     ty = TAPS[TAP_OF[b['key']][layer]]
     vert = H_TAP - (layer * LAYER + H_POS)           # the longer pole
     along = abs(ty - b['by'])
-    across = 35.0
+    across = 90.0                                    # 35 across the lane + 24 into the infra frame + the plus pole's turn under its bar
     return vert, along, across, vert + along + across + ALLOW
 
 def psu_len(n, half, deep, level):
@@ -121,20 +124,14 @@ def sheet_top():
             fx = (GAPX + ENDF + k * PITCH) if left else (R_INFRA[1] + k * PITCH)
             o.append(line('thin', [(fx, b['fy'][0]), (fx, b['fy'][1])]))
         o.append(rect('plane', x0, b['py'][0], x1, b['py'][1]))
-        # block bar pair (one over the other) with its stub into the lane
-        short = SLOT + STUB - 352.0                 # the 352 mm bar stops this far from the block's outer end
-        bx0, bx1 = (x0 + short, LANE[0] + STUB) if left else (LANE[1] - STUB, x1 - short)
+        # block bar pair (one over the other), wholly inside the block
+        bx0, bx1 = (LANE[0] - BAR_B, LANE[0] - BAR_A) if left else (LANE[1] + BAR_A, LANE[1] + BAR_B)
         o.append(line('albar', [(bx0, b['by']), (bx1, b['by'])]))
         # unit plugs and their leads to the bars
         ymid = (b['py'][0] + b['py'][1]) / 2
         for d in XT60_ALONG:
             ux = (L_INFRA[1] - d) if left else (R_INFRA[0] + d)
-            if d > 334.0:                            # unit 4: the 352 mm bar ends before its plug, back to window 7
-                wx = (L_INFRA[1] - 312.4) if left else (R_INFRA[0] + 312.4)
-                ym = (ymid + b['by']) / 2
-                o.append(line('lead', [(ux, ymid), (ux, ym), (wx, ym), (wx, b['by'])]))
-            else:
-                o.append(line('lead', [(ux, ymid), (ux, b['by'])]))
+            o.append(line('lead', [(ux, ymid), (ux, b['by'])]))
             o.append(rect('xt', ux - 8, ymid - 5, ux + 8, ymid + 5))
         cx = (x0 + x1) / 2
         o.append(text(cx, (b['fy'][0] + b['fy'][1]) / 2 + 22, b['name'] + ', 2 layers', 't big', 'middle'))
@@ -156,7 +153,7 @@ def sheet_top():
     for b in BLOCKS:
         t = TAP_OF[b['key']]
         ty = (TAPS[t[0]] + TAPS[t[1]]) / 2
-        sx = (LANE[0] + 6) if b['half'] == 'L' else (LANE[1] - 6)
+        sx = (LANE[0] - H_FEED) if b['half'] == 'L' else (LANE[1] + H_FEED)
         o.append(line('neg', [(sx, b['by']), (388, b['by']), (388, ty), (NEG_X[1], ty)]))
         o.append(line('pos', [(sx, b['by']), (400, b['by']), (400, ty), (POS_X[0], ty)]))
     # supply tails
@@ -326,59 +323,45 @@ def sheet_block():
 # ---- sheet 3b: holes in a block bar ---------------------------------------------------
 RAIL = 12.0                                          # a node frame's rail, the first 12 mm of its pitch (assumed)
 WIN = [INFRA + k * PITCH + RAIL + (PITCH - RAIL) / 2 for k in range(NB)]   # window centres, 62.8 .. 354
-H_FEED, H_INFRA = -STUB / 2, 24.0                    # from the infra frame's outer face
-BLOCK_BAR = 352.0                                    # the aluminium bars in hand
-BAR_END = BLOCK_BAR - STUB                           # 334: the bar stops in frame 8, short of window 8
-UNIT_WIN = {1: 0, 3: 1, 5: 2, 6: 3}                  # window index -> unit; unit 4 goes back to window 7
+UNIT_WIN = {1: 0, 3: 1, 5: 2, 7: 3}                  # window index -> unit
 
 def sheet_bar():
-    X = lambda mm: 70 + (mm + STUB) * 2.0
-    o = ['<svg viewBox="0 0 950 250" role="img" aria-label="A block bar seen from above with its ten holes: the feed hole in the stub, one hole in the infra frame and one in each of the first seven frame windows, 41.6 mm apart; the 352 mm bar stops short of the eighth">']
+    X = lambda mm: 70 + mm * 2.0
+    o = ['<svg viewBox="0 0 950 250" role="img" aria-label="A block bar seen from above, wholly inside the block, with its nine holes: the feed hole in the infra frame and one in each of the eight frame windows, 41.6 mm apart">']
     o.append(rect('infra', X(0), 70, X(INFRA), 150))
     for k in range(NB):
         f0 = INFRA + k * PITCH
         o.append(rect('thin', X(f0), 70, X(f0 + PITCH), 150))
         o.append(rect('frm', X(f0), 70, X(f0 + RAIL), 150))
     o.append(rect('thin', X(SLOT - ENDF), 70, X(SLOT), 150))
-    o.append(rect('albox', X(-STUB), 100, X(BAR_END), 120))
-    o.append(line('tapm', [(X(H_FEED) - 4.3, 100), (X(H_FEED) - 4.3, 120)]))
-    o.append(line('tapm', [(X(H_FEED) + 4.3, 100), (X(H_FEED) + 4.3, 120)]))
+    o.append(rect('albox', X(BAR_A), 100, X(BAR_B), 120))
+    o.append(dot('tap', X(H_FEED), 110, 4.3))
     o.append(text(X(H_FEED), 166, f(H_FEED), 't', 'middle'))
     o.append(text(X(H_FEED), 60, 'feed', 't', 'middle'))
-    o.append(dot('tap', X(H_INFRA), 110, 4.3))
-    o.append(text(X(H_INFRA), 166, f(H_INFRA), 't', 'middle'))
-    o.append(text(X(H_INFRA), 60, 'core, switch', 't', 'middle'))
     for k, w in enumerate(WIN):
-        if w > BAR_END:
-            o.append(text(X(w), 166, 'no bar', 't soft', 'middle'))
-            continue
         o.append(dot('tap', X(w), 110, 4.3))
         o.append(text(X(w), 166, f(w), 't', 'middle'))
         if k in UNIT_WIN:
             o.append(text(X(w), 60, 'unit %d' % (UNIT_WIN[k] + 1), 't', 'middle'))
         else:
-            o.append(text(X(w), 60, 'spare', 't soft', 'middle'))
+            o.append(text(X(w), 60, 'core, switch' if k == 0 else 'spare', 't' if k == 0 else 't soft', 'middle'))
     for ux in XT60_ALONG:
         o.append(rect('xt', X(ux) - 8, 30, X(ux) + 8, 40))
-    o.append(line('lead', [(X(XT60_ALONG[3]), 40), (X(XT60_ALONG[3]), 84), (X(WIN[6]) + 6, 84), (X(WIN[6]) + 6, 104)]))
     o.append(line('dim', [(X(0), 150), (X(0), 200)]))
-    o.append(text(X(0) + 6, 198, '0 = outer face of the infra frame; mm along the bar', 't soft'))
-    o.append(line('dim', [(X(-STUB), 222), (X(BAR_END), 222)]))
-    for xx in (-STUB, BAR_END):
+    o.append(text(X(0) + 6, 198, '0 = outer face of the infra frame; mm along the block', 't soft'))
+    o.append(line('dim', [(X(BAR_A), 222), (X(BAR_B), 222)]))
+    for xx in (BAR_A, BAR_B):
         o.append(line('dim', [(X(xx), 216), (X(xx), 228)]))
-    o.append(text(X(BAR_END / 2), 242, 'bar %s long: %s stub + %s in the block' % (f(BLOCK_BAR), f(STUB), f(BAR_END)), 't', 'middle'))
+    o.append(text(X(SLOT / 2), 242, 'bar %s long, from %s to %s: %s inside each end of the block' % (f(BLOCK_BAR), f(BAR_A), f(BAR_B), f(BAR_A)), 't', 'middle'))
     o.append('</svg>')
     return ''.join(o)
 
 def bar_rows():
-    r = ['<tr><td>Feed</td><td class="n">%s</td><td>4.3 mm cross hole (horizontal), bolted through with a nut</td><td>16 mm2 feed to the copper bar</td></tr>' % f(H_FEED),
-         '<tr><td>Infra</td><td class="n">%s</td><td>M4, tapped through, vertical</td><td>core lead and switch-supply lead, both rings on one screw</td></tr>' % f(H_INFRA)]
+    row = '<tr><td>%s</td><td class="n">%s</td><td class="n">%s</td><td>%s</td></tr>'
+    r = [row % ('Feed, infra frame', f(H_FEED), f(H_FEED - BAR_A), '16 mm2 feed to the copper bar')]
     for k, w in enumerate(WIN):
-        if w > BAR_END:
-            r.append('<tr><td>Window %d</td><td class="n">%s</td><td>no hole: the bar ends at %s</td><td>-</td></tr>' % (k + 1, f(w), f(BAR_END)))
-            continue
-        use = 'unit %d (its plug is at %s)' % (UNIT_WIN[k] + 1, f(XT60_ALONG[UNIT_WIN[k]])) if k in UNIT_WIN else 'spare'
-        r.append('<tr><td>Window %d</td><td class="n">%s</td><td>M4, tapped through, vertical</td><td>%s</td></tr>' % (k + 1, f(w), use))
+        use = 'unit %d (its plug is at %s)' % (UNIT_WIN[k] + 1, f(XT60_ALONG[UNIT_WIN[k]])) if k in UNIT_WIN else ('core lead and switch-supply lead, both rings on one screw' if k == 0 else 'spare')
+        r.append(row % ('Window %d' % (k + 1), f(w), f(w - BAR_A), use))
     return ''.join(r)
 
 # ---- sheet 4: sleeve for one copper bar ------------------------------------------------------
@@ -544,7 +527,7 @@ svg text{font-family:var(--head)}
  <p class="lede">Where the two copper bars go, how every block and supply reaches them, and what to cut. Drawn for the pod as laid out today: blocks across the halves in two rows and two layers, supplies in the strip at the back.</p>
  <div class="answer">
   <p><b>Put the copper pair on the centre line, at the top, lying front to back.</b> One bar on each side of the tank's centre bar, 300 mm long, from 340 to 640 mm depth, top face at about 445 mm above the floor, every tap a vertical M6 screw reached from above.</p>
-  <p>Minus on the left, plus on the right, so the centre bar stands between the two polarities. The pair sits towards the back, over row 2 and the supplies, because the supply leads are fixed: every supply reaches its tap with a 0.50 m battery cable. The block feeds are cut to suit, 0.45 to 0.80 m.</p>
+  <p>Minus on the left, plus on the right, so the centre bar stands between the two polarities. The pair sits towards the back, over row 2 and the supplies, because the supply leads are fixed: every supply reaches its tap with a 0.50 m battery cable. The block feeds are cut to suit, 0.50 to 0.85 m.</p>
   <p>The reason is service, not copper. Blocks and supplies leave the tank straight up. With the bars on top, a block or a supply is freed by two screws at the bar and lifts out with its own tails; no joint is ever down in a 30 mm gap between two layers of frames.</p>
  </div>
  <div class="note"><b>Three things this rests on, none measured yet.</b> The centre bar is taken as a rail at the rim, about 30 wide and 14 thick, with free space under it. The supplies lie with their terminal end towards the centre and the output studs at the top. The bars hang above the liquid (stack top 424, liquid 422 at most). If the centre bar turns out to be a wall down to the floor, the plan view still holds but the feeds must rise on their own side of it.</div>
@@ -555,7 +538,7 @@ svg text{font-family:var(--head)}
  <figure>
   <div class="draw">@@TOP@@</div>
   <div class="legend"><span><i class="box"></i>copper bar, 15 x 15 x 300</span><span><i style="border-color:var(--al);border-width:5px 0 0 0"></i>block bar pair in the frame channels</span><span><i style="border-color:var(--pos)"></i>plus, 16 mm2</span><span><i style="border-color:var(--neg)"></i>minus, 16 mm2</span><span><i style="border-color:var(--ink);border-width:1.4px 0 0 0"></i>unit leads, 4 mm2</span></div>
-  <figcaption>The block bars already end at the centre: at 44 and 296 mm depth on the left, at 214 mm on the right. The bars start 82 mm behind the front edge of row 2 and reach over the supplies' strip, so each lower supply has its tap straight above it and the row 1 blocks have the longest run along the lane (316 and 336 mm on the left). Block feeds take taps 1 to 6 at the front, the supplies taps 9 to 14 at the back, taps 7 and 8 wait for the spare slot.</figcaption>
+  <figcaption>The block bars lie wholly inside their blocks, at 44 and 296 mm depth on the left and 214 mm on the right, and are fed through the infra frame at the centre. The bars start 82 mm behind the front edge of row 2 and reach over the supplies' strip, so each lower supply has its tap straight above it and the row 1 blocks have the longest run along the lane (316 and 336 mm on the left). Block feeds take taps 1 to 6 at the front, the supplies taps 9 to 14 at the back, taps 7 and 8 wait for the spare slot.</figcaption>
  </figure>
 </section>
 
@@ -563,13 +546,13 @@ svg text{font-family:var(--head)}
  <h2>Sheet 2 - Section along the centre line</h2>
  <figure>
   <div class="draw">@@SIDE@@</div>
-  <figcaption>Seen from the right half. In every block the minus bar is the upper one (98 mm above its frame's foot) and the plus bar the lower one (80 mm); the upper layer is 212 mm higher. Each block bar stands 18 mm into the lane and takes a lug there; the tail rises up the infra frame face to its tap. Supply tails rise from the output studs at the top of each supply.</figcaption>
+  <figcaption>Seen from the right half. In every block the minus bar is the upper one (98 mm above its frame's foot) and the plus bar the lower one (80 mm); the upper layer is 212 mm higher. Each block bar takes its feed lug inside the infra frame, 24 mm from the lane; the tail leaves the frame, rises up its face and runs to its tap. Supply tails rise from the output studs at the top of each supply.</figcaption>
  </figure>
  <h3>Considered and dropped</h3>
  <div class="tw"><table><thead><tr><th>Position</th><th>Cable</th><th>Why not</th></tr></thead><tbody>
   <tr><td>Upright, between the supplies' terminal ends at the back</td><td>supply tails 0.15 to 0.25 m, block feeds 0.3 to 0.6 m</td><td>Shortest high-current runs, and a 300 mm bar spans both layers. But every lug is a horizontal screw up to 380 mm down a 46 mm gap: nothing can be undone without emptying the strip.</td></tr>
   <tr><td>Lying in the lane, half way up (about 190 mm)</td><td>all runs 0.15 to 0.3 m</td><td>Shortest in total, and unreachable once the upper layer is in. It also fills the lane the uplinks need.</td></tr>
-  <tr><td>Lying at the top, beside the centre bar (this proposal)</td><td>supply tails 0.50 m, block feeds 0.45 to 0.80 m</td><td>About 7.5 m of 16 mm2 for the block feeds instead of about 5, in exchange for every joint being on top.</td></tr>
+  <tr><td>Lying at the top, beside the centre bar (this proposal)</td><td>supply tails 0.50 m, block feeds 0.50 to 0.85 m</td><td>About 8 m of 16 mm2 for the block feeds instead of about 5, in exchange for every joint being on top.</td></tr>
  </tbody></table></div>
 </section>
 
@@ -581,19 +564,18 @@ svg text{font-family:var(--head)}
   <figcaption>Cut between two frames, tank way up, to scale. Between the rails the printed sleeve leaves the minus bar open upwards and the plus bar open downwards, 29.6 mm long in every frame pitch. All four unit plugs sit over such an opening (106, 189, 271 and 354 mm from the infra frame's outer face), so each unit's lead drops straight in; units 2 and 4 pass through the opening in the carrier strut.</figcaption>
  </figure>
  <div class="tw"><table><thead><tr><th>In each block</th><th class="n">Qty</th><th>Wire</th><th class="n">Cut</th><th>Ends</th></tr></thead><tbody>
-  <tr><td>Unit minus lead, units 1 to 3</td><td class="n">3</td><td>4 mm2 black</td><td class="n">0.12 m</td><td>XT60H-F cup, ring lug M4</td></tr>
-  <tr><td>Unit plus lead, units 1 to 3</td><td class="n">3</td><td>4 mm2 red</td><td class="n">0.18 m</td><td>XT60H-F cup, ring lug M4</td></tr>
-  <tr><td>Unit 4 leads, back to window 7</td><td class="n">1 pair</td><td>4 mm2</td><td class="n">0.16 m black, 0.22 m red</td><td>XT60H-F cup, ring lug M4</td></tr>
-  <tr><td>Core lead, bars in the infra frame to core J1</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.20 m</td><td>ring lug M4, XT30U-F</td></tr>
-  <tr><td>Switch supply lead, bars to the converter on the carrier</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.15 m</td><td>ring lug M4, bare ends</td></tr>
+  <tr><td>Unit minus lead</td><td class="n">4</td><td>4 mm2 black</td><td class="n">0.12 m</td><td>XT60H-F cup, ring lug M4</td></tr>
+  <tr><td>Unit plus lead</td><td class="n">4</td><td>4 mm2 red</td><td class="n">0.18 m</td><td>XT60H-F cup, ring lug M4</td></tr>
+  <tr><td>Core lead, bars in the infra frame to core J1</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.25 m</td><td>ring lug M4, XT30U-F</td></tr>
+  <tr><td>Switch supply lead, bars to the converter on the carrier</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.20 m</td><td>ring lug M4, bare ends</td></tr>
  </tbody></table></div>
  <p class="sub">The unit lengths follow from the model (67 and 135 mm of path plus 40 mm). The core and switch-supply lengths are estimates: measure them on the first block.</p>
- <p><b>Holes in a block bar.</b> The bars are 352 mm long. With the 18 mm stub kept in the lane for the feed, a bar ends 334 mm into the block, inside the last frame, so it has a hole in windows 1 to 7 and none in window 8. Holes are 41.6 mm apart, plus one in the infra frame and the feed hole in the stub. All twelve bars are drilled the same, plus and minus, left and right blocks; three windows are spares.</p>
+ <p><b>Holes in a block bar.</b> The bars are 352 mm long and lie wholly inside the block, 12.9 mm short of each outer face, so no bar end can touch anything outside it. One hole per frame window, 41.6 mm apart, plus the feed hole in the infra frame: nine holes, all M4, tapped through, vertical. All twelve bars are drilled the same, plus and minus, left and right blocks.</p>
  <figure>
   <div class="draw">@@BAR@@</div>
-  <figcaption>A block bar from above, infra frame on the left. Shaded bands are the frames' rails, the bar is open between them. The unit plugs (small boxes) sit within 2.1 mm of the centres of windows 2, 4, 6 and 8. Unit 4's plug is past the end of the bar, so its leads run 42 mm back to window 7.</figcaption>
+  <figcaption>A block bar from above, infra frame on the left. Shaded bands are the frames' rails, the bar is open between them. The unit plugs (small boxes) sit within 2.1 mm of the centres of windows 2, 4, 6 and 8. The core and the switch supply share the hole in window 1.</figcaption>
  </figure>
- <div class="tw"><table><thead><tr><th>Hole</th><th class="n">From the infra frame's outer face</th><th>Drill</th><th>For</th></tr></thead><tbody>@@BARROWS@@</tbody></table></div>
+ <div class="tw"><table><thead><tr><th>Hole</th><th class="n">From the infra frame's outer face</th><th class="n">From the bar's end</th><th>For</th></tr></thead><tbody>@@BARROWS@@</tbody></table></div>
  <p class="sub">The minus bar takes its screws from above and the plus bar from below, so a through thread serves both. The window centres assume each node frame's rail takes the first 12 mm of its pitch: drill one bar and try it in a printed block before the other eleven.</p>
 </section>
 
@@ -609,10 +591,10 @@ svg text{font-family:var(--head)}
   <tr><td>16 mm2 to buy, with 10% spare</td><td class="n">@@TOT16@@ m, so @@HALF16@@ m red and @@HALF16@@ m black</td></tr>
   <tr><td>Lugs 16 mm2 / M6 for the 12 block taps (the battery cables bring their own)</td><td class="n">12</td></tr>
   <tr><td>Wide M6 washers (18 mm) with spring washers, for the M8 rings at the bar and at the supply studs</td><td class="n">24</td></tr>
-  <tr><td>Lugs 16 mm2 / M4 for the block bar ends, with M4 screw, nut and spring washer</td><td class="n">12</td></tr>
+  <tr><td>Lugs 16 mm2 / M4 for the feeds at the block bars, palm 10 mm wide or filed to it, with M4 screw and spring washer</td><td class="n">12</td></tr>
   <tr><td>Tapped M6 holes per copper bar, 20 mm apart, first at 20 mm from the front end</td><td class="n">14</td></tr>
  </tbody></table></div>
- <p class="sub">At 44 A a block's longest feed (0.80 m out and back) drops 77 mV and loses about 3.5 W. A 0.50 m supply tail at 62.5 A drops 68 mV if the cable is 16 mm2. The bars themselves see 150 A in 225 mm2, well under 1 A per mm2, so they stay cool above the liquid.</p>
+ <p class="sub">At 44 A a block's longest feed (0.85 m out and back) drops 82 mV and loses about 3.6 W. A 0.50 m supply tail at 62.5 A drops 68 mV if the cable is 16 mm2. The bars themselves see 150 A in 225 mm2, well under 1 A per mm2, so they stay cool above the liquid.</p>
 </section>
 
 <section>
@@ -637,7 +619,7 @@ svg text{font-family:var(--head)}
   <li><b>The centre bar.</b> Width, thickness, how far it reaches down, whether it lifts out, and whether it is metal. It sets the bar height and the saddle.</li>
   <li><b>Head room.</b> The bars sit at 430 to 445 mm, the lid closes at 475. Check the lid and the network plugs on the infra frames against a 23 mm wide, 37 mm high sleeve over each row of infra frames.</li>
   <li><b>Supply orientation.</b> Terminal end towards the centre, output studs up. The mains lands on the same end, lower down: route it down and outwards, away from the 48 V tails.</li>
-  <li><b>Block bar ends.</b> An 18 mm stub in a 31 mm lane, with an M4 cross hole (4.3 mm, bolted through with a nut and a spring washer, not tapped) for a 16 mm2 lug. 16 mm2 lugs with an M4 hole are not a common size: find them before drilling. Try it with two blocks facing each other before drilling twelve bars.</li>
+  <li><b>Feed into the block bars.</b> The feed lug now sits inside the infra frame, on a tapped M4 hole 24 mm from its outer face: the minus lug from above, the plus lug from below. The channel is 10.4 mm wide, and a 16 mm2 lug's palm is usually 11 to 12 mm: find a narrow one or file it. Check on a printed infra frame that a 16 mm2 cable can leave the plus bar downwards and turn out to the lane, and that the open channel ends (12.9 mm deep) need no plug.</li>
   <li><b>Unit taps.</b> The channel is 10.4 mm wide between the lips, so the ring lug's palm must be 10 mm or less. The plus lug has about 5 mm under the bar before the board's edge tab.</li>
   <li><b>Aluminium to tinned copper lugs.</b> Tinned lugs, a spring washer under every screw, threads cut in the bar; fine under oil, but check the first joints after a week of load.</li>
   <li><b>The battery cables.</b> 12 mm outside, M8 rings 16 mm wide (measured 5 Dec 2026). They go on M6 at the bar and at the supply studs with a wide M6 washer (18 mm, DIN 9021) and a spring washer: centre the ring before tightening. At 20 mm pitch two rings are 4 mm apart. Their cross-section is not read off yet: each carries 62.5 A at full load, so 16 mm2 or more.</li>
