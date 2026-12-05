@@ -69,6 +69,15 @@ CLIP_SLOT = 1.5               # relief in the underside of the shelf behind the 
 COOLER_X, COOLER_Z, COOLER_HALF, COOLER_POCKET = 116.21, 100.25, 46.0, 6.0
 BAR_T = 5.0           # thickness of the back bars (same as the bands)
 
+# 48 V feed lugs (mech/pod-layout/busbar_cabling.py): the block's bars lie wholly inside the block and
+# are fed here, on a tapped M4 hole FEED_Y from the back. A 16 mm2 lug is wider than the 10.4 mm
+# channel, so it comes in from the inside of the frame through a slot in the channel's inner wall:
+# over the minus bar (open towards low z) and under the plus bar. FRAME axes.
+FEED_Y, FEED_W = 24.0, 14.0          # centre of the slots along y, and their width
+FEED_X = (12.5, 16.5)                # through the inner wall (x 12.9 .. 16)
+FEED_NEG_Z = (104.0, 110.5)          # the wall's 2 mm lip and 3.5 mm beside the bar (z 107 .. 117), down to the shelf top
+FEED_POS_Z = (131.5, 138.0)          # the same under the plus bar (z 125 .. 135)
+
 
 def box(x0, x1, y0, y1, z0, z1):
     return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
@@ -161,6 +170,12 @@ def build():
     # stands up to 5.2 mm proud of the node frame's rail back and reaches in here (frame axes)
     shape = shape.cut(box(COOLER_X - COOLER_HALF, COOLER_X + COOLER_HALF, DEPTH - COOLER_POCKET, DEPTH + 1,
                           COOLER_Z - COOLER_HALF, COOLER_Z + COOLER_HALF))
+    # slots for the two feed lugs in the inner wall of the bar channels
+    before = shape.Volume
+    for z0, z1 in (FEED_NEG_Z, FEED_POS_Z):
+        shape = shape.cut(box(FEED_X[0], FEED_X[1], FEED_Y - FEED_W / 2, FEED_Y + FEED_W / 2, z0, z1))
+    print("CHK feed slots removed %.0f mm3 (2 x %.1f x %.0f x %.1f of wall is %.0f)" % (
+        before - shape.Volume, 3.1, FEED_W, 5.5, 2 * 3.1 * FEED_W * 5.5))
     # zip tie recess across the top of the tenons (as on the node frame, see tools/tie_slots.py):
     # the tie that locks this frame into the first node frame lies flush with the top of the legs
     for tx in (0.0, 200.0):
