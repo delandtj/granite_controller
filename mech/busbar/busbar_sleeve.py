@@ -7,6 +7,7 @@
 #   busbar_sleeve_a   front half, bar x 0 .. 150, taps 1 .. 7
 #   busbar_sleeve_b   back half, the mirror image, taps 8 .. 14
 #   busbar_sleeve_lid snaps over either half (print 2 per bar)
+#   busbar_sleeve_plate_k2plus.step  all eight parts for the pair on one 350 x 350 bed
 #
 # A half is a channel with one closed end. The bar lies on the floor; the walls
 # stand RISE above the bar so lug and screw head stay below their tops. Above
@@ -69,6 +70,8 @@ SK_CLR = 0.2         # skirt to wall, each side
 RIDGE = 0.5          # height of the snap ridge on the skirt
 RIDGE_Z = 2.5        # ridge centre below the top of the walls
 GROOVE_D, GROOVE_H = 0.6, 1.4
+
+PLATE = 350          # bed of the Creality K2 Plus, for busbar_sleeve_plate_k2plus.step
 
 
 def box(x0, x1, y0, y1, z0, z1):
@@ -157,6 +160,33 @@ def export_print(shape, name, flip=False):
         p.isValid() and len(p.Solids) == 1, chk.isSolid() and not chk.hasNonManifolds()))
     doc.removeObject(mf.Name)
     doc.removeObject(po.Name)
+    return p
+
+
+def plate(pa, pb, pl):
+    # everything for the copper pair on one bed (Creality K2 Plus, 350 x 350): two columns,
+    # each two halves and two lids, as printed, GAP apart
+    doc = App.ActiveDocument
+    objs, GAP = [], 8.0
+    for col, hs in ((0, pa), (1, pb)):
+        y = 0.0
+        for i, src in enumerate((hs, hs, pl, pl)):
+            s = src.copy()
+            s.translate(App.Vector(col * (hs.BoundBox.XLength + GAP), y, 0))
+            y += src.BoundBox.YLength + GAP
+            o = doc.addObject("Part::Feature", "%s_%d" % (("SleeveA", "SleeveB")[col] if i < 2 else "Lid%s" % "AB"[col], i % 2 + 1))
+            o.Shape = s
+            objs.append(o)
+    doc.recompute()
+    bb = Part.makeCompound([o.Shape for o in objs]).BoundBox
+    assert bb.XLength <= PLATE - 20 and bb.YLength <= PLATE - 20
+    for i, a in enumerate(objs):
+        for b in objs[i + 1:]:
+            assert a.Shape.distToShape(b.Shape)[0] >= GAP - 1e-6
+    Import.export(objs, HERE + "busbar_sleeve_plate_k2plus.step")
+    print("plate: %d parts, %.1f x %.1f x %.1f on a %d bed" % (len(objs), bb.XLength, bb.YLength, bb.ZLength, PLATE))
+    for o in objs:
+        doc.removeObject(o.Name)
 
 
 def main():
@@ -177,9 +207,10 @@ def main():
                        ("LidA", l, (0.55, 0.60, 0.65)), ("LidB", lb, (0.55, 0.60, 0.65)), ("Bar", cu, (0.80, 0.50, 0.25))):
         o = doc.addObject("Part::Feature", nm)
         o.Shape = s
-    export_print(a, "busbar_sleeve_a")
-    export_print(b, "busbar_sleeve_b")
-    export_print(l, "busbar_sleeve_lid", flip=True)
+    pa = export_print(a, "busbar_sleeve_a")
+    pb = export_print(b, "busbar_sleeve_b")
+    pl = export_print(l, "busbar_sleeve_lid", flip=True)
+    plate(pa, pb, pl)
     doc.recompute()
     doc.saveAs(HERE + "BusbarSleeve.FCStd")
     Import.export([doc.getObject(n) for n in ("SleeveA", "SleeveB", "LidA", "LidB", "Bar")], HERE + "BusbarSleeve.step")
