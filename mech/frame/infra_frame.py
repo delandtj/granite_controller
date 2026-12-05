@@ -47,7 +47,8 @@ SW_Y = 5.5            # back of the switch (just in front of the band)
 SHELF_T = 4.0
 
 # core: 68 x 72, holes 4 mm in from each corner
-CORE_X0, CORE_ZTOP = 130.0, 93.5     # lx of board x = 0 (18 mm in from the bus bar side rail), lz of board y = 0
+CORE_X0, CORE_ZTOP = 100.0, 93.5     # lx of board x = 0, lz of board y = 0. The board is 48 mm in from the bus bar
+                                      # side: at 18 mm the two ribbon plugs for unit 1 ran into that side's bar
 CORE_YF = 14.0                        # parts side of the board (it faces the back)
 CORE_W, CORE_H = 68.0, 72.0
 
@@ -218,7 +219,15 @@ def main():
         grp.addObject(o)
     doc.recompute()
     doc.saveAs(HERE + "InfraFrame.FCStd")
-    Import.export([f], HERE + "InfraFrame.step")
+    # the STEP file is in tank axes (z up), so its origin is the corner diagonally opposite the
+    # frame-axes origin on the x-z face. InfraFrame.FCStd stays in frame axes: other scripts read it.
+    st = doc.addObject("Part::Feature", "InfraFrame_step")
+    tm = App.Matrix()
+    tm.A11, tm.A14, tm.A33, tm.A34 = -1.0, W, -1.0, H      # x -> W - x, z -> H - z
+    st.Shape = shape.transformGeometry(tm)
+    doc.recompute()
+    Import.export([st], HERE + "InfraFrame.step")
+    doc.removeObject("InfraFrame_step")
 
     # print orientation: back on the bed, legs up, centred (same as the node frame)
     m = App.Matrix()
