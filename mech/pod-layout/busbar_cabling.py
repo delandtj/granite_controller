@@ -69,6 +69,11 @@ TAP0, TAP_P, NTAP = 360.0, 20.0, 14
 TAPS = [TAP0 + i * TAP_P for i in range(NTAP)]
 TAP_OF = {'L1': (0, 1), 'R1': (2, 3), 'L2': (4, 5), 'spare': (6, 7),
           3: 8, 1: 9, 2: 10, 4: 11, 5: 12, 6: 13}      # each lower supply's tap straight above it
+# demo pods: four supplies, the two stacks at the front of the strip; their tails take every
+# other tap, so the 18 mm washers under the M8 rings do not meet
+PSUS4 = PSUS[:4]
+TAP_OF4 = dict(TAP_OF)
+TAP_OF4.update({'spare': (7, 9), 3: 6, 1: 8, 2: 10, 4: 12})
 PSU_LEAD = 0.50                                      # ready-made battery cables, supply to bar
 ALLOW = 60.0                                         # slack for the bends and the lugs
 H_TAP = BAR_H[1] + 2.0
@@ -83,8 +88,8 @@ def feed_len(b, layer):
     across = 90.0                                    # 35 across the lane + 24 into the infra frame + the plus pole's turn under its bar
     return vert, along, across, vert + along + across + ALLOW
 
-def psu_len(n, half, deep, level):
-    ty = TAPS[TAP_OF[n]]
+def psu_len(n, half, deep, level, tap_of=None):
+    ty = TAPS[(tap_of or TAP_OF)[n]]
     yc = DEEP_Y[deep] + PSU_T / 2
     vert = H_TAP - (psu_h(level)[1] - OUT_FROM_TOP)
     along = abs(yc - ty)
@@ -109,7 +114,9 @@ def dot(cls, x, y, r=3):
     return '<circle class="%s" cx="%s" cy="%s" r="%s"/>' % (cls, f(x), f(y), f(r))
 
 # ---- sheet 1: top view -----------------------------------------------------------
-def sheet_top():
+def sheet_top(psus=None, tap_of=None):
+    full = psus is None
+    psus, tap_of = psus or PSUS, tap_of or TAP_OF
     o = ['<svg viewBox="-78 -44 950 772" role="img" aria-label="Tank top view to scale: the two copper bars lie beside the centre bar from 340 to 640 mm depth, block feeds run along the centre lane, supply tails come from the strip at the back">']
     o.append(rect('tank', 0, 0, TANK_W, TANK_D))
     o.append(rect('cbar', CBAR_X0, 0, CBAR_X1, TANK_D))
@@ -137,9 +144,9 @@ def sheet_top():
         o.append(text(cx, (b['fy'][0] + b['fy'][1]) / 2 + 22, b['name'] + ', 2 layers', 't big', 'middle'))
         o.append(text(cx, (b['fy'][0] + b['fy'][1]) / 2 + 42, 'bar pair at depth ' + f(round(b['by'])), 't soft', 'middle'))
     o.append(rect('free', R_INFRA[0], SPARE['fy'][0], R_INFRA[0] + SLOT, SPARE['py'][1]))
-    o.append(text(R_INFRA[0] + SLOT / 2 + 30, (SPARE['fy'][0] + SPARE['py'][1]) / 2 + 5, 'spare slot (taps 7, 8)', 't soft', 'middle'))
+    o.append(text(R_INFRA[0] + SLOT / 2 + 30, (SPARE['fy'][0] + SPARE['py'][1]) / 2 + 5, 'spare slot (taps %d, %d)' % tuple(t + 1 for t in tap_of['spare']), 't soft', 'middle'))
     # supplies
-    for n, half, deep, level in PSUS:
+    for n, half, deep, level in psus:
         if level == 1:
             continue
         px = PSU_XL if half == 'L' else PSU_XR
@@ -149,16 +156,21 @@ def sheet_top():
         o.append(rect('term', tx - 5, y0 + 6, tx + 5, y0 + PSU_T - 6))
         lab = 'supply %d, over it %d' % (n, n + 2) if deep == 0 else 'supply %d' % n
         o.append(text((px[0] + px[1]) / 2, y0 + PSU_T / 2 + 5, lab, 't', 'middle'))
+    for n, half, deep, level in PSUS:
+        if level == 0 and not any(p[0] == n for p in psus):
+            px = PSU_XL if half == 'L' else PSU_XR
+            o.append(rect('free', px[0], DEEP_Y[deep], px[1], DEEP_Y[deep] + PSU_T))
+            o.append(text((px[0] + px[1]) / 2, DEEP_Y[deep] + PSU_T / 2 + 5, 'free (supply %d not fitted)' % n, 't soft', 'middle'))
     # block feeds: minus to the left bar, plus to the right bar
     for b in BLOCKS:
-        t = TAP_OF[b['key']]
+        t = tap_of[b['key']]
         ty = (TAPS[t[0]] + TAPS[t[1]]) / 2
         sx = (LANE[0] - H_FEED) if b['half'] == 'L' else (LANE[1] + H_FEED)
         o.append(line('neg', [(sx, b['by']), (388, b['by']), (388, ty), (NEG_X[1], ty)]))
         o.append(line('pos', [(sx, b['by']), (400, b['by']), (400, ty), (POS_X[0], ty)]))
     # supply tails
-    for n, half, deep, level in PSUS:
-        ty = TAPS[TAP_OF[n]]
+    for n, half, deep, level in psus:
+        ty = TAPS[tap_of[n]]
         yc = DEEP_Y[deep] + PSU_T / 2 + (-6 if level == 0 else 6)
         if half == 'L':
             tx, ax, bx = PSU_XL[1], 346 + deep * 6 - level * 5, 439 - deep * 6 + level * 5
@@ -436,10 +448,23 @@ def tables():
     tot16 = tot                                      # the supply tails are bought ready-made
     return feeds, psus, pcut, pmax, tot, tot16
 
+def table4():
+    rows, pmax = [], 0.0
+    for p in PSUS4:
+        v, a, c, L = psu_len(*p, tap_of=TAP_OF4)
+        pmax = max(pmax, L)
+        where = '%s half, %s' % ('left' if p[1] == 'L' else 'right', 'lower' if p[3] == 0 else 'upper')
+        rows.append((p[0], '<tr><td>Supply %d</td><td>%s</td><td class="n">%d</td><td class="n">%d</td><td class="n">%d</td><td class="n">%d</td></tr>' % (
+            p[0], where, TAP_OF4[p[0]] + 1, round(v), round(a), round(v + a + c))))
+    assert pmax <= PSU_LEAD * 1000, pmax
+    return ''.join(r for _, r in sorted(rows)), pmax
+
 def main():
     feeds, psus, pcut, pmax, totfeed, tot16 = tables()
+    psus4, pmax4 = table4()
     html = TEMPLATE
     for k, v in dict(TOP=sheet_top(), SIDE=sheet_side(), BLOCK=sheet_block(), BAR=sheet_bar(), BARROWS=bar_rows(), SLEEVE=sheet_sleeve(), FEEDS=feeds, PSUS=psus,
+                     TOP4=sheet_top(PSUS4, TAP_OF4), PSUS4=psus4, PMAX4='%d' % round(pmax4), SPARE4='%d' % round(PSU_LEAD * 1000 - pmax4),
                      PCUT='%.2f' % pcut, PMAX='%d' % round(pmax), FTOT='%.1f' % totfeed, TOT16='%.1f' % tot16,
                      HALF16='%.1f' % (math.ceil(tot16 / 2 * 1.1 * 2) / 2)).items():
         html = html.replace('@@' + k + '@@', v)
@@ -447,7 +472,7 @@ def main():
     html.encode('ascii')
     with open(os.path.join(HERE, 'busbar-cabling.html'), 'w') as fh:
         fh.write(html)
-    print('feeds %.1f m, supply tails 12 x %.2f m, 16 mm2 total %.1f m' % (totfeed, pcut, tot16))
+    print('feeds %.1f m, supply tails 12 x %.2f m, 16 mm2 total %.1f m; demo pod longest tail %d mm' % (totfeed, pcut, tot16, round(pmax4)))
 
 TEMPLATE = r'''<!DOCTYPE html>
 <html lang="en">
@@ -522,7 +547,7 @@ svg text{font-family:var(--head)}
 <body>
 <main>
 <header>
- <p class="kicker">Proposal, 5 Dec 2026 - 48-node pod, 6 blocks, 6 supplies</p>
+ <p class="kicker">Proposal, 5 Dec 2026 - 48-node pod, 6 blocks, 6 supplies (4 in a demo pod)</p>
  <h1>Pod 48 V busbar and cabling</h1>
  <p class="lede">Where the two copper bars go, how every block and supply reaches them, and what to cut. Drawn for the pod as laid out today: blocks across the halves in two rows and two layers, supplies in the strip at the back.</p>
  <div class="answer">
@@ -595,6 +620,24 @@ svg text{font-family:var(--head)}
   <tr><td>Tapped M6 holes per copper bar, 20 mm apart, first at 20 mm from the front end</td><td class="n">14</td></tr>
  </tbody></table></div>
  <p class="sub">At 44 A a block's longest feed (0.85 m out and back) drops 82 mV and loses about 3.6 W. A 0.50 m supply tail at 62.5 A drops 68 mV if the cable is 16 mm2. The bars themselves see 150 A in 225 mm2, well under 1 A per mm2, so they stay cool above the liquid.</p>
+</section>
+
+<section>
+ <h2>Demo pod - four supplies</h2>
+ <p>A demo pod has 48 nodes of 120 W at most, about 6.3 kW at 48 V with the losses, and four supplies. Three of them carry that load, so one is spare. The supplies go in the two stacks at the front of the strip; the two places at the back stay free. Bars, block feeds, block bars and the tap pattern are as above.</p>
+ <figure>
+  <div class="draw">@@TOP4@@</div>
+  <figcaption>The four supply tails take taps 7, 9, 11 and 13, one tap between each. The 18 mm washers under the M8 rings then have 40 mm between centres and do not meet. The spare block slot takes taps 8 and 10 between them (its feed lugs are narrow), taps 12 and 14 stay empty.</figcaption>
+ </figure>
+ <div class="tw"><table><thead><tr><th>Supply tail</th><th>Where</th><th class="n">Tap</th><th class="n">Rise</th><th class="n">Along</th><th class="n">Path</th></tr></thead><tbody>@@PSUS4@@</tbody></table></div>
+ <p><b>Eight 0.50 m battery cables</b>, uncut. The longest path with its 60 mm of slack is @@PMAX4@@ mm (supply 1, on tap 9), which leaves @@SPARE4@@ mm, about what the six-supply layout has: lay that cable in place before drilling the taps.</p>
+ <div class="tw"><table><thead><tr><th>What changes for a demo pod</th><th class="n">Amount</th></tr></thead><tbody>
+  <tr><td>Battery cables 0.50 m</td><td class="n">8</td></tr>
+  <tr><td>Wide M6 washers (18 mm) with spring washers, at the bar and at the supply studs</td><td class="n">16</td></tr>
+  <tr><td>Current in the copper bars, all nodes at 120 W</td><td class="n">about 130 A</td></tr>
+  <tr><td>Current per supply, four sharing</td><td class="n">about 33 A</td></tr>
+  <tr><td>Current per block feed</td><td class="n">about 21 A</td></tr>
+ </tbody></table></div>
 </section>
 
 <section>
