@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pod Install Packing List</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* layout: one phone-width column of sections, sticky progress bar on top, rows are big tap targets */
+:root {
+  --bg: #eef1f3;
+  --panel: #ffffff;
+  --ink: #17212b;
+  --muted: #5d6b78;
+  --line: #d3dae0;
+  --accent: #0f6e84;
+  --accent-soft: #d9ecf0;
+  --hold: #9a5b00;
+  --hold-soft: #fbefd6;
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #11181e;
+    --panel: #1a232b;
+    --ink: #e6ecf0;
+    --muted: #94a3af;
+    --line: #2d3943;
+    --accent: #58bdd3;
+    --accent-soft: #1c3a43;
+    --hold: #e6b45a;
+    --hold-soft: #3a2e14;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11181e;
+  --panel: #1a232b;
+  --ink: #e6ecf0;
+  --muted: #94a3af;
+  --line: #2d3943;
+  --accent: #58bdd3;
+  --accent-soft: #1c3a43;
+  --hold: #e6b45a;
+  --hold-soft: #3a2e14;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px 48px; }
+header.top { padding: 22px 0 10px; }
+h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 34px;
+  line-height: 1.05;
+  margin: 0 0 6px;
+  text-wrap: balance;
+}
+.lede { color: var(--muted); margin: 0; max-width: 62ch; }
+.bar {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--bg);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+}
+.pods { display: flex; align-items: center; gap: 8px; }
+.pods span.lbl { color: var(--muted); font-size: 14px; }
+.pods output {
+  font-family: var(--display); font-size: 24px; font-weight: 600;
+  min-width: 1.4em; text-align: center; font-variant-numeric: tabular-nums;
+}
+button {
+  font: inherit; color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+button.step { width: 38px; padding: 7px 0; font-weight: 600; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, .item input:focus-visible + .box { outline: 3px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button.warn { border-color: var(--hold); color: var(--hold); }
+.total { flex: 1 1 160px; min-width: 140px; }
+.total .num { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+.meter i { display: block; height: 100%; width: 0; background: var(--accent); }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; }
+section { margin-top: 22px; }
+section h2 {
+  font-family: var(--display); font-weight: 600; font-size: 24px;
+  margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+section h2 small {
+  font-family: var(--body); font-size: 14px; font-weight: 500; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+section h2 small.done { color: var(--accent); }
+section p.sub { margin: 2px 0 8px; color: var(--muted); font-size: 14px; }
+ul.list {
+  list-style: none; margin: 8px 0 0; padding: 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+}
+ul.list li + li { border-top: 1px solid var(--line); }
+label.item {
+  display: grid; grid-template-columns: 26px 4.2em 1fr; gap: 10px;
+  align-items: start; padding: 11px 12px; cursor: pointer;
+}
+.item input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.item .box {
+  width: 24px; height: 24px; border: 2px solid var(--muted); border-radius: 6px;
+  display: grid; place-items: center; background: var(--panel);
+}
+.item .box svg { width: 16px; height: 16px; stroke: var(--panel); stroke-width: 3; fill: none; visibility: hidden; }
+.item input:checked + .box { background: var(--accent); border-color: var(--accent); }
+.item input:checked + .box svg { visibility: visible; }
+.item .qty {
+  font-family: var(--display); font-size: 21px; font-weight: 600; line-height: 24px;
+  text-align: right; font-variant-numeric: tabular-nums; color: var(--accent);
+}
+.item .txt { min-width: 0; overflow-wrap: anywhere; }
+.item .txt small { display: block; color: var(--muted); font-size: 14px; margin-top: 1px; }
+.item .tag {
+  display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: .03em;
+  color: var(--hold); background: var(--hold-soft); border-radius: 4px; padding: 1px 6px; margin-left: 6px;
+  vertical-align: 1px;
+}
+.item.on .txt, .item.on .qty { color: var(--muted); }
+.item.on .txt b { text-decoration: line-through; }
+.item .txt b { font-weight: 500; }
+body.hide-done li.on-li { display: none; }
+.empty { display: none; padding: 11px 12px; color: var(--muted); font-size: 14px; }
+body.hide-done ul.all-done .empty { display: block; }
+.open {
+  margin-top: 8px; background: var(--hold-soft); border-left: 4px solid var(--hold);
+  border-radius: 6px; padding: 10px 14px;
+}
+.open ul { margin: 0; padding-left: 18px; }
+.open li { margin: 5px 0; }
+footer { margin-top: 26px; color: var(--muted); font-size: 14px; max-width: 62ch; }
+@media (max-width: 420px) {
+  label.item { grid-template-columns: 26px 3.4em 1fr; gap: 8px; }
+  h1 { font-size: 29px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Pod install packing list</h1>
+    <p class="lede">What to bring to install a demo pod: 6 blocks, 48 nodes of 120 W, 4 power supplies. Quantities follow the number of pods; tools and flashing gear are counted once.</p>
+  </header>
+
+  <div class="bar">
+    <div class="pods">
+      <span class="lbl" id="podsLbl">Pods</span>
+      <button class="step" id="podsDown" type="button" aria-label="One pod fewer">&minus;</button>
+      <output id="podsOut" aria-labelledby="podsLbl">1</output>
+      <button class="step" id="podsUp" type="button" aria-label="One pod more">+</button>
+    </div>
+    <div class="total">
+      <div class="num" id="totalNum">0 of 0 packed</div>
+      <div class="meter"><i id="totalBar"></i></div>
+    </div>
+    <div class="tools">
+      <button id="hideBtn" type="button" aria-pressed="false">Hide packed</button>
+      <button id="resetBtn" type="button">Untick all</button>
+    </div>
+  </div>
+
+  <main id="main"></main>
+
+  <section>
+    <h2>Not packable yet</h2>
+    <p class="sub">Open points that decide a part. Clear them before the trip.</p>
+    <div class="open">
+      <ul>
+        <li>Male IDC plugs for the core end of the two core ribbons: no part found.</li>
+        <li>19 V barrel plug: the node's jack is not measured, and the best plugs found are rated 5 A against the node's 6.3 A.</li>
+        <li>Front-panel pinout on the motherboard is not confirmed.</li>
+        <li>How the copper bar sleeve is fixed to the tank: no centre bar seen in the pod.</li>
+        <li>18 mm washers overlap at the 20 mm tap pitch on the copper bars when neighbouring lugs sit on the same face.</li>
+        <li>Sleeve lid snap fit and unit clips are untested: make one first.</li>
+        <li>Screw length for the M4 holes in the block bars, and the number of controllers per pod, are not fixed.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>Ticks and the pod count are kept in this browser only. They do not follow you to another phone or laptop.</footer>
+</div>
+
+<script>
+// q: quantity per pod (number) or null; once: not multiplied by the pod count
+var DATA = [
+  { id: "power", title: "Tank power, 48 V", sub: "Per pod: about 130 A on the copper bars, 33 A per supply, 21 A per block feed.", items: [
+    { id: "psu", q: 4, t: "CB3000 supply", n: "with its mains lead" },
+    { id: "cu", q: 2, t: "Copper bar 15 x 15 x 300", n: "14 M6 taps, 20 mm pitch" },
+    { id: "slv-h", q: 4, t: "Printed sleeve half", n: "2 per bar, mirrored pair" },
+    { id: "slv-l", q: 4, t: "Printed sleeve lid" },
+    { id: "slv-s", q: null, t: "M4 nylon countersunk screws for the sleeve" },
+    { id: "slv-fix", q: null, t: "Fixing of the sleeve to the tank", hold: true },
+    { id: "batt", q: 8, t: "Battery cable 0.50 m, M8 rings", n: "supply to copper bar, 2 per supply" },
+    { id: "feed", q: 12, t: "Block feed 16 mm2", n: "0.50 to 0.85 m, lug M6 at the copper and M4 at the block bar; 8.0 m per pod if cut on site" },
+    { id: "m6", q: 20, t: "M6 bolt for the copper bar taps", n: "12 block feeds + 8 supply cables, plus spares" },
+    { id: "m6w", q: 28, t: "M6 washer 18 mm (DIN 9021)", n: "under every M8 ring: 20 at the bars, 8 at the supply studs" },
+    { id: "albar", q: 12, t: "Aluminium block bar 10 x 10 x 352", n: "nine M4 holes tapped, 2 per block" },
+    { id: "m4", q: 72, t: "M4 screw and washer for the block bars", n: "6 in use per bar; bring 100 per pod", hold: true }
+  ]},
+  { id: "frames", title: "Frames and boards", sub: "Per pod: 6 blocks of 8 nodes.", items: [
+    { id: "nodes", q: 48, t: "Node (Strix Halo board with cooler)", n: "if not already on site" },
+    { id: "f-infra", q: 6, t: "Infra frame" },
+    { id: "f-node", q: 48, t: "Node frame" },
+    { id: "f-end", q: 6, t: "End frame" },
+    { id: "f-carrier", q: null, t: "Plane carrier halves and unit clips", n: "for 6 planes per pod" },
+    { id: "core", q: 6, t: "Core board", n: "flashed with plane-fd" },
+    { id: "unit", q: 24, t: "Unit board" },
+    { id: "pm", q: 48, t: "Port module PM-19V-250W-B" },
+    { id: "m2", q: 192, t: "M2 x 5 screw and split washer", n: "4 per port module, 0.15 Nm max" },
+    { id: "corescrew", q: 24, t: "3 x 10 self-tapping screw for the cores" },
+    { id: "jp", q: 12, t: "Jumper cap 2.54 mm", n: "JP301 on the last unit of each row" },
+    { id: "sw", q: 6, t: "Block switch, 8 ports with SFP+" },
+    { id: "cui", q: 6, t: "CUI DQD50-48-S12-T converter", n: "12 V for the switch" }
+  ]},
+  { id: "cables", title: "Cables in the blocks", sub: "No PVC in the fluid. Meter every home-made cable before it is plugged in.", items: [
+    { id: "c-unit", q: 24, t: "Unit lead with XT60H-F", n: "to the block bars, M4 ring lugs" },
+    { id: "c-core", q: 6, t: "Core lead with XT30U-F, 0.75 mm2" },
+    { id: "c-sw", q: 6, t: "Switch supply lead 0.75 mm2 and 12 V barrel lead" },
+    { id: "c-chain", q: 6, t: "W_CHAIN ribbon, 14-way, 0.15 m", hold: true },
+    { id: "c-corelink", q: 6, t: "W_CORELINK ribbon, 6-way, 0.15 m", hold: true },
+    { id: "c-19v", q: 48, t: "Node 19 V lead, 14 AWG pair", n: "barrel plug at the node end", hold: true },
+    { id: "c-fp", q: 48, t: "Front-panel cable, 0.6 m", n: "not needed for nodes set to front_panel: false", hold: true },
+    { id: "c-cat6", q: 48, t: "Cat6 patch, non-PVC" },
+    { id: "c-dac", q: 6, t: "SFP+ DAC 10G uplink" }
+  ]},
+  { id: "ctrl", title: "Controller and network", items: [
+    { id: "ctl", q: null, t: "Controller with J15 soldered on", n: "M3 screws and spacers" },
+    { id: "wlink", q: null, t: "W_LINK ribbon, 6-way, 0.35 m", n: "one per controller" },
+    { id: "cat5", q: null, t: "Cat5e solid, non-PVC, 3 m", n: "controller to a management switch port" },
+    { id: "probe", q: null, t: "DS18B20 probes on PTFE cable" },
+    { id: "ip", q: null, t: "Reserved IP addresses or a DHCP plan", once: true },
+    { id: "ca", q: null, t: "Broker CA in PEM form", n: "only if MQTT is used", once: true }
+  ]},
+  { id: "flash", title: "Flashing and records", sub: "Counted once, whatever the number of pods.", items: [
+    { id: "laptop", q: null, t: "Laptop with espflash and a USB-C cable", once: true },
+    { id: "img-c", q: null, t: "Controller image, link-canfd build", once: true },
+    { id: "stlink", q: null, t: "ST-LINK, Adafruit 2743 breakout, 10-pin 1.27 mm ribbon", once: true },
+    { id: "img-p", q: null, t: "plane-fd image built after 2026-11-29", once: true },
+    { id: "addr", q: null, t: "Address plan for the planes", n: "0x30 to 0x37 per link", once: true },
+    { id: "sheet", q: null, t: "Sheet for MAC address and recovery token per controller", once: true },
+    { id: "pw", q: null, t: "The admin password you will set", once: true }
+  ]},
+  { id: "tools", title: "Tools", sub: "Counted once.", items: [
+    { id: "dmm", q: null, t: "Multimeter and DC clamp meter", once: true },
+    { id: "torque", q: null, t: "Torque driver for 0.15 Nm and 0.4 Nm", n: "M2 module screws, CUI terminals", once: true },
+    { id: "hex", q: null, t: "1.5 mm hex key; keys and spanners for M4 and M6", once: true },
+    { id: "taps", q: null, t: "M4 and M6 taps to chase threads", once: true },
+    { id: "lugcrimp", q: null, t: "Lug crimper for 16 mm2", once: true },
+    { id: "pa09", q: null, t: "Engineer PA-09 crimper and IDC press plier", once: true },
+    { id: "knife", q: null, t: "Knife or file", n: "feed lug cutout in the printed infra frames", once: true },
+    { id: "heat", q: null, t: "Heat gun and shrink without adhesive liner", once: true },
+    { id: "ties", q: null, t: "PA66 ties and tie-on markers", n: "no sticky labels in the fluid", once: true },
+    { id: "cut", q: null, t: "Side cutters and strippers", once: true },
+    { id: "spares", q: null, t: "Spare lugs, XT60 and XT30 plugs, ribbon and sockets", once: true }
+  ]},
+  { id: "fluid", title: "Fluid and site", items: [
+    { id: "pao", q: null, t: "PAO fluid for the tank" },
+    { id: "pump", q: null, t: "Funnel or pump, drip tray", once: true },
+    { id: "ppe", q: null, t: "Gloves and absorbent pads", once: true },
+    { id: "sp-print", q: null, t: "Spare printed parts", n: "one of each frame and a sleeve set", once: true }
+  ]}
+];
+
+var KEY = "pod-install-packing-v1";
+var state = { pods: 1, hide: false, done: {} };
+try {
+  var raw = localStorage.getItem(KEY);
+  if (raw) {
+    var s = JSON.parse(raw);
+    if (s && typeof s === "object") {
+      state.pods = Math.min(9, Math.max(1, parseInt(s.pods, 10) || 1));
+      state.hide = !!s.hide;
+      state.done = s.done && typeof s.done === "object" ? s.done : {};
+    }
+  }
+} catch (e) {}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+var main = document.getElementById("main");
+var CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>';
+
+DATA.forEach(function (sec) {
+  var s = el("section");
+  var h = el("h2", null, sec.title);
+  var cnt = el("small");
+  cnt.id = "cnt-" + sec.id;
+  h.appendChild(cnt);
+  s.appendChild(h);
+  if (sec.sub) s.appendChild(el("p", "sub", sec.sub));
+  var ul = el("ul", "list");
+  ul.id = "ul-" + sec.id;
+  sec.items.forEach(function (it) {
+    var key = sec.id + "." + it.id;
+    var li = el("li");
+    var lab = el("label", "item");
+    var cb = el("input");
+    cb.type = "checkbox";
+    cb.id = "cb-" + sec.id + "-" + it.id;
+    cb.checked = !!state.done[key];
+    var box = el("span", "box");
+    box.innerHTML = CHECK;
+    var qty = el("span", "qty");
+    qty.dataset.q = it.q == null ? "" : String(it.q);
+    var txt = el("span", "txt");
+    txt.appendChild(el("b", null, it.t));
+    if (it.hold) txt.appendChild(el("span", "tag", "OPEN"));
+    if (it.n) txt.appendChild(el("small", null, it.n));
+    lab.appendChild(cb); lab.appendChild(box); lab.appendChild(qty); lab.appendChild(txt);
+    li.appendChild(lab);
+    ul.appendChild(li);
+    cb.addEventListener("change", function () {
+      if (cb.checked) state.done[key] = 1; else delete state.done[key];
+      save(); render();
+    });
+  });
+  ul.appendChild(el("li", "empty", "All packed."));
+  s.appendChild(ul);
+  main.appendChild(s);
+});
+
+var resetArmed = false, resetTimer = null;
+function render() {
+  document.getElementById("podsOut").textContent = state.pods;
+  document.body.classList.toggle("hide-done", state.hide);
+  document.getElementById("hideBtn").setAttribute("aria-pressed", state.hide ? "true" : "false");
+  var tot = 0, got = 0;
+  DATA.forEach(function (sec) {
+    var ul = document.getElementById("ul-" + sec.id);
+    var boxes = ul.querySelectorAll("input");
+    var n = 0;
+    boxes.forEach(function (cb) {
+      var lab = cb.parentNode;
+      lab.classList.toggle("on", cb.checked);
+      lab.parentNode.classList.toggle("on-li", cb.checked);
+      if (cb.checked) n++;
+      var q = lab.querySelector(".qty");
+      q.textContent = q.dataset.q === "" ? "" : String(Number(q.dataset.q) * state.pods);
+    });
+    tot += boxes.length; got += n;
+    var c = document.getElementById("cnt-" + sec.id);
+    c.textContent = n + " / " + boxes.length;
+    c.classList.toggle("done", n === boxes.length);
+    ul.classList.toggle("all-done", n === boxes.length);
+  });
+  document.getElementById("totalNum").textContent = got + " of " + tot + " packed";
+  document.getElementById("totalBar").style.width = (tot ? 100 * got / tot : 0) + "%";
+}
+
+document.getElementById("podsUp").addEventListener("click", function () {
+  if (state.pods < 9) { state.pods++; save(); render(); }
+});
+document.getElementById("podsDown").addEventListener("click", function () {
+  if (state.pods > 1) { state.pods--; save(); render(); }
+});
+document.getElementById("hideBtn").addEventListener("click", function () {
+  state.hide = !state.hide; save(); render();
+});
+var resetBtn = document.getElementById("resetBtn");
+function disarm() { resetArmed = false; resetBtn.textContent = "Untick all"; resetBtn.classList.remove("warn"); }
+resetBtn.addEventListener("click", function () {
+  if (!resetArmed) {
+    resetArmed = true;
+    resetBtn.textContent = "Tap again to untick all";
+    resetBtn.classList.add("warn");
+    resetTimer = setTimeout(disarm, 4000);
+    return;
+  }
+  clearTimeout(resetTimer);
+  disarm();
+  state.done = {};
+  document.querySelectorAll("#main input").forEach(function (cb) { cb.checked = false; });
+  save(); render();
+});
+render();
+</script>
+</body>
+</html>
