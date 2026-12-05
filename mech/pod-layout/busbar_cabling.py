@@ -122,13 +122,19 @@ def sheet_top():
             o.append(line('thin', [(fx, b['fy'][0]), (fx, b['fy'][1])]))
         o.append(rect('plane', x0, b['py'][0], x1, b['py'][1]))
         # block bar pair (one over the other) with its stub into the lane
-        bx0, bx1 = (x0, LANE[0] + STUB) if left else (LANE[1] - STUB, x1)
+        short = SLOT + STUB - 352.0                 # the 352 mm bar stops this far from the block's outer end
+        bx0, bx1 = (x0 + short, LANE[0] + STUB) if left else (LANE[1] - STUB, x1 - short)
         o.append(line('albar', [(bx0, b['by']), (bx1, b['by'])]))
         # unit plugs and their leads to the bars
         ymid = (b['py'][0] + b['py'][1]) / 2
         for d in XT60_ALONG:
             ux = (L_INFRA[1] - d) if left else (R_INFRA[0] + d)
-            o.append(line('lead', [(ux, ymid), (ux, b['by'])]))
+            if d > 334.0:                            # unit 4: the 352 mm bar ends before its plug, back to window 7
+                wx = (L_INFRA[1] - 312.4) if left else (R_INFRA[0] + 312.4)
+                ym = (ymid + b['by']) / 2
+                o.append(line('lead', [(ux, ymid), (ux, ym), (wx, ym), (wx, b['by'])]))
+            else:
+                o.append(line('lead', [(ux, ymid), (ux, b['by'])]))
             o.append(rect('xt', ux - 8, ymid - 5, ux + 8, ymid + 5))
         cx = (x0 + x1) / 2
         o.append(text(cx, (b['fy'][0] + b['fy'][1]) / 2 + 22, b['name'] + ', 2 layers', 't big', 'middle'))
@@ -321,17 +327,20 @@ def sheet_block():
 RAIL = 12.0                                          # a node frame's rail, the first 12 mm of its pitch (assumed)
 WIN = [INFRA + k * PITCH + RAIL + (PITCH - RAIL) / 2 for k in range(NB)]   # window centres, 62.8 .. 354
 H_FEED, H_INFRA = -STUB / 2, 24.0                    # from the infra frame's outer face
+BLOCK_BAR = 352.0                                    # the aluminium bars in hand
+BAR_END = BLOCK_BAR - STUB                           # 334: the bar stops in frame 8, short of window 8
+UNIT_WIN = {1: 0, 3: 1, 5: 2, 6: 3}                  # window index -> unit; unit 4 goes back to window 7
 
 def sheet_bar():
     X = lambda mm: 70 + (mm + STUB) * 2.0
-    o = ['<svg viewBox="0 0 950 250" role="img" aria-label="A block bar seen from above with its ten holes: the feed hole in the stub, one hole in the infra frame and one in each of the eight frame windows, 41.6 mm apart">']
+    o = ['<svg viewBox="0 0 950 250" role="img" aria-label="A block bar seen from above with its ten holes: the feed hole in the stub, one hole in the infra frame and one in each of the first seven frame windows, 41.6 mm apart; the 352 mm bar stops short of the eighth">']
     o.append(rect('infra', X(0), 70, X(INFRA), 150))
     for k in range(NB):
         f0 = INFRA + k * PITCH
         o.append(rect('thin', X(f0), 70, X(f0 + PITCH), 150))
         o.append(rect('frm', X(f0), 70, X(f0 + RAIL), 150))
     o.append(rect('thin', X(SLOT - ENDF), 70, X(SLOT), 150))
-    o.append(rect('albox', X(-STUB), 100, X(SLOT), 120))
+    o.append(rect('albox', X(-STUB), 100, X(BAR_END), 120))
     o.append(line('tapm', [(X(H_FEED) - 4.3, 100), (X(H_FEED) - 4.3, 120)]))
     o.append(line('tapm', [(X(H_FEED) + 4.3, 100), (X(H_FEED) + 4.3, 120)]))
     o.append(text(X(H_FEED), 166, f(H_FEED), 't', 'middle'))
@@ -340,20 +349,24 @@ def sheet_bar():
     o.append(text(X(H_INFRA), 166, f(H_INFRA), 't', 'middle'))
     o.append(text(X(H_INFRA), 60, 'core, switch', 't', 'middle'))
     for k, w in enumerate(WIN):
+        if w > BAR_END:
+            o.append(text(X(w), 166, 'no bar', 't soft', 'middle'))
+            continue
         o.append(dot('tap', X(w), 110, 4.3))
         o.append(text(X(w), 166, f(w), 't', 'middle'))
-        if k % 2:
-            ux = XT60_ALONG[k // 2]
-            o.append(rect('xt', X(ux) - 8, 30, X(ux) + 8, 40))
-            o.append(text(X(w), 60, 'unit %d' % (k // 2 + 1), 't', 'middle'))
+        if k in UNIT_WIN:
+            o.append(text(X(w), 60, 'unit %d' % (UNIT_WIN[k] + 1), 't', 'middle'))
         else:
             o.append(text(X(w), 60, 'spare', 't soft', 'middle'))
+    for ux in XT60_ALONG:
+        o.append(rect('xt', X(ux) - 8, 30, X(ux) + 8, 40))
+    o.append(line('lead', [(X(XT60_ALONG[3]), 40), (X(XT60_ALONG[3]), 84), (X(WIN[6]) + 6, 84), (X(WIN[6]) + 6, 104)]))
     o.append(line('dim', [(X(0), 150), (X(0), 200)]))
     o.append(text(X(0) + 6, 198, '0 = outer face of the infra frame; mm along the bar', 't soft'))
-    o.append(line('dim', [(X(-STUB), 222), (X(SLOT), 222)]))
-    for xx in (-STUB, SLOT):
+    o.append(line('dim', [(X(-STUB), 222), (X(BAR_END), 222)]))
+    for xx in (-STUB, BAR_END):
         o.append(line('dim', [(X(xx), 216), (X(xx), 228)]))
-    o.append(text(X(SLOT / 2), 242, 'bar %s long: %s stub + %s block' % (f(STUB + SLOT), f(STUB), f(SLOT)), 't', 'middle'))
+    o.append(text(X(BAR_END / 2), 242, 'bar %s long: %s stub + %s in the block' % (f(BLOCK_BAR), f(STUB), f(BAR_END)), 't', 'middle'))
     o.append('</svg>')
     return ''.join(o)
 
@@ -361,7 +374,10 @@ def bar_rows():
     r = ['<tr><td>Feed</td><td class="n">%s</td><td>4.3 mm cross hole (horizontal), bolted through with a nut</td><td>16 mm2 feed to the copper bar</td></tr>' % f(H_FEED),
          '<tr><td>Infra</td><td class="n">%s</td><td>M4, tapped through, vertical</td><td>core lead and switch-supply lead, both rings on one screw</td></tr>' % f(H_INFRA)]
     for k, w in enumerate(WIN):
-        use = 'unit %d (its plug is at %s)' % (k // 2 + 1, f(XT60_ALONG[k // 2])) if k % 2 else 'spare'
+        if w > BAR_END:
+            r.append('<tr><td>Window %d</td><td class="n">%s</td><td>no hole: the bar ends at %s</td><td>-</td></tr>' % (k + 1, f(w), f(BAR_END)))
+            continue
+        use = 'unit %d (its plug is at %s)' % (UNIT_WIN[k] + 1, f(XT60_ALONG[UNIT_WIN[k]])) if k in UNIT_WIN else 'spare'
         r.append('<tr><td>Window %d</td><td class="n">%s</td><td>M4, tapped through, vertical</td><td>%s</td></tr>' % (k + 1, f(w), use))
     return ''.join(r)
 
@@ -565,16 +581,17 @@ svg text{font-family:var(--head)}
   <figcaption>Cut between two frames, tank way up, to scale. Between the rails the printed sleeve leaves the minus bar open upwards and the plus bar open downwards, 29.6 mm long in every frame pitch. All four unit plugs sit over such an opening (106, 189, 271 and 354 mm from the infra frame's outer face), so each unit's lead drops straight in; units 2 and 4 pass through the opening in the carrier strut.</figcaption>
  </figure>
  <div class="tw"><table><thead><tr><th>In each block</th><th class="n">Qty</th><th>Wire</th><th class="n">Cut</th><th>Ends</th></tr></thead><tbody>
-  <tr><td>Unit minus lead</td><td class="n">4</td><td>4 mm2 black</td><td class="n">0.12 m</td><td>XT60H-F cup, ring lug M4</td></tr>
-  <tr><td>Unit plus lead</td><td class="n">4</td><td>4 mm2 red</td><td class="n">0.18 m</td><td>XT60H-F cup, ring lug M4</td></tr>
+  <tr><td>Unit minus lead, units 1 to 3</td><td class="n">3</td><td>4 mm2 black</td><td class="n">0.12 m</td><td>XT60H-F cup, ring lug M4</td></tr>
+  <tr><td>Unit plus lead, units 1 to 3</td><td class="n">3</td><td>4 mm2 red</td><td class="n">0.18 m</td><td>XT60H-F cup, ring lug M4</td></tr>
+  <tr><td>Unit 4 leads, back to window 7</td><td class="n">1 pair</td><td>4 mm2</td><td class="n">0.16 m black, 0.22 m red</td><td>XT60H-F cup, ring lug M4</td></tr>
   <tr><td>Core lead, bars in the infra frame to core J1</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.20 m</td><td>ring lug M4, XT30U-F</td></tr>
   <tr><td>Switch supply lead, bars to the converter on the carrier</td><td class="n">1 pair</td><td>0.75 mm2</td><td class="n">about 0.15 m</td><td>ring lug M4, bare ends</td></tr>
  </tbody></table></div>
  <p class="sub">The unit lengths follow from the model (67 and 135 mm of path plus 40 mm). The core and switch-supply lengths are estimates: measure them on the first block.</p>
- <p><b>Holes in a block bar.</b> One hole per frame window, so 41.6 mm apart, plus one in the infra frame and the feed hole in the stub. All twelve bars are drilled the same, plus and minus, left and right blocks; the four windows without a unit are spares.</p>
+ <p><b>Holes in a block bar.</b> The bars are 352 mm long. With the 18 mm stub kept in the lane for the feed, a bar ends 334 mm into the block, inside the last frame, so it has a hole in windows 1 to 7 and none in window 8. Holes are 41.6 mm apart, plus one in the infra frame and the feed hole in the stub. All twelve bars are drilled the same, plus and minus, left and right blocks; three windows are spares.</p>
  <figure>
   <div class="draw">@@BAR@@</div>
-  <figcaption>A block bar from above, infra frame on the left. Shaded bands are the frames' rails, the bar is open between them. The unit plugs (small boxes) sit within 2.1 mm of the centres of windows 2, 4, 6 and 8.</figcaption>
+  <figcaption>A block bar from above, infra frame on the left. Shaded bands are the frames' rails, the bar is open between them. The unit plugs (small boxes) sit within 2.1 mm of the centres of windows 2, 4, 6 and 8. Unit 4's plug is past the end of the bar, so its leads run 42 mm back to window 7.</figcaption>
  </figure>
  <div class="tw"><table><thead><tr><th>Hole</th><th class="n">From the infra frame's outer face</th><th>Drill</th><th>For</th></tr></thead><tbody>@@BARROWS@@</tbody></table></div>
  <p class="sub">The minus bar takes its screws from above and the plus bar from below, so a through thread serves both. The window centres assume each node frame's rail takes the first 12 mm of its pitch: drill one bar and try it in a printed block before the other eleven.</p>
