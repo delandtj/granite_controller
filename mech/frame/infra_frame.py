@@ -61,10 +61,8 @@ CORE_CLIPS = (12.0, 48.0)     # start of each clip along board x, on both edges:
                               # (x 4 and 64) and of the XT30 plug (x 31.3..45.7, bottom edge)
 CLIP_SLOT = 1.5               # relief in the underside of the shelf behind the top clips, so they can bend
 
-# tails (dovetail tenons) on the legs: clearance per side in the node frame's grooves. The node
-# frame's grooves give dt_clr (0.15), which slid in PLA but not in PETG; the rest is taken off
-# the tails here, so this frame also fits node frames that are already printed.
-TAIL_CLR = 0.30
+# The tails (dovetail tenons) on the legs come from Frame.FCStd, thinned there for PETG
+# (Params tail_clr, tools/tail_clr.py): 0.30 per side in a node frame's groove.
 
 # cooler of the first node frame, in FRAME axes: centre of the chip, half width of the pocket
 # (cooler base 90 x 90 plus 1 mm around), and how deep it reaches into the infra frame's front
@@ -110,10 +108,6 @@ def build():
     src = App.openDocument(HERE + "Frame.FCStd")
     sh = src.getObject("Params")
     sh.set("B18", str(DEPTH))                      # pitch
-    thin = TAIL_CLR - float(sh.get("dt_clr"))      # taken off each flank and off the tip of the tails
-    for alias in ("dt_neck", "dt_wide", "dt_depth"):
-        cell = sh.getCellFromAlias(alias)
-        sh.set(cell, str(float(sh.get(alias)) - (thin if alias == "dt_depth" else 2 * thin)))
     for n in ("Standoffs", "PilotHoles"):
         src.getObject(n).Suppressed = True
     src.recompute()

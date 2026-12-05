@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19, updated 2026-12-04. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-05. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -30,8 +30,8 @@ z = frame height axis.
 
 | Part | Generator | Print file | State |
 |---|---|---|---|
-| Node frame | `Frame.FCStd` (parametric, sheet `Params`) + `tools/export.py` | `frame.3mf` | 216 x 210, pitch 41.6 |
-| Infra frame | `infra_frame.py` | `infra_frame.3mf` | 36 deep, switch on a ledge + plane core below (on 2.9 mm pin standoffs + clips, no screws); tails 0.30 clear per side |
+| Node frame | `Frame.FCStd` (parametric, sheet `Params`) + `tools/export.py` | `frame.3mf` | 216 x 210, pitch 41.6; tails 0.30 clear per side in the grooves (tail_clr) |
+| Infra frame | `infra_frame.py` | `infra_frame.3mf` | 36 deep, switch on a ledge + plane core below (on 2.9 mm pin standoffs + clips, no screws); tails as on the node frame |
 | End frame | `end_frame.py` | `end_frame.3mf` | 9 mm flat frame, closes the block |
 | Plane carrier | `plane_carrier.py` | `plane_carrier_half.3mf` (print twice) | screwed to the frame legs (3 mm self-tapping); unit boards on 2.9 mm pin standoffs + 30 degree clips, no screws |
 
@@ -87,12 +87,16 @@ Key numbers:
 ## Infra frame changes after the first PETG prints (2026-12-04)
 
 - Tails: the print contact reports that the tails on the legs do not slide into the grooves
-  in PETG (fine in PLA). The clearance sits in the node frame's grooves (Params dt_clr 0.15
-  per side). `infra_frame.py` now thins its own tails to TAIL_CLR 0.30 per side (flanks and
-  tip), so it also fits node frames that are already printed. 0.30 is a usual PETG sliding
-  fit, not measured on a print. NOT changed: node frame to node frame and node frame to end
-  frame still have 0.15 (dt_clr in Frame.FCStd widens the grooves of node and end frames;
-  changing it needs export.py, infra_frame.py and end_frame.py rerun, and reprints).
+  in PETG (fine in PLA). The grooves are the tail profile plus dt_clr (0.15 per side) and
+  are NOT changed. Since 2026-12-05 the tails themselves are thinner, in Frame.FCStd: Params
+  tail_clr 0.15 is taken off each flank (same flank angle) and off the tip, by
+  `tools/tail_clr.py`. A tail now has 0.30 per side and at the tip in any groove, old or
+  new. Node frame and infra frame regenerated (the infra frame inherits its tails; its own
+  thinning from 2026-12-04 is gone). The end frame has grooves only: its geometry and print
+  file are unchanged, and it gets 0.30 with the new node frames. A node frame printed
+  before this still has 0.15 in any groove (end frame included); only widening grooves
+  (dt_clr) would help those, at the cost of 0.45 with the new tails. 0.30 is a usual PETG
+  sliding fit, not measured on a print. Backup: `Frame.pre-tail-clr.FCStd`.
 - Core mount: was four screw standoffs, forgotten when the carrier went to pins and clips.
   Now the same as on the carrier: 9 mm standoffs with a 2.9 mm pin (core holes are 3.2 mm,
   4 mm in from the corners, checked in the board file), two clips on the top edge and two on
