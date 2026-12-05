@@ -9,7 +9,9 @@
 #   busbar_sleeve_lid snaps over either half (print 2 per bar)
 #
 # A half is a channel with one closed end. The bar lies on the floor; the walls
-# stand RISE above the bar so lug and screw head stay below their tops. The wall
+# stand RISE above the bar so lug and screw head stay below their tops. Above
+# the bar the channel is LUG_W wide: the supply leads are battery cables with
+# M8 rings 16 mm wide (on M6 screws with a wide washer) and a 12 mm jacket. The wall
 # on the cable side is notched at every tap, the other wall is full and carries
 # a mounting flange with two 4.5 mm holes. One countersunk M4 hole in the floor,
 # 40 mm from the bar's end, takes a NYLON screw into a blind M4 hole in the
@@ -44,17 +46,19 @@ FLOOR = 4.0
 WALL_I = 2.4         # full wall
 WALL_O = 3.2         # notched wall
 END = 2.4            # closed end
-RISE = 14.0          # walls above the top of the bar: lug 2 + screw head 6 + air
-NOTCH = 12.0         # opening per tap, for the cable and the lug's barrel
+RISE = 16.0          # walls above the top of the bar: ring 3 + wide washer 2 + spring washer 2 + M6 head 4 + air
+NOTCH = 13.5         # opening per tap: the supply leads are 12 mm battery cables
+LUG_W = 17.0         # channel width above the bar: the battery cables' M8 rings are 16 wide
 JOINT = 0.1          # each half stops this far short of the middle of the bar
 FL_W, FL_HOLE = 12.0, 4.5                 # mounting flange and its holes
 FL_X = (25.0, 125.0)                      # hole positions from the bar's end
 SCREW_X, SCREW_D, CSK_D = 40.0, 4.3, 8.4  # M4 countersunk nylon screw into the bar
 
-CH_W = CU + 2 * CLR                       # 15.6
-W = WALL_I + CH_W + WALL_O                # 21.2
+CH_W = CU + 2 * CLR                       # 15.6, around the bar
+W = WALL_I + LUG_W + WALL_O               # 22.6
+YC = WALL_I + LUG_W / 2                   # centre line of the bar and its taps
 Z_BAR = FLOOR + CU                        # top of the bar, 19
-Z_TOP = Z_BAR + RISE                      # top of the walls, 33
+Z_TOP = Z_BAR + RISE                      # top of the walls, 35
 HALF = BAR_L / 2
 
 # ---- the lid and its snap --------------------------------------------------------
@@ -79,18 +83,19 @@ def half_a():
     x0, x1 = -(CLR + END), HALF - JOINT
     s = box(x0, x1, 0, W, 0, Z_TOP)
     s = s.fuse(box(x0, x1, -FL_W, 0, 0, FLOOR))
-    # the channel, open at the joint end
-    s = s.cut(box(-CLR, x1 + 1, WALL_I, WALL_I + CH_W, FLOOR, Z_TOP + 1))
+    # the channel, open at the joint end: snug around the bar, wider above it for the rings
+    s = s.cut(box(-CLR, x1 + 1, YC - CH_W / 2, YC + CH_W / 2, FLOOR, Z_TOP + 1))
+    s = s.cut(box(-CLR, x1 + 1, WALL_I, WALL_I + LUG_W, Z_BAR, Z_TOP + 1))
     # one notch per tap in the cable-side wall, from the top of the bar up
     for t in TAPS:
         if t < HALF:
-            s = s.cut(box(t - NOTCH / 2, t + NOTCH / 2, WALL_I + CH_W - 0.1, W + 1, Z_BAR, Z_TOP + 1))
+            s = s.cut(box(t - NOTCH / 2, t + NOTCH / 2, WALL_I + LUG_W - 0.1, W + 1, Z_BAR, Z_TOP + 1))
     # snap grooves along both outer faces
     zg = Z_TOP - RIDGE_Z
     s = s.cut(box(x0 - 1, x1 + 1, -1, GROOVE_D, zg - GROOVE_H / 2, zg + GROOVE_H / 2))
     s = s.cut(box(x0 - 1, x1 + 1, W - GROOVE_D, W + 1, zg - GROOVE_H / 2, zg + GROOVE_H / 2))
     # screw into the underside of the bar, head sunk into the floor
-    yc = WALL_I + CH_W / 2
+    yc = YC
     s = s.cut(vcyl(SCREW_D, SCREW_X, yc, -1, FLOOR + 1))
     s = s.cut(Part.makeCone(CSK_D / 2.0, SCREW_D / 2.0, (CSK_D - SCREW_D) / 2.0, App.Vector(SCREW_X, yc, 0)))
     # flange holes
@@ -122,8 +127,8 @@ def lid():
 
 
 def bar():
-    s = box(0, BAR_L, WALL_I + CLR, WALL_I + CLR + CU, FLOOR, Z_BAR)
-    yc = WALL_I + CH_W / 2
+    s = box(0, BAR_L, YC - CU / 2, YC + CU / 2, FLOOR, Z_BAR)
+    yc = YC
     for t in TAPS:
         s = s.cut(vcyl(5.0, t, yc, FLOOR - 1, Z_BAR + 1))
     return s
@@ -178,7 +183,7 @@ def main():
     doc.recompute()
     doc.saveAs(HERE + "BusbarSleeve.FCStd")
     Import.export([doc.getObject(n) for n in ("SleeveA", "SleeveB", "LidA", "LidB", "Bar")], HERE + "BusbarSleeve.step")
-    print("window per cable: %.0f wide, %.0f high; engagement of the snap %.1f mm" % (NOTCH, RISE - SKIRT, RIDGE - SK_CLR))
+    print("window per cable: %.1f wide, %.0f high; engagement of the snap %.1f mm" % (NOTCH, RISE - SKIRT, RIDGE - SK_CLR))
 
 
 main()

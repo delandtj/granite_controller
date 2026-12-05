@@ -320,9 +320,9 @@ def sheet_block():
 # ---- sheet 4: sleeve for one copper bar ------------------------------------------------------
 def sheet_sleeve():
     S = 9.0
-    o = ['<svg viewBox="0 0 760 420" role="img" aria-label="Cross-section of the printed sleeve: a channel around the 15 x 15 copper bar with walls 12 mm higher than the bar, a snap-on lid over the lugs, and a notch in the outer wall for each cable">']
+    o = ['<svg viewBox="0 0 760 420" role="img" aria-label="Cross-section of the printed sleeve: a channel around the 15 x 15 copper bar with walls 16 mm higher than the bar, a snap-on lid over the lugs, and a notch in the outer wall for each cable">']
     x0, yb = 150.0, 330.0      # outer left, bottom
-    W, FL, CL, WALL, RISE = 15.0, 3.0, 0.3, 2.7, 12.0
+    W, FL, CL, WALL, RISE = 15.0, 4.0, 0.3, 3.5, 16.0     # as mech/busbar/busbar_sleeve.py, walls averaged
     ow = W + 2 * CL + 2 * WALL
     oh = FL + W + RISE
     P = lambda x, y: (x0 + x * S, yb - y * S)
@@ -343,11 +343,11 @@ def sheet_sleeve():
     c = P(WALL + CL + W / 2, FL + W / 2)
     o.append(text(c[0], c[1] + 5, 'Cu 15 x 15', 't big', 'middle'))
     a = P(ow + 36, FL + W + 1)
-    o.append(text(a[0], a[1] + 4, '16 mm2, lug M6', 't'))
+    o.append(text(a[0], a[1] + 4, '16 mm2 lug, or the battery cable&#39;s M8 ring, on M6', 't'))
     a = P(ow + 36, oh + 1)
-    o.append(text(a[0], a[1] + 4, 'snap-on lid, one per 175 mm half', 't'))
+    o.append(text(a[0], a[1] + 4, 'snap-on lid, one per 150 mm half', 't'))
     a = P(ow + 36, FL + 5)
-    o.append(text(a[0], a[1] + 4, 'outer wall notched 12 wide at every tap', 't'))
+    o.append(text(a[0], a[1] + 4, 'outer wall notched 13.5 wide at every tap', 't'))
     a = P(-4, FL + W + 6)
     o.append(text(a[0], a[1] + 4, 'inner wall full height', 't', 'end'))
     a = P(-4, FL + W + 2)
@@ -359,8 +359,8 @@ def sheet_sleeve():
     a, b = P(-6.5, 0), P(-6.5, oh + 2)
     o.append(line('dim', [a, b]))
     o.append(text(a[0] - 8, (a[1] + b[1]) / 2 + 40, 'outside %s with the lid' % f(oh + 2), 't', 'middle', ' transform="rotate(-90 %s %s)"' % (f(a[0] - 8), f((a[1] + b[1]) / 2 + 40))))
-    o.append(text(x0 + 420, yb - 60, 'wall 2.7, floor 3, 0.3 clearance per side', 't soft'))
-    o.append(text(x0 + 420, yb - 40, 'walls stand 12 above the bar: lug 1.6 + screw head 6 + 4', 't soft'))
+    o.append(text(x0 + 420, yb - 60, 'floor 4, 0.3 around the bar, 17 wide above it for the rings', 't soft'))
+    o.append(text(x0 + 420, yb - 40, 'walls stand 16 above the bar: ring 3 + washers 4 + head 4 + air', 't soft'))
     o.append('</svg>')
     return ''.join(o)
 
@@ -536,6 +536,7 @@ svg text{font-family:var(--head)}
   <tr><td>Battery cables 0.50 m for the supply tails, in hand</td><td class="n">12</td></tr>
   <tr><td>16 mm2 to buy, with 10% spare</td><td class="n">@@TOT16@@ m, so @@HALF16@@ m red and @@HALF16@@ m black</td></tr>
   <tr><td>Lugs 16 mm2 / M6 for the 12 block taps (the battery cables bring their own)</td><td class="n">12</td></tr>
+  <tr><td>Wide M6 washers (18 mm) with spring washers, for the M8 rings at the bar and at the supply studs</td><td class="n">24</td></tr>
   <tr><td>Lugs 16 mm2 / M4 for the block bar ends, with M4 screw, nut and spring washer</td><td class="n">12</td></tr>
   <tr><td>Tapped M6 holes per copper bar, 20 mm apart, first at 20 mm from the front end</td><td class="n">14</td></tr>
  </tbody></table></div>
@@ -550,7 +551,7 @@ svg text{font-family:var(--head)}
  </figure>
  <ul>
   <li>Print each bar's sleeve in two halves of 150 mm with the joint between taps 7 and 8, so it fits a 256 mm bed.</li>
-  <li>Keep the wall towards the centre bar full height along the whole length; notch only the outer wall, 12 mm wide at each tap, for the cable.</li>
+  <li>Keep the wall towards the centre bar full height along the whole length; notch only the outer wall, 13.5 mm wide at each tap, for the cable. The model is mech/busbar/busbar_sleeve.py: two halves and two lids per bar, with a flange and two holes per half to mount it.</li>
   <li>Close both ends of the channel. The bar is held by its own taps' friction and the end walls, not by glue.</li>
   <li>Hang both sleeves from the centre bar with one printed saddle near each end. Its shape waits for the centre bar's real section.</li>
   <li>Give each block bar end in the lane a push-on cap that covers the lug and its screw.</li>
@@ -562,12 +563,12 @@ svg text{font-family:var(--head)}
  <h2>Measure before cutting copper</h2>
  <ol>
   <li><b>The centre bar.</b> Width, thickness, how far it reaches down, whether it lifts out, and whether it is metal. It sets the bar height and the saddle.</li>
-  <li><b>Head room.</b> The bars sit at 430 to 445 mm, the lid closes at 475. Check the lid and the network plugs on the infra frames against a 21 mm wide, 32 mm high sleeve over each row of infra frames.</li>
+  <li><b>Head room.</b> The bars sit at 430 to 445 mm, the lid closes at 475. Check the lid and the network plugs on the infra frames against a 23 mm wide, 37 mm high sleeve over each row of infra frames.</li>
   <li><b>Supply orientation.</b> Terminal end towards the centre, output studs up. The mains lands on the same end, lower down: route it down and outwards, away from the 48 V tails.</li>
   <li><b>Block bar ends.</b> An 18 mm stub in a 31 mm lane, with an M4 cross hole (4.3 mm, bolted through with a nut and a spring washer, not tapped) for a 16 mm2 lug. 16 mm2 lugs with an M4 hole are not a common size: find them before drilling. Try it with two blocks facing each other before drilling twelve bars.</li>
   <li><b>Unit taps.</b> The channel is 10.4 mm wide between the lips, so the ring lug's palm must be 10 mm or less. The plus lug has about 5 mm under the bar before the board's edge tab.</li>
   <li><b>Aluminium to tinned copper lugs.</b> Tinned lugs, a spring washer under every screw, threads cut in the bar; fine under oil, but check the first joints after a week of load.</li>
-  <li><b>The battery cables.</b> Cross-section and lug hole are not known here. Each carries 62.5 A at full load: 16 mm2 or more, and a ring that fits M6 at both ends, or the taps and studs need another screw size. At 20 mm pitch the lug palms must be under 18 mm wide.</li>
+  <li><b>The battery cables.</b> 12 mm outside, M8 rings 16 mm wide (measured 5 Dec 2026). They go on M6 at the bar and at the supply studs with a wide M6 washer (18 mm, DIN 9021) and a spring washer: centre the ring before tightening. At 20 mm pitch two rings are 4 mm apart. Their cross-section is not read off yet: each carries 62.5 A at full load, so 16 mm2 or more.</li>
   <li><b>What sits in the supply tails.</b> The fuse per supply and the ideal-diode stage, if they come, go in these tails. A 0.50 m cable has no length to spare for them on the lower supplies.</li>
  </ol>
  <p class="sub">Sources: the pod layout page (tank 788 x 664.5, rows, strip, six supplies), the frame model (bar channels at 7.7 mm from the plane-side face), the plane carrier generator (unit and plug positions) and the CB3000 sheet (287 x 185 x 70, M6 output studs). Generated by mech/pod-layout/busbar_cabling.py. Nothing here has been tried on parts.</p>
