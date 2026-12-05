@@ -210,9 +210,9 @@ the input strip.
 - A 2-pole 5.0 mm screw terminal per slot: pin 1 GND, pin 2 +19 V from
   the port module (up to 250 W continuous, 13.2 A). Use a 14 AWG pair to
   the node's 19 V DC input. For the node drawn (an AXB35 board with a
-  DC-045D jack) that end is a barrel plug, drawing about 8.7 A at
-  165 W. **Open**: the plug is not chosen. The jack's pin is not
-  measured, and no plug rated for 8.7 A has been found (the best found
+  DC-045D jack) that end is a barrel plug, drawing 6.3 A at its
+  120 W maximum. **Open**: the plug is not chosen. The jack's pin is not
+  measured, and no plug rated for 6.3 A has been found (the best found
   are rated 5 A).
 - The rail is switched, current-limited and metered by the slot.
   Three things set the slot's latch in hardware and cut the rail: an

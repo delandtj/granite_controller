@@ -208,7 +208,7 @@ Per slot:
 - **Node power**: a 14 AWG pair from the slot's screw terminal (J1 on
   slot A, J51 on slot B; pin 1 GND, pin 2 +19 V) to the node's 19 V DC
   input, a barrel plug at the node end. **Open**: the plug is not
-  chosen yet (jack not measured, no plug rated for the node's 8.7 A
+  chosen yet (jack not measured, no plug rated for the node's 6.3 A
   found); meter the jack's polarity before the first plug goes in.
 - **Front panel**: a 4-wire cable, about 0.6 m, from J2 (slot A) or
   J52 (slot B) to the motherboard's front-panel header: 1 PWR_SW,

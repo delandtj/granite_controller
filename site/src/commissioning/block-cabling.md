@@ -196,9 +196,9 @@ meter, all power off, ribbon A on: JP301 pin 1 to pin 3 reads about
 
 <div class="h" id="cable-e"><b class="m" style="--c:var(--cb-E)">E</b><h2>Node 19 V</h2><span class="st hold">Hold</span></div>
 
-<p class="sub">Unit J1 (slot A) or J51 (slot B) to the node. Up to 13.2 A (8.7 A at 165 W). Eight pairs.</p>
+<p class="sub">Unit J1 (slot A) or J51 (slot B) to the node. The node draws 6.3 A at its 120 W maximum; the slot can give 13.2 A. Eight pairs.</p>
 
-<div class="note hold"><b>The node end is a barrel plug, not chosen yet.</b> The node's jack is not measured, and the best plugs found so far are rated 5 A, below the node's 8.7 A. You may prepare the unit end and leave the other end long.</div>
+<div class="note hold"><b>The node end is a barrel plug, not chosen yet.</b> The node's jack is not measured, and the best plugs found so far are rated 5 A, below the node's 6.3 A. You may prepare the unit end and leave the other end long.</div>
 
 1. Measure the route first. Use 14 AWG, red and black, in approved
    insulation.
@@ -317,7 +317,7 @@ with a tie-on tag, not a sticker.
 
 ## For the engineer to clear
 
-<div class="tw"><table class="wide"><thead><tr><th>Open point</th><th>Holds</th></tr></thead><tbody><tr><td>Male IDC plugs (2x7 and 2x3, for 1.27 mm flat cable) for the core end of the two core ribbons. The cable and the unit-end sockets are on the order list; the plugs are not found yet.</td><td>B, C</td></tr><tr><td>Male plug fit in the core's right-angle sockets, and room between neighbouring plugs (7.4 mm between the end pins of B and C).</td><td>B, C</td></tr><tr><td>19 V barrel plug: measure the node jack, and find a plug rated for 8.7 A (the best found so far are rated 5 A).</td><td>E</td></tr><tr><td>Motherboard front-panel header pinout and LED drive.</td><td>D</td></tr><tr><td>Switch 12 V plug size and polarity.</td><td>G</td></tr><tr><td>Soak test of flat cable, connectors and housings. Halogen-free does not mean oil-proof.</td><td>all</td></tr><tr><td>Revisit, not a hold: protection of the core and switch-supply leads (0.75 mm2). None of their own for now and no block fuse (decided 2026-12-01), so a short on them is cleared only by a supply fuse sized for a whole block. The switch supply's datasheet also leaves an input fuse to the installer.</td><td>F (built as drawn)</td></tr></tbody></table></div>
+<div class="tw"><table class="wide"><thead><tr><th>Open point</th><th>Holds</th></tr></thead><tbody><tr><td>Male IDC plugs (2x7 and 2x3, for 1.27 mm flat cable) for the core end of the two core ribbons. The cable and the unit-end sockets are on the order list; the plugs are not found yet.</td><td>B, C</td></tr><tr><td>Male plug fit in the core's right-angle sockets, and room between neighbouring plugs (7.4 mm between the end pins of B and C).</td><td>B, C</td></tr><tr><td>19 V barrel plug: measure the node jack, and find a plug rated for 6.3 A (the best found so far are rated 5 A).</td><td>E</td></tr><tr><td>Motherboard front-panel header pinout and LED drive.</td><td>D</td></tr><tr><td>Switch 12 V plug size and polarity.</td><td>G</td></tr><tr><td>Soak test of flat cable, connectors and housings. Halogen-free does not mean oil-proof.</td><td>all</td></tr><tr><td>Revisit, not a hold: protection of the core and switch-supply leads (0.75 mm2). None of their own for now and no block fuse (decided 2026-12-01), so a short on them is cleared only by a supply fuse sized for a whole block. The switch supply's datasheet also leaves an input fuse to the installer.</td><td>F (built as drawn)</td></tr></tbody></table></div>
 
 <p class="src">Ported from the workshop guide draft of 22 Nov 2026 and brought up to date with the decisions of 2026-12-01 (no block fuse, 16 mm2 feed, the thin leads to revisit, units on pins and clips). Checked against <code>cabling/</code>, <code>docs/block-cabling.md</code> and <code>docs/block-bom.md</code>. Not yet tried on a real block.</p>
 

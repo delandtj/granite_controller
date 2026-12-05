@@ -61,7 +61,7 @@ Cabled:
 | W7 | 1 | distribution block | core J1 | 2 x 0.75 mm2 | XT30U-F | under 1 A |
 | W8 | 1 | distribution block | CUI DQD50-48-S12-T, 1 +Vin, 2 -Vin | 2 x 0.75 mm2 | screw terminal, 0.4 Nm max | 0.6-0.9 A |
 | W9 | 1 | DQD50, 6 +Vout, 5 -Vout | switch 12 V inlet | 2 x 0.75 mm2 | screw terminal, barrel plug | up to 2.5 A |
-| W_19V | 8 | unit J1 / J51 | node DC-045D jack | 2 x 14 AWG | screw terminal, barrel plug | 8.7 A at 165 W, 13.2 A max |
+| W_19V | 8 | unit J1 / J51 | node DC-045D jack | 2 x 14 AWG | screw terminal, barrel plug | 6.3 A at the node's 120 W maximum; the slot can give 13.2 A |
 | W_FP | 8 | unit J2 / J52 | motherboard front-panel header | 4 x 28 AWG ribbon, 0.6 m | JST GH 4p, 2.54 mm housing | signal |
 | W_LINK | 1 | controller-fd J15 | core J2 | 6-way ribbon, 0.35 m | 2x3 IDC socket both ends | about 0.2 A at 12 V |
 | W_CHAIN | 1 | core J301 | unit 1 J301 | 14-way ribbon, 0.15 m | 2x7 male IDC plug, 2x7 IDC socket | signal |
@@ -132,7 +132,8 @@ through the 19 V cable.
 
 - **19 V at the node: barrel plug** (user, 2026-11-23) into the AXB35's
   DC-045D jack. Measure the jack's pin before ordering, and check the
-  plug's rating against 8.7 A (13.2 A at 250 W); see docs/block-bom.md.
+  plug's rating against 6.3 A (the node's 120 W maximum; the slot can
+  give 13.2 A at 250 W); see docs/block-bom.md.
 - **Core ribbon plugs.** The male IDC plugs go into the core's
   right-angle sockets side by side, 7.4 mm between their end pins: try
   the fit first. Check the current per chain pin against 28 AWG.

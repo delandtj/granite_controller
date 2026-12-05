@@ -37,33 +37,37 @@ leaves 50 A per phase, 34.8 kW.
 Per block, at the wall. Assumed: 95 % port module, 95 % rectifier,
 25 W for the switch and the core. Not measured.
 
-| | Typical (165 W per node) | Maximum (250 W per node) |
+| | Node maximum (120 W per node) | Slot limit (250 W per node) |
 |---|---|---|
-| 8 nodes at 19 V | 1.32 kW | 2.00 kW |
-| Block at 48 V | 1.41 kW | 2.13 kW |
-| Block at 230 V | 1.49 kW | 2.24 kW |
+| 8 nodes at 19 V | 0.96 kW | 2.00 kW |
+| Block at 48 V | 1.04 kW | 2.13 kW |
+| Block at 230 V | 1.09 kW | 2.24 kW |
 
 Per phase:
 
-| Load | Typical | Maximum |
+| Load | Node maximum | Slot limit |
 |------|---------|---------|
-| Pod A (6 blocks, 8.9 / 13.5 kW) | 12.9 A | 19.6 A |
-| Pod B (6 blocks, 8.9 / 13.5 kW) | 12.9 A | 19.6 A |
-| Both pods | 25.9 A | 39.1 A |
-| Left of 50 A continuous | 24.1 A | 10.9 A |
-| Left of 63 A | 37.1 A | 23.9 A |
+| Pod A (6 blocks, 6.5 / 13.5 kW) | 9.5 A | 19.6 A |
+| Pod B (6 blocks, 6.5 / 13.5 kW) | 9.5 A | 19.6 A |
+| Both pods | 19.0 A | 39.1 A |
+| Left of 50 A continuous | 31.0 A | 10.9 A |
+| Left of 63 A | 44.0 A | 23.9 A |
 
-With every node at its maximum, the GPU nodes, storage nodes,
-switches and cooling together have 10.9 A per phase, 7.5 kW in all,
-before the feed passes 80 %. At the typical node load they have
-24.1 A per phase, 16.6 kW.
+The nodes are 120 W at most (user, 2026-12-05), so the first column
+is the real ceiling of a pod; the second is what the slots could
+deliver. With every node at 120 W, the GPU nodes, storage nodes,
+switches and cooling together have 31.0 A per phase, 21.4 kW in all,
+before the feed passes 80 %. At the slot limit they would have
+10.9 A per phase, 7.5 kW.
 
 ## Sizes that follow
 
-- Rectifier shelf per pod: 12.8 kW out at most, about 270 A at 48 V.
-  Six 3 kW modules (two per phase) give 18 kW; with one phase lost
-  12 kW remain, which carries the typical 8.5 kW but not the maximum.
-  Nine modules keep the maximum with a phase lost.
+- Rectifier shelf per pod: 6.2 kW out with every node at 120 W, about
+  130 A at 48 V (12.8 kW, about 270 A, at the slot limit). Six 3 kW
+  modules (two per phase) give 18 kW; with one phase lost 12 kW
+  remain, which carries the 6.2 kW. Four modules (12 kW) carry it
+  too, with one module to spare, but cannot be split equally over
+  three phases.
 - Branch per shelf: 32 A three-phase breaker, 5 x 6 mm2.
 - Bus to blocks: six feeds per pod, 2 x 16 mm2, one per block, with
   no fuse or breaker per block (decided, user, 2026-12-01; see
@@ -77,13 +81,13 @@ before the feed passes 80 %. At the typical node load they have
 - **GPU and storage node power**, and whether they have two supplies.
   Until then the PDU branch and the phase table above are not
   complete. Three GPU nodes of more than 2.5 kW each do not fit beside
-  two pods at maximum load.
+  two pods at the slot limit.
 - **Cooling load.** Not known, and it comes out of the same 63 A.
 - **Rectifiers.** Not chosen: make, module size, single-phase modules
   on a three-phase shelf or three-phase modules, spare modules.
 - **Bus voltage.** The planes are designed for 40-60 V in
   (docs/handoff.md); 48 V or 54 V on the bus is not fixed. At 54 V the
-  bus current drops to about 240 A per pod.
+  bus current drops to about 115 A per pod (240 A at the slot limit).
 - **Earth leakage protection** in front of the rectifiers (which type
   of device they need) is not looked at.
 - **Where it all sits**: board, shelves and buses relative to the two

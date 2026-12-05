@@ -21,7 +21,7 @@ connectors:
     type: DC barrel plug
     subtype: into the AXB35's DC-045D jack, polarity to meter
     pinlabels: [+19V, GND]
-    notes: size not measured; no plug rated for 8.7 A found yet
+    notes: size not measured; no plug rated for 6.3 A found yet
   UNIT_FP:
     type: JST GH GHR-04V-S
     subtype: plug to unit J2 (slot A) / J52 (slot B)
@@ -39,7 +39,7 @@ cables:
     gauge: 14 AWG
     length: 0.3
     colors: [RD, BK]
-    notes: 13.2 A continuous at 250 W, about 8.7 A at 165 W
+    notes: node 6.3 A at its 120 W maximum; slot limit 13.2 A at 250 W
   W_FP:
     gauge: 28 AWG
     length: 0.6

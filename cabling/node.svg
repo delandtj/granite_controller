@@ -34,45 +34,45 @@
 <!-- W_19V -->
 <g id="node5" class="node">
 <title>W_19V</title>
-<polygon fill="#ffffff" stroke="black" stroke-dasharray="5,2" points="987.88,-162.25 682.12,-162.25 682.12,0 987.88,0 987.88,-162.25"/>
-<polygon fill="none" stroke="black" points="682.12,-138.5 682.12,-162.25 987.88,-162.25 987.88,-138.5 682.12,-138.5"/>
+<polygon fill="#ffffff" stroke="black" stroke-dasharray="5,2" points="1019.38,-162.25 650.62,-162.25 650.62,0 1019.38,0 1019.38,-162.25"/>
+<polygon fill="none" stroke="black" points="650.62,-138.5 650.62,-162.25 1019.38,-162.25 1019.38,-138.5 650.62,-138.5"/>
 <text xml:space="preserve" text-anchor="start" x="812.5" y="-145.5" font-family="arial" font-size="14.00">W_19V</text>
-<polygon fill="none" stroke="black" points="682.12,-114.75 682.12,-138.5 764.79,-138.5 764.79,-114.75 682.12,-114.75"/>
-<text xml:space="preserve" text-anchor="start" x="716.33" y="-121.75" font-family="arial" font-size="14.00">2x</text>
-<polygon fill="none" stroke="black" points="764.79,-114.75 764.79,-138.5 884.96,-138.5 884.96,-114.75 764.79,-114.75"/>
+<polygon fill="none" stroke="black" points="650.62,-114.75 650.62,-138.5 754.29,-138.5 754.29,-114.75 650.62,-114.75"/>
+<text xml:space="preserve" text-anchor="start" x="695.33" y="-121.75" font-family="arial" font-size="14.00">2x</text>
+<polygon fill="none" stroke="black" points="754.29,-114.75 754.29,-138.5 895.46,-138.5 895.46,-114.75 754.29,-114.75"/>
 <text xml:space="preserve" text-anchor="start" x="799" y="-121.75" font-family="arial" font-size="14.00">14 AWG</text>
-<polygon fill="none" stroke="black" points="884.96,-114.75 884.96,-138.5 987.88,-138.5 987.88,-114.75 884.96,-114.75"/>
-<text xml:space="preserve" text-anchor="start" x="919.17" y="-121.75" font-family="arial" font-size="14.00">0.3 m</text>
-<text xml:space="preserve" text-anchor="start" x="740.08" y="-100" font-family="arial" font-size="14.00"> </text>
-<text xml:space="preserve" text-anchor="start" x="686.83" y="-80.25" font-family="arial" font-size="14.00">UNIT_19V:2:+19V</text>
+<polygon fill="none" stroke="black" points="895.46,-114.75 895.46,-138.5 1019.38,-138.5 1019.38,-114.75 895.46,-114.75"/>
+<text xml:space="preserve" text-anchor="start" x="940.17" y="-121.75" font-family="arial" font-size="14.00">0.3 m</text>
+<text xml:space="preserve" text-anchor="start" x="719.08" y="-100" font-family="arial" font-size="14.00"> </text>
+<text xml:space="preserve" text-anchor="start" x="665.83" y="-80.25" font-family="arial" font-size="14.00">UNIT_19V:2:+19V</text>
 <text xml:space="preserve" text-anchor="start" x="806.5" y="-80.25" font-family="arial" font-size="14.00"> &#160;&#160;&#160;&#160;RD &#160;&#160;&#160;</text>
-<text xml:space="preserve" text-anchor="start" x="869.17" y="-80.25" font-family="arial" font-size="14.00">NODE_DC:1:+19V</text>
-<polygon fill="#000000" stroke="none" points="682.12,-73.25 682.12,-75.25 987.88,-75.25 987.88,-73.25 682.12,-73.25"/>
-<polygon fill="#ff0000" stroke="none" points="682.12,-71.25 682.12,-73.25 987.88,-73.25 987.88,-71.25 682.12,-71.25"/>
-<polygon fill="#000000" stroke="none" points="682.12,-69.25 682.12,-71.25 987.88,-71.25 987.88,-69.25 682.12,-69.25"/>
-<text xml:space="preserve" text-anchor="start" x="687.58" y="-54.5" font-family="arial" font-size="14.00">UNIT_19V:1:GND</text>
+<text xml:space="preserve" text-anchor="start" x="890.17" y="-80.25" font-family="arial" font-size="14.00">NODE_DC:1:+19V</text>
+<polygon fill="#000000" stroke="none" points="650.62,-73.25 650.62,-75.25 1019.38,-75.25 1019.38,-73.25 650.62,-73.25"/>
+<polygon fill="#ff0000" stroke="none" points="650.62,-71.25 650.62,-73.25 1019.38,-73.25 1019.38,-71.25 650.62,-71.25"/>
+<polygon fill="#000000" stroke="none" points="650.62,-69.25 650.62,-71.25 1019.38,-71.25 1019.38,-69.25 650.62,-69.25"/>
+<text xml:space="preserve" text-anchor="start" x="666.58" y="-54.5" font-family="arial" font-size="14.00">UNIT_19V:1:GND</text>
 <text xml:space="preserve" text-anchor="start" x="807.25" y="-54.5" font-family="arial" font-size="14.00"> &#160;&#160;&#160;&#160;BK &#160;&#160;&#160;</text>
-<text xml:space="preserve" text-anchor="start" x="869.92" y="-54.5" font-family="arial" font-size="14.00">NODE_DC:2:GND</text>
-<polygon fill="#000000" stroke="none" points="682.12,-47.5 682.12,-49.5 987.88,-49.5 987.88,-47.5 682.12,-47.5"/>
-<polygon fill="#000000" stroke="none" points="682.12,-45.5 682.12,-47.5 987.88,-47.5 987.88,-45.5 682.12,-45.5"/>
-<polygon fill="#000000" stroke="none" points="682.12,-43.5 682.12,-45.5 987.88,-45.5 987.88,-43.5 682.12,-43.5"/>
-<text xml:space="preserve" text-anchor="start" x="740.08" y="-28.75" font-family="arial" font-size="14.00"> </text>
-<polygon fill="none" stroke="black" points="682.12,0 682.12,-23.75 987.88,-23.75 987.88,0 682.12,0"/>
-<text xml:space="preserve" text-anchor="start" x="686.12" y="-7" font-family="arial" font-size="14.00">13.2 A continuous at 250 W, about 8.7 A at 165 W</text>
+<text xml:space="preserve" text-anchor="start" x="890.92" y="-54.5" font-family="arial" font-size="14.00">NODE_DC:2:GND</text>
+<polygon fill="#000000" stroke="none" points="650.62,-47.5 650.62,-49.5 1019.38,-49.5 1019.38,-47.5 650.62,-47.5"/>
+<polygon fill="#000000" stroke="none" points="650.62,-45.5 650.62,-47.5 1019.38,-47.5 1019.38,-45.5 650.62,-45.5"/>
+<polygon fill="#000000" stroke="none" points="650.62,-43.5 650.62,-45.5 1019.38,-45.5 1019.38,-43.5 650.62,-43.5"/>
+<text xml:space="preserve" text-anchor="start" x="719.08" y="-28.75" font-family="arial" font-size="14.00"> </text>
+<polygon fill="none" stroke="black" points="650.62,0 650.62,-23.75 1019.38,-23.75 1019.38,0 650.62,0"/>
+<text xml:space="preserve" text-anchor="start" x="654.62" y="-7" font-family="arial" font-size="14.00">node 6.3 A at its 120 W maximum; slot limit 13.2 A at 250 W</text>
 </g>
 <!-- UNIT_19V&#45;&#45;W_19V -->
 <g id="edge1" class="edge">
 <title>UNIT_19V:e&#45;&#45;W_19V:w</title>
-<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-45.38C529.92,-45.84 559.52,-70.72 681.12,-70.25"/>
-<path fill="none" stroke="#ff0000" stroke-width="2" d="M405.75,-47.38C528.64,-47.38 558.24,-72.25 681.12,-72.25"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-49.37C527.35,-48.91 556.95,-73.78 681.12,-74.25"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-45.38C516.08,-45.93 542.06,-70.81 649.62,-70.25"/>
+<path fill="none" stroke="#ff0000" stroke-width="2" d="M405.75,-47.38C514.7,-47.38 540.67,-72.25 649.62,-72.25"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-49.37C513.32,-48.82 539.29,-73.69 649.62,-74.25"/>
 </g>
 <!-- UNIT_19V&#45;&#45;W_19V -->
 <g id="edge3" class="edge">
 <title>UNIT_19V:e&#45;&#45;W_19V:w</title>
-<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-69.13C527.35,-69.59 556.97,-44.96 681.12,-44.5"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-71.12C528.63,-71.13 558.25,-46.5 681.12,-46.5"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-73.12C529.91,-72.66 559.53,-48.04 681.12,-48.5"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-69.13C513.31,-69.67 539.31,-45.05 649.62,-44.5"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-71.12C514.69,-71.12 540.68,-46.5 649.62,-46.5"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M405.75,-73.12C516.07,-72.58 542.06,-47.95 649.62,-48.5"/>
 </g>
 <!-- NODE_DC -->
 <g id="node2" class="node">
@@ -95,7 +95,7 @@
 <polygon fill="none" stroke="black" points="1468.25,-36.5 1468.25,-60.25 1697,-60.25 1697,-36.5 1468.25,-36.5"/>
 <text xml:space="preserve" text-anchor="start" x="1567.25" y="-43.5" font-family="arial" font-size="14.00">GND</text>
 <polygon fill="none" stroke="black" points="1264.25,-12.75 1264.25,-36.5 1697,-36.5 1697,-12.75 1264.25,-12.75"/>
-<text xml:space="preserve" text-anchor="start" x="1325.75" y="-19.75" font-family="arial" font-size="14.00">size not measured; no plug rated for 8.7 A found yet</text>
+<text xml:space="preserve" text-anchor="start" x="1325.75" y="-19.75" font-family="arial" font-size="14.00">size not measured; no plug rated for 6.3 A found yet</text>
 </g>
 <!-- UNIT_FP -->
 <g id="node3" class="node">
@@ -231,16 +231,16 @@
 <!-- W_19V&#45;&#45;NODE_DC -->
 <g id="edge2" class="edge">
 <title>W_19V:e&#45;&#45;NODE_DC:w</title>
-<path fill="none" stroke="#000000" stroke-width="2" d="M988.88,-70.25C1111.26,-70.25 1141.85,-70.13 1264.25,-70.13"/>
-<path fill="none" stroke="#ff0000" stroke-width="2" d="M988.88,-72.25C1111.26,-72.25 1141.86,-72.13 1264.25,-72.13"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M988.88,-74.25C1111.27,-74.25 1141.87,-74.12 1264.25,-74.12"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M1020.38,-70.25C1128.75,-70.25 1155.85,-70.13 1264.25,-70.13"/>
+<path fill="none" stroke="#ff0000" stroke-width="2" d="M1020.38,-72.25C1128.76,-72.25 1155.86,-72.12 1264.25,-72.12"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M1020.38,-74.25C1128.77,-74.25 1155.87,-74.12 1264.25,-74.12"/>
 </g>
 <!-- W_19V&#45;&#45;NODE_DC -->
 <g id="edge4" class="edge">
 <title>W_19V:e&#45;&#45;NODE_DC:w</title>
-<path fill="none" stroke="#000000" stroke-width="2" d="M988.88,-44.5C1111.39,-44.5 1141.98,-46.38 1264.25,-46.38"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M988.88,-46.5C1111.27,-46.5 1141.86,-48.38 1264.25,-48.38"/>
-<path fill="none" stroke="#000000" stroke-width="2" d="M988.88,-48.5C1111.14,-48.5 1141.74,-50.37 1264.25,-50.37"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M1020.38,-44.5C1128.91,-44.5 1156,-46.38 1264.25,-46.38"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M1020.38,-46.5C1128.77,-46.5 1155.86,-48.38 1264.25,-48.37"/>
+<path fill="none" stroke="#000000" stroke-width="2" d="M1020.38,-48.5C1128.63,-48.5 1155.72,-50.37 1264.25,-50.37"/>
 </g>
 <!-- W_FP&#45;&#45;NODE_FP -->
 <g id="edge6" class="edge">

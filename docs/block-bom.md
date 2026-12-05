@@ -56,7 +56,7 @@ Not in the CSV yet, no part found:
 |-----|-----:|------:|----------------------|
 | Male IDC plug 2x7 for 1.27 mm cable, W_CHAIN core end | 1 | 4 | no plug confirmed that takes 1.27 mm cable and fits the core's right-angle socket. Look at Wurth WR-BHD male cable plugs |
 | Male IDC plug 2x3, same family, W_CORELINK core end | 1 | 4 | as above. The two plugs sit 7.4 mm apart: try the fit |
-| 19 V barrel plug for the AXB35's DC-045D jack, W_19V node end | 8 | 10 | jack size not measured (DC-045D is not one standard size). The best solder plugs found (Switchcraft 760 / 761, 5.5 x 2.5 mm) are rated 5 A, under the node's 8.7 A |
+| 19 V barrel plug for the AXB35's DC-045D jack, W_19V node end | 8 | 10 | jack size not measured (DC-045D is not one standard size). The best solder plugs found (Switchcraft 760 / 761, 5.5 x 2.5 mm) are rated 5 A, under the node's 6.3 A (120 W maximum) |
 
 ## Bench and board fixes (also in the CSV)
 
@@ -158,4 +158,5 @@ The motherboard's header is on the other side of the plane (user,
   (24-12 AWG, 0.4 Nm max), so no XT30 on its input. The switch-end
   barrel plug is not measured.
 - **19 V barrel plug**: decided (user, 2026-11-23). Measure the jack,
-  then find a plug rated for 8.7 A, or derate: none found above 5 A.
+  then find a plug rated for 6.3 A (the node's 120 W maximum), or
+  derate: none found above 5 A.
