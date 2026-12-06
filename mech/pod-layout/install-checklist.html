@@ -160,7 +160,7 @@ footer { margin-top: 26px; color: var(--muted); font-size: 14px; max-width: 62ch
 <div class="wrap">
   <header class="top">
     <h1>Pod install packing list</h1>
-    <p class="lede">What to bring to install a demo pod: 6 blocks, 48 nodes of 120 W, 4 power supplies. Quantities follow the number of pods; tools and flashing gear are counted once.</p>
+    <p class="lede">What to bring to install a demo pod: 6 blocks, 48 nodes of 120 W, 4 power supplies in the two stacks at the front of the strip. Quantities follow the number of pods; tools and flashing gear are counted once.</p>
   </header>
 
   <div class="bar">
@@ -191,7 +191,6 @@ footer { margin-top: 26px; color: var(--muted); font-size: 14px; max-width: 62ch
         <li>19 V barrel plug: the node's jack is not measured, and the best plugs found are rated 5 A against the node's 6.3 A.</li>
         <li>Front-panel pinout on the motherboard is not confirmed.</li>
         <li>How the copper bar sleeve is fixed to the tank: no centre bar seen in the pod.</li>
-        <li>18 mm washers overlap at the 20 mm tap pitch on the copper bars when neighbouring lugs sit on the same face.</li>
         <li>Sleeve lid snap fit and unit clips are untested: make one first.</li>
         <li>Screw length for the M4 holes in the block bars, and the number of controllers per pod, are not fixed.</li>
       </ul>
@@ -206,15 +205,15 @@ footer { margin-top: 26px; color: var(--muted); font-size: 14px; max-width: 62ch
 var DATA = [
   { id: "power", title: "Tank power, 48 V", sub: "Per pod: about 130 A on the copper bars, 33 A per supply, 21 A per block feed.", items: [
     { id: "psu", q: 4, t: "CB3000 supply", n: "with its mains lead" },
-    { id: "cu", q: 2, t: "Copper bar 15 x 15 x 300", n: "14 M6 taps, 20 mm pitch" },
+    { id: "cu", q: 2, t: "Copper bar 15 x 15 x 300", n: "14 M6 taps, 20 mm pitch: taps 1 to 6 for the block feeds, 7, 9, 11 and 13 for the supplies" },
     { id: "slv-h", q: 4, t: "Printed sleeve half", n: "2 per bar, mirrored pair" },
     { id: "slv-l", q: 4, t: "Printed sleeve lid" },
     { id: "slv-s", q: null, t: "M4 nylon countersunk screws for the sleeve" },
     { id: "slv-fix", q: null, t: "Fixing of the sleeve to the tank", hold: true },
-    { id: "batt", q: 8, t: "Battery cable 0.50 m, M8 rings", n: "supply to copper bar, 2 per supply" },
+    { id: "batt", q: 8, t: "Battery cable 0.50 m, M8 rings", n: "2 per supply. Supply 3 on tap 7, supply 1 on tap 9, supply 2 on tap 11, supply 4 on tap 13; the longest path leaves 13 mm, lay it in place before drilling" },
     { id: "feed", q: 12, t: "Block feed 16 mm2", n: "0.50 to 0.85 m, lug M6 at the copper and M4 at the block bar; 8.0 m per pod if cut on site" },
-    { id: "m6", q: 20, t: "M6 bolt for the copper bar taps", n: "12 block feeds + 8 supply cables, plus spares" },
-    { id: "m6w", q: 28, t: "M6 washer 18 mm (DIN 9021)", n: "under every M8 ring: 20 at the bars, 8 at the supply studs" },
+    { id: "m6", q: 20, t: "M6 bolt for the copper bar taps", n: "12 for the block feeds on taps 1 to 6, 8 for the supply cables on taps 7, 9, 11 and 13, plus spares" },
+    { id: "m6w", q: 20, t: "M6 washer 18 mm (DIN 9021)", n: "under every M8 ring: 8 at the bars, 8 at the supply studs, the rest spare. One free tap between supply cables, so the washers do not meet" },
     { id: "albar", q: 12, t: "Aluminium block bar 10 x 10 x 352", n: "nine M4 holes tapped, 2 per block" },
     { id: "m4", q: 72, t: "M4 screw and washer for the block bars", n: "6 in use per bar; bring 100 per pod", hold: true }
   ]},
