@@ -158,11 +158,22 @@ pub async fn task(plane: &'static PlaneMutex, node: u8, parts: LinkParts) {
                 defmt::info!("MCP2518FD up, node {}", node);
                 break;
             }
-            Err(_) => {
+            Err(e) => {
                 // Nothing else to do: the plane runs its slots without a
                 // controller (ADR 0001), the heartbeat keeps blinking
                 // and the bus task keeps feeding the watchdog.
-                defmt::error!("MCP2518FD not configured, retrying");
+                use mcp2518fd::mcp251xfd::Error as D;
+                let what = match &e {
+                    mcp2518fd::Error::Driver(D::Spi(_)) => "spi",
+                    mcp2518fd::Error::Driver(D::CommunicationCheckFailed) => "ram echo (no SPI answer)",
+                    mcp2518fd::Error::Driver(D::ClockNotReady) => "clock not ready (crystal)",
+                    mcp2518fd::Error::Driver(D::ModeChangeTimeout) => "mode change timeout",
+                    mcp2518fd::Error::Driver(D::NotInConfigMode) => "not in config mode",
+                    mcp2518fd::Error::Driver(D::InvalidConfig(_)) => "invalid config",
+                    mcp2518fd::Error::Driver(_) => "other driver error",
+                    _ => "facade error",
+                };
+                defmt::error!("MCP2518FD not configured ({}), retrying", what);
                 Timer::after(Duration::from_millis(RETRY_MS)).await;
             }
         }
