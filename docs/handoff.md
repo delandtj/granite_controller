@@ -21,7 +21,7 @@ docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
 
-## 2026-12-08: cores flashed from the laptop, one parked
+## 2026-12-08: laptop session - cores, first CPH controller, granite_cph01, flash script
 
 - Laptop (proartp16) passes tools/check-flash-env.sh; cores flashed
   there with the master image (INA228-capable) over the pogo SWD.
@@ -37,6 +37,47 @@ production prints are with the contact.**
   It runs the diagnostic-logging image (931134f, same behaviour plus
   the reason); reflash with master once fixed.
 - 931134f: plane-fd logs why the MCP2518FD did not configure.
+
+**First Copenhagen controller and the site repo**
+
+- Copenhagen container (granite_cph01): 2 pods, 6 blocks each, one
+  controller per block = 12 controllers; 4 storage + 3 AI nodes, all in
+  the pods. Controllers on vlan1 (management).
+- New private repo **forge granite/granite_cph01** (local clone
+  ~/Granite/Infra/granite_cph01): pod pages (block -> controller table,
+  plane/slot -> node table), network/, flash/ (pinned images, flash log),
+  secrets/ (.gitignore lets only `*.enc.*` in).
+- **Secrets: KeePassXC** database `secrets/granite.enc.kdbx` in that repo,
+  opened with master password + key file `~/.config/granite/granite.keyx`
+  (mode 600, never in git; the user hands it only to the people who need
+  it, separate channel from the password). Layout: `cph01/podN-blockM`,
+  username = device id, password = recovery token, notes = MACs, fw,
+  cert; `-admin` entries for admin passwords; `fleet/` for the fleet key
+  and MQTT CA. This settles the kdbx question of the section below.
+  sops/age was considered and dropped (no per-person key management).
+- **tools/flash-controller.sh** (9755ac6): one run installs what is
+  missing (pacman via sudo, rustup), builds granite-fw, flashes
+  (bootloader + partitions + ota_0), reads id, MACs and the recovery
+  token from the console (tools/controller-console.py, pyserial), adds
+  the KeePassXC entry (reads it back; refuses to overwrite a different
+  token) and appends a flash-log row. Token never printed unless
+  `--show-token`. Tested end to end against a scratch database.
+- **Controller granite-b52b8f** (eth MAC d4:05:92:b5:2b:8f, base
+  :8c) is **cph01 pod1-block1**. Arrived blank (boot loop `invalid
+  header: 0xffffffff`, normal), flashed with master. Its token is **not
+  recorded yet**: the database exists (empty, committed) but the user
+  still has to run, in their own terminal (it asks for the database
+  password):
+  `tools/flash-controller.sh --entry cph01/pod1-block1 --log ~/Granite/Infra/granite_cph01/flash/README.md`
+  then fill in pods/pod1 block 1 and commit the database, log and pod
+  page in granite_cph01. The token is still readable on the controller
+  (`recovery-token` on the console), so nothing is lost meanwhile.
+- To check: with no Ethernet cable at boot, granite-fw logged
+  `ethernet bring-up failed: ESP_ERR_TIMEOUT` after the 10 s link wait
+  and dropped the driver (`EspEth dropped`; heartbeat `link down`),
+  although net.rs says a late cable is not an error. A cable plugged in
+  later may need a reboot. Not yet tested with a cable.
+- Laptop now has keepassxc and python-pyserial.
 
 ## 2026-12-08: remote from Denmark, flash-env skill for the laptop
 
@@ -64,7 +105,9 @@ production prints are with the contact.**
   the 7th field) before committing; if not cached, ask the user to
   unlock the key in a separate SSH session, or for an OK to commit
   unsigned. ac3245f was committed unsigned with the user's OK.
-- Open question: committing `granite.enc.kdbx` (KeePass) to the repo.
+- (Settled in the laptop session above: the kdbx lives in forge
+  granite/granite_cph01, key file out of git.) Was: committing
+  `granite.enc.kdbx` (KeePass) to the repo.
   Fine if the master password is strong, any key file stays out of
   git, and the repo is private (not yet checked: `gh repo view
   delandtj/granite_controller --json visibility`). Location of the file
