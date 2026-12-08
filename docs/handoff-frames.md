@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19, updated 2026-12-05. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-07. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -106,7 +106,8 @@ Key numbers:
   on the bed and are 14.5 mm free (carrier: 11.5), so they are softer than the carrier's.
   The shelf has a 1.5 mm relief behind each top clip so it can bend back. The core goes in
   from the front, straight onto the pins. Not printed yet.
-- Stale: `pod-layout/img/infra-front.png` and `infra-back.png` (run `tools/render_page.sh`).
+- Pictures `pod-layout/img/infra-front.png`, `infra-back.png`, `block-plane.png` and `block-side.png`
+  re-rendered 2026-12-07; the published layout page still shows the old ones.
 
 ## Motherboard and core screws: self-tapping, no inserts (2026-11-27)
 

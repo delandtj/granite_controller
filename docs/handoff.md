@@ -38,6 +38,39 @@ production prints are with the contact.**
   the reason); reflash with master once fixed.
 - 931134f: plane-fd logs why the MCP2518FD did not configure.
 
+## 2026-12-08: remote from Denmark, flash-env skill for the laptop
+
+- The user works remotely (Denmark), SSH into the workstation from
+  192.168.64.254 (the bench LAN's gateway, NAT), so the RB5009
+  (192.168.64.132) is NOT in their path: RB5009 changes cannot drop the
+  session, only lose our own access over its ether1.
+- **RB5009 metal provider: still blocked on the admin password** (empty
+  password refused). Resume from "RB5009 metal provider" in
+  docs/integration-metal-provider-handoff.md. Reset button (device-mode)
+  and the USB stick need someone at the router.
+- New project skill `flash-env` (.claude/skills/flash-env/SKILL.md) and
+  `tools/check-flash-env.sh` (ac3245f, pushed): checks and fixes a
+  machine to build and flash granite-fw (ESP32-C6, USB) and plane-fd
+  (G070, ST-LINK); `--build` also builds both (first granite-fw build
+  downloads ESP-IDF v5.5.5, do it on a good link). The laptop passes it
+  (see above).
+- **Workstation lacks clang21** (only llvm21-libs; libclang.so is 23).
+  Builds work from cached bindings only; a clean granite-fw build would
+  fail. Fix: `pacman -S clang21`, LIBCLANG_PATH=/usr/lib/llvm21/lib.
+- **GPG signing over SSH breaks the session**: the pinentry (curses)
+  opens on the user's SSH tty under Claude's TUI, times out, and leaves
+  the terminal in mouse-reporting mode (garbled input; `reset` fixes
+  it). Check `gpg-connect-agent 'KEYINFO --list' /bye` (cached = a 1 in
+  the 7th field) before committing; if not cached, ask the user to
+  unlock the key in a separate SSH session, or for an OK to commit
+  unsigned. ac3245f was committed unsigned with the user's OK.
+- Open question: committing `granite.enc.kdbx` (KeePass) to the repo.
+  Fine if the master password is strong, any key file stays out of
+  git, and the repo is private (not yet checked: `gh repo view
+  delandtj/granite_controller --json visibility`). Location of the file
+  not yet known. It could then hold the recovery tokens and the MQTT
+  logins that are now copied by hand.
+
 ## 2026-12-02: provider wishes, OTA, expanders still resetting
 
 - **Open bench issue: the TCA6424A expanders still reset.** The plane
