@@ -107,7 +107,7 @@ Key numbers:
   The shelf has a 1.5 mm relief behind each top clip so it can bend back. The core goes in
   from the front, straight onto the pins. Not printed yet.
 - Pictures `pod-layout/img/infra-front.png`, `infra-back.png`, `block-plane.png` and `block-side.png`
-  re-rendered 2026-12-07; the published layout page still shows the old ones.
+  re-rendered 2026-12-07 and published to the layout page 2026-12-08.
 
 ## Motherboard and core screws: self-tapping, no inserts (2026-11-27)
 
