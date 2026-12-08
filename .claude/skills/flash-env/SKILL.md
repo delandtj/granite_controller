@@ -50,9 +50,25 @@ failed build, the bindings regenerate by themselves on the next build.
 
 ## 3. Flash
 
-Controller (USB-C, the C6's USB Serial/JTAG, usually /dev/ttyACM0). Use
-the full command; all four extra flags matter (README "Flash and
-monitor"):
+Controller (USB-C, the C6's USB Serial/JTAG, usually /dev/ttyACM0).
+Prefer the script: it installs what is missing, builds, flashes, reads
+device id, MACs and the recovery token from the console, and records
+them in the KeePassXC database (password field = token), plus a flash
+log row. The token is not printed unless `--show-token`:
+
+```sh
+tools/flash-controller.sh --entry cph01/pod1-block3 \
+    --log ~/Granite/Infra/granite_cph01/flash/README.md
+tools/flash-controller.sh --no-flash --entry ...   # record an already flashed one
+```
+
+Without `--entry` it writes a mode-600 file under
+`~/.config/granite/controllers/` instead. A blank controller reboots
+every ~2.5 s (`invalid header: 0xffffffff`): that is normal, the flash
+fixes it.
+
+By hand, use the full command; all four extra flags matter (README
+"Flash and monitor"):
 
 ```sh
 cd firmware/granite-fw
