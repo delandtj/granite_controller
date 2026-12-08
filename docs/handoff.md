@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-02)
+# Handoff - granite-plane (updated 2026-12-08)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -20,6 +20,23 @@ docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
+
+## 2026-12-08: cores flashed from the laptop, one parked
+
+- Laptop (proartp16) passes tools/check-flash-env.sh; cores flashed
+  there with the master image (INA228-capable) over the pogo SWD.
+- Two cores good: `MCP2518FD up, node 7`, tagged 2026-12-08.
+- **One core parked, CAN link dead.** Device ID 0x460 (a G070, so U5 is
+  fitted). SPI and the 40 MHz crystal pass (RAM echo, osc ready); the
+  switch to CAN FD normal mode times out every retry, i.e. RXCAN never
+  sees 11 recessive bits. PB8 (same `/CAN_RX` net, read over SWD as an
+  input) is high, so U4 RXD drives the net. Suspected: open U5 pad 2
+  (RXCAN) or a broken trace to it, not confirmed. Next: loupe, then
+  powered U5 pad 2 to GND (expect ~3.3 V), continuity U5.2 - U4.3
+  unpowered; reflow with an iron and flux (340-360 C), clean with IPA.
+  It runs the diagnostic-logging image (931134f, same behaviour plus
+  the reason); reflash with master once fixed.
+- 931134f: plane-fd logs why the MCP2518FD did not configure.
 
 ## 2026-12-02: provider wishes, OTA, expanders still resetting
 
