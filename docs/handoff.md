@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-08)
+# Handoff - granite-plane (updated 2026-12-09)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -21,26 +21,56 @@ docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
 
+## 2026-12-09: cores fixed and recorded, tools/flash-core.sh
+
+Goal: three plane cores flashed, working and traceable. Done.
+
+- **All three cores good**, on master (plane-fd unchanged since 931134f),
+  `MCP2518FD up, node 7`, SW1 address 0x37. Recorded by chip UID in
+  granite_cph01 flash/README.md (102ed16). Tag = UID's first word
+  (words 2 and 3 are shared within a batch):
+
+  | Tag | UID | Note |
+  |---|---|---|
+  | 001d0048 | 001d0048-31355106-32363533 | |
+  | 001a0047 | 001a0047-31355106-32363533 | U5 reflowed, see below |
+  | 00420047 | 00420047-31355106-32363533 | |
+
+  The user still has to write the tags on the tie-on tags (the cores
+  were untagged; on 2026-12-09 they were told apart by their boot log).
+- **Core 001a0047: dead CAN link, fixed by a reflow of U5.** SPI and
+  the 40 MHz crystal passed (RAM echo, osc ready) but the switch to CAN
+  FD normal mode timed out every retry (RXCAN never saw 11 recessive
+  bits; PB8 on the same `/CAN_RX` net read high, so U4 RXD drove it).
+  Suspected open U5 pad 2 (RXCAN), not measured before the reflow; an
+  iron-and-flux reflow fixed it. Watch it for a recurrence.
+- **tools/flash-core.sh** (afe2766, 9cc7779): builds plane-fd, reads
+  the 96-bit UID (0x1FFF7590) and DEV_ID over SWD, flashes, reads the
+  RTT boot log for `--secs` (default 6), checks for `MCP2518FD up`,
+  appends a row with `--log` (UID, image commit, address, CAN result,
+  `--note`). Non-zero exit on a CAN failure, row still written; no row
+  when there is no boot log at all. `--no-flash` resets and records.
+  site/src/commissioning/flash-core.md points at it. Gotchas met:
+  `UID` is a bash readonly variable; `probe-rs read` prefixes the
+  address (`0x1fff7590: w0 w1 w2`).
+- 931134f: plane-fd logs why the MCP2518FD did not configure (spi, ram
+  echo, clock, mode change timeout).
+
+Next steps:
+- Controller pod1-block1 (granite-b52b8f) is still not in the flash log
+  or KeePassXC (see below): the user runs flash-controller.sh with
+  `--entry cph01/pod1-block1 --log ...` in their own terminal.
+- The flash log's "Pinned images" table is still empty: fill in the
+  plane-fd and granite-fw commits once the images for the site are
+  settled.
+- Open question: does the flash log want the core's slot (pod/plane)
+  once cores go into planes? Today the note column is free text.
+
 ## 2026-12-08: laptop session - cores, first CPH controller, granite_cph01, flash script
 
 - Laptop (proartp16) passes tools/check-flash-env.sh; cores flashed
-  there with the master image (INA228-capable) over the pogo SWD.
-- Two cores good: `MCP2518FD up, node 7`.
-- **Third core: CAN link was dead, fixed 2026-12-09 by a reflow.**
-  Device ID 0x460 (G070, U5 fitted). SPI and the 40 MHz crystal passed
-  (RAM echo, osc ready) but the switch to CAN FD normal mode timed out
-  every retry (RXCAN never saw 11 recessive bits; PB8 on the same
-  `/CAN_RX` net read high). Suspected open U5 pad 2 (RXCAN); after an
-  iron-and-flux reflow it reports `MCP2518FD up, node 7`. The cores were
-  not tagged; on 2026-12-09 all three were reflashed with master
-  (931134f, plane-fd unchanged since) over the pogo SWD and identified by
-  their boot log. Mark boards when flashing.
-- 931134f: plane-fd logs why the MCP2518FD did not configure.
-- tools/flash-core.sh (2026-12-09): flashes a core over SWD, reads its
-  96-bit UID (0x1FFF7590) as the serial, checks the boot log for
-  `MCP2518FD up` and appends a flash-log row (`--log`). Tested on a
-  core (UID 001a0047-31355106-32363533). The three cores of 2026-12-08
-  are not in the flash log yet: run it with `--no-flash --log` on each.
+  there with the master image (INA228-capable) over the pogo SWD. One
+  had a dead CAN link (fixed 2026-12-09, above).
 
 **First Copenhagen controller and the site repo**
 
