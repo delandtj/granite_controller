@@ -134,7 +134,7 @@ breakout it is the same as the J6 ribbon.
 7. The **RUN** LED on top blinks. Stop the log with Ctrl+C: the image
    stays on the core.
 8. Switch the supply off, then unplug. Mark the core as flashed with a
-   tie-on tag, with the date of the image and the UID's last word (no adhesive labels, see
+   tie-on tag, with the date of the image and the UID's first word, which tells cores apart (no adhesive labels, see
    [Immersion constraints](../planning/immersion.md)).
 
 The plane address comes from SW1 on the core, not from the image, so a

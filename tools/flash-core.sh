@@ -13,8 +13,8 @@
 #      serial, plane address from SW1, CAN result)
 #
 # Exits non-zero when the CAN chip did not come up (the row is still
-# written, so a failed core is on record too). Write the UID's last
-# word on the core's tie-on tag.
+# written, so a failed core is on record too). Write the UID's first
+# word on the core's tie-on tag (the other two are shared by a batch).
 #
 # Options:
 #   --log FILE      flash log markdown file to append a row to
