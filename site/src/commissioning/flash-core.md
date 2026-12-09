@@ -120,12 +120,21 @@ breakout it is the same as the J6 ribbon.
    ```
 
    The address is SW1's; `units 0b0000` means no unit on the chain.
+
+   **Or, to also record the core:** `tools/flash-core.sh --log
+   <site repo>/flash/README.md` does this step and reads the chip's
+   96-bit unique ID (the core's only serial) over SWD. It checks the
+   log for `MCP2518FD up` and appends a row to the flash log: UID,
+   image commit, plane address and the CAN result. It exits non-zero
+   on a CAN failure but still writes the row. `--no-flash` only
+   resets, checks and records. `--probe <VID:PID:serial>` names the
+   probe.
    With a probe named: `probe-rs run --probe <VID:PID:serial> --chip
    STM32G070CBTx target/thumbv6m-none-eabi/release/plane-fd`.
 7. The **RUN** LED on top blinks. Stop the log with Ctrl+C: the image
    stays on the core.
 8. Switch the supply off, then unplug. Mark the core as flashed with a
-   tie-on tag, with the date of the image (no adhesive labels, see
+   tie-on tag, with the date of the image and the UID's last word (no adhesive labels, see
    [Immersion constraints](../planning/immersion.md)).
 
 The plane address comes from SW1 on the core, not from the image, so a

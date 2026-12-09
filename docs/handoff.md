@@ -36,6 +36,11 @@ production prints are with the contact.**
   (931134f, plane-fd unchanged since) over the pogo SWD and identified by
   their boot log. Mark boards when flashing.
 - 931134f: plane-fd logs why the MCP2518FD did not configure.
+- tools/flash-core.sh (2026-12-09): flashes a core over SWD, reads its
+  96-bit UID (0x1FFF7590) as the serial, checks the boot log for
+  `MCP2518FD up` and appends a flash-log row (`--log`). Tested on a
+  core (UID 001a0047-31355106-32363533). The three cores of 2026-12-08
+  are not in the flash log yet: run it with `--no-flash --log` on each.
 
 **First Copenhagen controller and the site repo**
 
