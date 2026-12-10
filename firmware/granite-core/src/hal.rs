@@ -188,6 +188,57 @@ pub fn rom_id_hex(rom: RomId) -> String {
     s
 }
 
+/// Where a DS18B20 most likely comes from, judged from its ROM id and a
+/// scratchpad read after a conversion.
+///
+/// The tests are the two simplest of cpetrich/counterfeit_DS18B20 (the
+/// survey of genuine and clone parts), using only standard commands:
+///
+/// - ROM: genuine Maxim / Analog Devices parts have ROM bytes 5 and 6
+///   (0-based, byte 0 = family 0x28) equal to 0x00. Most clone families
+///   do not.
+/// - Scratchpad: genuine parts read 0xFF in byte 5 and 0x10 in byte 7,
+///   and after a conversion byte 6 ("count remain") satisfies
+///   `(byte0 + byte6) & 0x0F == 0`. Some clones keep byte 6 at 0x0C.
+///
+/// A failed test means a clone. Passing both does **not** prove a part
+/// genuine: at least one clone family (A3 in the survey) passes both, so
+/// the verdict says "passes", not "genuine".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOrigin {
+    /// Both tests pass. Most likely genuine, not proven.
+    Passes,
+    /// The ROM id fails the 0x00 test.
+    CloneRom,
+    /// The ROM passes, the scratchpad does not.
+    CloneScratchpad,
+}
+
+impl ProbeOrigin {
+    /// Short form for the console and the log.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ProbeOrigin::Passes => "passes",
+            ProbeOrigin::CloneRom => "clone (rom)",
+            ProbeOrigin::CloneScratchpad => "clone (scratchpad)",
+        }
+    }
+}
+
+/// Judge a probe; see [`ProbeOrigin`]. `pad` is the 9-byte scratchpad
+/// (CRC already checked) read after a conversion.
+pub fn probe_origin(rom: RomId, pad: &[u8; 9]) -> ProbeOrigin {
+    let b = rom.to_le_bytes();
+    if b[5] != 0 || b[6] != 0 {
+        return ProbeOrigin::CloneRom;
+    }
+    let count_remain_ok = (pad[0].wrapping_add(pad[6])) & 0x0F == 0;
+    if pad[5] != 0xFF || pad[7] != 0x10 || !count_remain_ok {
+        return ProbeOrigin::CloneScratchpad;
+    }
+    ProbeOrigin::Passes
+}
+
 /// Parse a ROM id from its hex form.
 pub fn rom_id_from_hex(s: &str) -> Option<RomId> {
     let t = s.trim().trim_start_matches("0x");

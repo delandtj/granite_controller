@@ -69,7 +69,7 @@ commands:
   log [n]               last n lines of the log ring (default 40)
   stacks                per-task stack headroom, worst first
   link                  plane link: kind, frames, errors, bus state
-  probes                1-wire probes: rom id, name, last reading
+  probes                1-wire probes: rom id, name, reading, clone check
   probes scan           walk the bus again, then show the fresh reading
   i2c scan              addresses answering on the external bus (J8/J9)
   i2c read <a> <n>      read n bytes from address a
@@ -359,9 +359,16 @@ fn cmd_probes(platform: &Platform, rest: &str) {
             None => "   no answer".to_string(),
         };
         let age = now.saturating_sub(p.ts_ms) / 1000;
-        say(&format!("{rom}  {name:<16} {temp}   read {age} s ago"));
+        let origin = match crate::hw::probes::origin_of(p.rom) {
+            Some((o, _)) => o.as_str(),
+            None => "unchecked",
+        };
+        say(&format!("{rom}  {name:<16} {temp}   {origin:<18} read {age} s ago"));
     }
-    say(&format!("-- {} probe(s)", observed.probes.len()));
+    say(&format!(
+        "-- {} probe(s); clone check: rom bytes 5-6 and scratchpad, `passes` is likely, not proven, genuine",
+        observed.probes.len()
+    ));
 }
 
 /// `crash`, `crash ack`, `crash clear` (ADR 0007 component 7), and with

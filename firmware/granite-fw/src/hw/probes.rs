@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use esp_idf_hal::gpio::{Gpio16, Gpio17, Input, PinDriver, Pull};
 use esp_idf_sys::EspError;
-use granite_core::hal::{HalError, HalResult, Probes, RomId, TEMP_MISSING};
+use granite_core::hal::{HalError, HalResult, ProbeOrigin, Probes, RomId, TEMP_MISSING, probe_origin};
 
 use super::clock::now_ms;
 
@@ -53,6 +53,57 @@ const POWER_ON_RAW: i16 = 0x0550;
 /// the flag.
 pub static SCAN_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The clone-check verdict of every probe read so far, with the ROM
+/// bytes 5..6 and scratchpad bytes 5..7 it was judged on. Written by the
+/// sense task's reads, read by the console.
+static ORIGINS: std::sync::Mutex<Vec<(RomId, ProbeOrigin, [u8; 3])>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The clone-check verdict for `rom` and the scratchpad bytes 5..7 it
+/// came from, once the probe has been read at least once.
+pub fn origin_of(rom: RomId) -> Option<(ProbeOrigin, [u8; 3])> {
+    let list = ORIGINS.lock().ok()?;
+    list.iter().find(|(r, ..)| *r == rom).map(|(_, o, b)| (*o, *b))
+}
+
+/// Record a verdict; log it the first time and whenever it changes.
+fn note_origin(rom: RomId, pad: &[u8; 9]) {
+    let origin = probe_origin(rom, pad);
+    let reserved = [pad[5], pad[6], pad[7]];
+    let Ok(mut list) = ORIGINS.lock() else {
+        return;
+    };
+    let rb = rom.to_le_bytes();
+    let changed = match list.iter_mut().find(|(r, ..)| *r == rom) {
+        Some(entry) => {
+            let changed = entry.1 != origin;
+            *entry = (rom, origin, reserved);
+            changed
+        }
+        None => {
+            list.push((rom, origin, reserved));
+            true
+        }
+    };
+    drop(list);
+    if changed {
+        let line = format!(
+            "probes: {rom:016x} clone check: {} (rom[5..7] {:02x} {:02x}, pad[5..8] {:02x} {:02x} {:02x})",
+            origin.as_str(),
+            rb[5],
+            rb[6],
+            reserved[0],
+            reserved[1],
+            reserved[2]
+        );
+        if origin == ProbeOrigin::Passes {
+            log::info!("{line}");
+        } else {
+            log::warn!("{line}");
+        }
+    }
+}
 
 /// [`Probes`] over the 1-wire bus.
 pub struct OneWireProbes {
@@ -259,6 +310,8 @@ impl Probes for OneWireProbes {
             log::warn!("probes: {rom:016x} returned its power-on default");
             return Ok(TEMP_MISSING);
         }
+        // After a real conversion, so the count-remain test applies.
+        note_origin(rom, &pad);
         // 1/16 C per LSB -> centi-degrees, rounding to nearest.
         let centi = (i32::from(raw) * 100 + raw.signum() as i32 * 8) / 16;
         i16::try_from(centi).map_err(|_| HalError::OutOfRange)
