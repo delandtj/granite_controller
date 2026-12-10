@@ -865,16 +865,27 @@ fn bring_up(
         Some(START_TIMEOUT),
     )?;
     log::info!("ethernet started, waiting for link");
-    eth.eth_wait_while(
+    // Not fatal: a cable plugged in later still brings the link up (the
+    // driver keeps running and esp_netif starts DHCP on the connected
+    // event), and the monitor loop reports it. Returning the timeout here
+    // dropped the driver, so a board booted without a cable stayed
+    // offline until the next reboot.
+    match eth.eth_wait_while(
         || eth.is_connected().map(|connected| !connected),
         Some(LINK_TIMEOUT),
-    )?;
-    log::info!("link up, waiting for an address");
-
-    // Not fatal: AutoIP or a late DHCP server still land in the monitor
-    // loop, which keeps reporting.
-    if let Err(e) = eth.ip_wait_while(|| eth.is_up().map(|up| !up), Some(IP_TIMEOUT)) {
-        log::warn!("no address within {} s: {e}", IP_TIMEOUT.as_secs());
+    ) {
+        Ok(()) => {
+            log::info!("link up, waiting for an address");
+            // Not fatal either: AutoIP or a late DHCP server still land
+            // in the monitor loop, which keeps reporting.
+            if let Err(e) = eth.ip_wait_while(|| eth.is_up().map(|up| !up), Some(IP_TIMEOUT)) {
+                log::warn!("no address within {} s: {e}", IP_TIMEOUT.as_secs());
+            }
+        }
+        Err(e) => log::warn!(
+            "no link within {} s ({e}); continuing, the monitor loop picks it up",
+            LINK_TIMEOUT.as_secs()
+        ),
     }
 
     let netif = eth.eth().netif();
