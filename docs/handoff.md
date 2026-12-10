@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-09)
+# Handoff - granite-plane (updated 2026-12-10)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -20,6 +20,43 @@ docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
+
+## 2026-12-10: controller bench on the road - probe, late-link fix
+
+Goal: controller pod1-block1 (granite-b52b8f) on the laptop's lab
+network with a DS18B20 probe. Done.
+
+- **DS18B20 probe pinout** (controller-fd J4-J7, JST-PH 3p, from the
+  netlist): pin 1 +3V3 = red, pin 2 OW_DATA = yellow, pin 3 GND =
+  black. One probe on the bus, found at boot (`probes: 1 on the bus`).
+  There is no console command for probe values; the count is only in
+  the boot log, and readings go out over MQTT (off on this board).
+- **Fixed (179dd01, pushed): a link that came up after boot needed a
+  reboot.** `bring_up` in granite-fw/src/platform/net.rs returned the
+  10 s link-wait timeout with `?`, which dropped the W5500 driver and
+  left the monitor loop on `Link::Down` for good. Now a warning; the
+  driver keeps running, DHCP starts on the connected event, the
+  monitor loop picks up address, mDNS and SNTP. Verified on the board:
+  booted unplugged, cable in at ~45 s, DHCP lease and HTTPS within
+  seconds.
+- granite-b52b8f was reflashed with that fix (flash-controller.sh
+  without `--entry`); the image reports `21293f7+dirty` because it was
+  built before the commit, the code equals 179dd01. It is at 10.1.1.137
+  (DHCP) on the laptop's network.
+- **No DHCP on the first try was the lab switch, not the controller:**
+  the Sodola (192.168.64.241, admin page reachable after adding
+  192.168.64.10/24 to the laptop's USB NIC) still had its home VLAN
+  layout, so the controller's port was not on the VLAN that reaches
+  the local router. The user dropped all VLAN config on it.
+
+Next steps:
+- Move `~/.config/granite/controllers/granite-b52b8f.txt` (recovery
+  token, written by flash-controller.sh) into KeePassXC
+  (`cph01/pod1-block1`), then delete the file. Same open item as
+  below: it is still not in the flash log either.
+- Redo the Sodola's VLAN config before it goes back to the home lab.
+- Optional: a console command to scan the probe bus and print
+  readings, so bench checks do not need a reboot or MQTT.
 
 ## 2026-12-09: cores fixed and recorded, tools/flash-core.sh
 
