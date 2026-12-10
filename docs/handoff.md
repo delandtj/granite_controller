@@ -79,8 +79,7 @@ network with a DS18B20 probe. Done.
 - **DS18B20 probe pinout** (controller-fd J4-J7, JST-PH 3p, from the
   netlist): pin 1 +3V3 = red, pin 2 OW_DATA = yellow, pin 3 GND =
   black. One probe on the bus, found at boot (`probes: 1 on the bus`).
-  There is no console command for probe values; the count is only in
-  the boot log, and readings go out over MQTT (off on this board).
+  Console `probes` / `probes scan` show them (added later that day).
 - **Fixed (179dd01, pushed): a link that came up after boot needed a
   reboot.** `bring_up` in granite-fw/src/platform/net.rs returned the
   10 s link-wait timeout with `?`, which dropped the W5500 driver and
@@ -105,8 +104,10 @@ Next steps:
   (`cph01/pod1-block1`), then delete the file. Same open item as
   below: it is still not in the flash log either.
 - Redo the Sodola's VLAN config before it goes back to the home lab.
-- Optional: a console command to scan the probe bus and print
-  readings, so bench checks do not need a reboot or MQTT.
+- Done the same day: console `probes` (last readings from the sense
+  task's snapshot) and `probes scan` (rescan, wait for the fresh read).
+  Two probes on granite-b52b8f: 170b25541f934428 and 910625917adf9428,
+  ~24-25 C on the desk.
 
 ## 2026-12-09: cores fixed and recorded, tools/flash-core.sh
 

@@ -69,6 +69,8 @@ commands:
   log [n]               last n lines of the log ring (default 40)
   stacks                per-task stack headroom, worst first
   link                  plane link: kind, frames, errors, bus state
+  probes                1-wire probes: rom id, name, last reading
+  probes scan           walk the bus again, then show the fresh reading
   i2c scan              addresses answering on the external bus (J8/J9)
   i2c read <a> <n>      read n bytes from address a
   i2c rreg <a> <r> <n>  write register r, read n bytes back
@@ -297,8 +299,69 @@ fn handle(platform: &Platform, input: &str) {
             }
         }
         "i2c" => cmd_i2c(rest),
+        "probes" => cmd_probes(platform, rest),
         other => say(&format!("err: unknown command `{other}`; try `help`")),
     }
+}
+
+/// How long `probes scan` waits for the sense task's fresh reading: one
+/// sense tick, the scan, and up to 750 ms of conversion per probe.
+const PROBE_SCAN_WAIT: Duration = Duration::from_secs(10);
+
+/// `probes` and `probes scan`.
+///
+/// The console never touches the 1-wire bus: the sense task owns it (its
+/// timing does not survive two users). `probes` prints the sense task's
+/// last snapshot; `probes scan` raises the same flag as the `probe_scan`
+/// command and waits until a reading newer than the request lands.
+fn cmd_probes(platform: &Platform, rest: &str) {
+    match rest {
+        "" => {}
+        "scan" => {
+            let asked = super::now_ms();
+            crate::hw::probes::SCAN_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            say("probes: scan requested, waiting for the reading");
+            let deadline = asked + PROBE_SCAN_WAIT.as_millis() as u64;
+            loop {
+                let fresh = platform.observed.read().is_ok_and(|o| {
+                    o.probes.first().is_some_and(|p| p.ts_ms >= asked)
+                });
+                if fresh || super::now_ms() >= deadline {
+                    if !fresh {
+                        say("probes: no fresh reading yet (a firmware image coming in holds the bus, or none found); last snapshot:");
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+        other => {
+            say(&format!("err: unknown `probes {other}`; try `probes` or `probes scan`"));
+            return;
+        }
+    }
+
+    let Ok(observed) = platform.observed.read() else {
+        say("err: the snapshot is not readable");
+        return;
+    };
+    if observed.probes.is_empty() {
+        say("probes: none on the bus (or not read yet; try `probes scan`)");
+        return;
+    }
+    let now = super::now_ms();
+    for p in &observed.probes {
+        let rom = granite_core::hal::rom_id_hex(p.rom);
+        // A probe from the bus scan carries its ROM id as its name.
+        let name = if p.name == rom { "-" } else { p.name.as_str() };
+        let temp = match p.centi_c {
+            Some(c) => format!("{:>7.2} C", f32::from(c) / 100.0),
+            None => "   no answer".to_string(),
+        };
+        let age = now.saturating_sub(p.ts_ms) / 1000;
+        say(&format!("{rom}  {name:<16} {temp}   read {age} s ago"));
+    }
+    say(&format!("-- {} probe(s)", observed.probes.len()));
 }
 
 /// `crash`, `crash ack`, `crash clear` (ADR 0007 component 7), and with

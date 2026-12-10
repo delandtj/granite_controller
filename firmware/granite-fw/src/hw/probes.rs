@@ -48,6 +48,12 @@ const CONVERT_VALID_MS: u64 = 2_000;
 /// Reading below this means "power-on default", i.e. no conversion yet.
 const POWER_ON_RAW: i16 = 0x0550;
 
+/// Set by a `probe_scan` command or the console's `probes scan`; the
+/// sense task, which owns the bus, walks it on its next tick and clears
+/// the flag.
+pub static SCAN_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// [`Probes`] over the 1-wire bus.
 pub struct OneWireProbes {
     bus: Option<esp_idf_hal::onewire::OWDriver<'static>>,

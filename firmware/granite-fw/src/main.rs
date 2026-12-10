@@ -27,7 +27,7 @@
 #[allow(unused_imports)]
 use granite_fw as _;
 
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -74,9 +74,8 @@ const SENSE_TICK: Duration = Duration::from_secs(1);
 /// list comes from the bus rather than the configuration, so a probe
 /// plugged in later shows up without a reboot.
 const PROBE_RESCAN_MS: u64 = 60_000;
-/// Set by a `probe_scan` command; the sense task, which owns the bus,
-/// walks it on its next tick and clears the flag.
-static PROBE_SCAN: AtomicBool = AtomicBool::new(false);
+/// The sense task's rescan flag (the console sets it too).
+use hw::probes::SCAN_REQUESTED as PROBE_SCAN;
 /// How often the config watcher looks for a `sec.modbus` change and
 /// refreshes the broker state the status page reads.
 const CONFIG_WATCH: Duration = Duration::from_secs(5);
