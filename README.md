@@ -39,7 +39,7 @@ on top of granite_controller's history, so both histories are here.
   plane-fd (plane core firmware), mcp2518fd (CAN FD driver), granite-sim
   (host simulator), granite-fw (the controller-fd ESP32-C6 binary), web
   (setup page). See firmware/README.md.
-- docs: hardware ADRs 0001-0008, plane requirements, module interface,
+- docs: hardware ADRs 0001-0009, plane requirements, module interface,
   controller specs, handoff. Firmware ADRs 0001-0007 in
   firmware/docs/adr.
 - attic: superseded designs, kept for reference, not maintained.
