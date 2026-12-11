@@ -229,9 +229,8 @@ Four wires per node, from the slot to the motherboard's front-panel
 header. The header is on the other side of the plane, so the cable is
 about 0.6 m: a JST GH 4p housing at the slot, single 2.54 mm
 Dupont-style housings (one per wire) at the motherboard. The AXB35-03
-pinout is below (from the board layout). **Open**: how it drives its
-power LED (voltage, series resistor) is not measured; meter it before
-plugging in. PWR_SW and RST_SW go on the switch pins that are not
+pinout and its power LED drive are below (from the board's layout and
+schematic). PWR_SW and RST_SW go on the switch pins that are not
 ground; the header's ground pins stay open.
 
 | Pin | Signal | AXB35-03 header pin |
@@ -245,6 +244,12 @@ The AXB35-03 header is the Intel-style 2x5 with pin 10 keyed, pin 1
 the square pad: 1 HDD LED+, 2 PLED+, 3 HDD LED- (SSD_LED), 4 PLED-,
 5 GND, 6 power button, 7 reset button, 8 GND, 9 GND. Pins 1, 3, 5, 8
 and 9 stay empty.
+
+The AXB35-03 drives the power LED from its always-on 3.3 V through
+1 kohm on pin 2; pin 4 pulls low while the board runs. With the unit's
+220 ohm and the optocoupler that is about 1.6 mA, plenty for the
+sense input. Confirm once on the first board: about 1.6 mA from pin 2
+to pin 4 with the board running, none with it soft-off.
 
 How it works, and what to check on your motherboard:
 

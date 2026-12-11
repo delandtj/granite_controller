@@ -222,8 +222,11 @@ Mon 2026-11-23, controller and plane boards arrive (a carrier half is printed):
   Presses return through the 19 V cable, so they need it plugged in. AXB35-03 header
   pinout from the board layout (2026-12-11), Intel-style 2x5, pin 10 keyed: 1 HDD LED+,
   2 PLED+, 3 SSD_LED, 4 PWR_LED_N_GRE, 5 GND, 6 PWRBTN_IN_N, 7 RESET_BUTTON#, 8 GND, 9 GND.
-  Cable: GH 1-4 -> header 6, 7, 2, 4 (cabling/node.yml, site book updated). Still to meter:
-  PLED drive voltage and current pin 2 -> 4 (the TLP291 needs about 1 mA or more)
+  Cable: GH 1-4 -> header 6, 7, 2, 4 (cabling/node.yml, site book updated). LED drive from
+  the AXB35 schematic: pin 2 = 3.3 V always-on through 1k (R62; R42 1k to 5 V not fitted),
+  pin 4 PWR_LED_N_GRE pulled low when on: ~1.6 mA through 220 R + TLP291, 47k collector
+  pull-up needs ~70 uA, large margin. To confirm on the first board: ~3 mA pin 2 -> 4
+  on the meter running, none soft-off (pin 4 must not sink when the board is off)
 - to order for the front panel cables (urgent, asked 2026-11-21): JST GH series, 1.25 mm,
   4 positions, latching. Housing GHR-04V-S, contacts SSHL-002T-P0.2 (26 to 30 AWG); shops
   list it as "JST GH 1.25 mm 4-pin" ("GHR" is only the housing's part-number prefix).

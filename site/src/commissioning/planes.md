@@ -214,8 +214,7 @@ Per slot:
   J52 (slot B) to the motherboard's front-panel header: 1 PWR_SW,
   2 RST_SW, 3 PLED+, 4 PLED-, to AXB35-03 header pins 6, 7, 2 and 4.
   JST GH at the slot, single 2.54 mm housings at the motherboard.
-  **Open**: the power LED drive is not measured; meter it first. The
-  power LED input is polarised. The
+  The power LED input is polarised. The
   button contacts close to the slot's ground, the same ground as the
   node power cable, so the node power cable must be connected for
   presses to work. Details in

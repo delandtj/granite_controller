@@ -161,7 +161,7 @@ meter, all power off, ribbon A on: JP301 pin 1 to pin 3 reads about
 
 <div class="tw"><table class="wide"><thead><tr><th>GH pin</th><th>Way</th><th>Signal</th><th>Motherboard pin</th></tr></thead><tbody><tr><td>1</td><td>red stripe</td><td>PWR_SW</td><td>6, PWRBTN_IN_N</td></tr><tr><td>2</td><td>2nd</td><td>RST_SW</td><td>7, RESET_BUTTON#</td></tr><tr><td>3</td><td>3rd</td><td>PLED+</td><td>2, PLED+</td></tr><tr><td>4</td><td>4th</td><td>PLED-</td><td>4, PWR_LED_N_GRE</td></tr></tbody></table></div>
 
-<div class="note hold"><b>Hold for the motherboard end:</b> the AXB35-03 pinout is known (pin numbers above, Intel-style 2x5, pin 1 the square pad, pin 10 keyed), but how it drives the power LED is not measured. Check as below before the first cable is plugged in.</div>
+<div class="note hold"><b>Hold for the motherboard end:</b> the AXB35-03 pinout is known (pin numbers above, Intel-style 2x5, pin 1 the square pad, pin 10 keyed), and so is its power LED drive (3.3 V always-on through 1 kohm on pin 2, pin 4 pulled low while running). Confirm both on the first board as below.</div>
 
 ### First, find the pins on the motherboard
 
@@ -169,11 +169,11 @@ meter, all power off, ribbon A on: JP301 pin 1 to pin 3 reads about
    ground, for example the metal shell of its network socket: all
    three should beep, pins 6 and 7 should not. **Leave the grounds
    empty.**
-2. With the node running from its own adapter, measure DC volts from
-   pin 2 (red probe) to pin 4: positive and roughly 3 to 5 V means the
-   pinout holds. Then the current with the meter on mA across the same
-   two pins: it is what the optocoupler will get (it needs about 1 mA
-   or more).
+2. With the node running from its own adapter, put the meter on mA
+   from pin 2 (red probe) to pin 4: about 3 mA (the board's 1 kohm
+   alone) says the pinout holds. Shut the node down with the adapter
+   still in: no current. With the cable's 220 ohm and the optocoupler
+   in the loop it becomes about 1.6 mA.
 3. Write the result down and have it checked. It is the same for all
    eight boards of one type.
 
@@ -319,7 +319,7 @@ with a tie-on tag, not a sticker.
 
 ## For the engineer to clear
 
-<div class="tw"><table class="wide"><thead><tr><th>Open point</th><th>Holds</th></tr></thead><tbody><tr><td>Male IDC plugs (2x7 and 2x3, for 1.27 mm flat cable) for the core end of the two core ribbons. The cable and the unit-end sockets are on the order list; the plugs are not found yet.</td><td>B, C</td></tr><tr><td>Male plug fit in the core's right-angle sockets, and room between neighbouring plugs (7.4 mm between the end pins of B and C).</td><td>B, C</td></tr><tr><td>19 V barrel plug: measure the node jack, and find a plug rated for 6.3 A (the best found so far are rated 5 A).</td><td>E</td></tr><tr><td>Motherboard front-panel header pinout and LED drive.</td><td>D</td></tr><tr><td>Switch 12 V plug size and polarity.</td><td>G</td></tr><tr><td>Soak test of flat cable, connectors and housings. Halogen-free does not mean oil-proof.</td><td>all</td></tr><tr><td>Revisit, not a hold: protection of the core and switch-supply leads (0.75 mm2). None of their own for now and no block fuse (decided 2026-12-01), so a short on them is cleared only by a supply fuse sized for a whole block. The switch supply's datasheet also leaves an input fuse to the installer.</td><td>F (built as drawn)</td></tr></tbody></table></div>
+<div class="tw"><table class="wide"><thead><tr><th>Open point</th><th>Holds</th></tr></thead><tbody><tr><td>Male IDC plugs (2x7 and 2x3, for 1.27 mm flat cable) for the core end of the two core ribbons. The cable and the unit-end sockets are on the order list; the plugs are not found yet.</td><td>B, C</td></tr><tr><td>Male plug fit in the core's right-angle sockets, and room between neighbouring plugs (7.4 mm between the end pins of B and C).</td><td>B, C</td></tr><tr><td>19 V barrel plug: measure the node jack, and find a plug rated for 6.3 A (the best found so far are rated 5 A).</td><td>E</td></tr><tr><td>Motherboard front-panel header: pinout and LED drive known from the AXB35-03 schematic, to confirm on the first board.</td><td>D</td></tr><tr><td>Switch 12 V plug size and polarity.</td><td>G</td></tr><tr><td>Soak test of flat cable, connectors and housings. Halogen-free does not mean oil-proof.</td><td>all</td></tr><tr><td>Revisit, not a hold: protection of the core and switch-supply leads (0.75 mm2). None of their own for now and no block fuse (decided 2026-12-01), so a short on them is cleared only by a supply fuse sized for a whole block. The switch supply's datasheet also leaves an input fuse to the installer.</td><td>F (built as drawn)</td></tr></tbody></table></div>
 
 <p class="src">Ported from the workshop guide draft of 22 Nov 2026 and brought up to date with the decisions of 2026-12-01 (no block fuse, 16 mm2 feed, the thin leads to revisit, units on pins and clips). Checked against <code>cabling/</code>, <code>docs/block-cabling.md</code> and <code>docs/block-bom.md</code>. Not yet tried on a real block.</p>
 

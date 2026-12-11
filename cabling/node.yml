@@ -11,8 +11,10 @@ metadata:
     AXB35-03 front-panel header pinout from the board layout
     (2026-12-11), Intel-style 2x5 with pin 10 keyed: 1 HDD LED+,
     2 PLED+, 3 HDD LED- (SSD_LED), 4 PLED- (PWR_LED_N_GRE),
-    5 GND, 6 PWRBTN_IN_N, 7 RESET_BUTTON#, 8 GND, 9 GND. The power
-    LED drive (voltage, series resistor) is still to meter.
+    5 GND, 6 PWRBTN_IN_N, 7 RESET_BUTTON#, 8 GND, 9 GND. LED drive
+    from the schematic: pin 2 = 3.3 V always-on through 1k, pin 4
+    pulled low when on; with the unit's 220 R and the TLP291 about
+    1.6 mA. Buttons: pin 6 and 7 each through 1k to their nets.
 
 connectors:
   UNIT_19V:

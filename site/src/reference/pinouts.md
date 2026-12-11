@@ -420,7 +420,8 @@ through a FET gated by PRESS_EN: no PRESS_EN, no press. Mate: GHR-04V-S
 housing, SSHL-002T-P0.2 contacts. At the AXB35-03 the four wires go to
 header pins 6 (power button), 7 (reset), 2 (PLED+) and 4 (PLED-,
 PWR_LED_N_GRE); see [Connections](../planning/connections.md#front-panel-j2-j52).
-The motherboard's power LED drive is not measured yet.
+The AXB35-03 drives the power LED from 3.3 V always-on through 1 kohm:
+about 1.6 mA through the TLP291 with the board on.
 
 ### J3, J53 - module aux socket (2x3, 1.27 mm)
 
