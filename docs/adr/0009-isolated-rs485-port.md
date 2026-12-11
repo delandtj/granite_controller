@@ -2,6 +2,9 @@
 
 **Status**: Proposed
 **Date**: 2026-12-11
+**Updated**: 2026-12-11 (DE moves from DRY_IN4 to GPIO22 with the W5500
+polled, four dry inputs kept; the C6 is at its pin limit; bench test for
+the polled W5500)
 
 Related: docs/adr/0003-plane-tile-and-module-interface.md (decision 14:
 the ground boundary), docs/adr/0006-plane-link-can-fd.md (decision 4:
@@ -51,6 +54,12 @@ Constraints on controller-fd today (netlist, 2026-12-11):
   4/10/11/15 DRY_IN3/1/2/4, 5 VIN_SENSE, 6/7 local I2C, 9 BOOT,
   12/13 USB, 16/17 1-wire (UART0), 18-23 W5500 on SPI2. GPIO14 is not on
   the module.
+- **The C6 is at its pin limit.** 31 GPIOs, 7 taken by the module's
+  flash, 22 on the WROOM-1's pads, 3 of those fixed (USB, BOOT). This
+  ADR frees its pins by borrowing (STB strapped, W5500 polled); the
+  cheap borrowing is then used up. **The next new feature that needs
+  pins means a different MCU** (ESP32-P4 with its own Ethernet MAC and
+  an RMII PHY instead of the W5500, or an ESP32-S3), not another trick.
 - Power: 12 V from the first core's isolated AUX_12V, budgeted at a few
   watts (ADR 0006 decision 4); the controller needs ~2 W today.
 - Ground domains (block-cabling.md): bus ground (supplies, units, nodes,
@@ -84,9 +93,14 @@ Constraints on controller-fd today (netlist, 2026-12-11):
    - RXD on **GPIO0**, freed by **strapping the TCAN1044V STB low** with
      a 10 k resistor to GND. Firmware only ever drives STB low today
      (`hw::can_link`), so nothing is lost but the option of standby.
-   - DE on **GPIO15**, taken from DRY_IN4, 10 k pull-down so the driver
-     is off through reset and boot. **Dry inputs go from 4 to 3.**
-     (See Open Questions: keeping four costs an SPI UART bridge.)
+   - DE on **GPIO22**, freed by **polling the W5500** instead of using
+     its INTn (ESP-IDF `poll_period_ms`, esp-idf-svc 0.53
+     `SpiEventSource`; default period 10 ms). 10 k pull-down on DE so
+     the driver is off through reset and boot. W5500 INTn left open.
+     **All four dry inputs stay.** Polling is proven on the current
+     controller-fd before the schematic (bench test below); if it fails,
+     the fallback is GPIO17 (1-wire on one pin through the RMT), and only
+     after that DRY_IN4.
 5. **Bus side protection, sized for an indoor cable of a few metres**:
    SM712 (asymmetric -7 / +12 V TVS made for RS-485) across A / B to
    ISO_GND, no GDT, no PTC. The cable never leaves the container.
@@ -129,7 +143,7 @@ changes.
 
 1. **Isolated transceiver** (controller-fd, new sheet `rs485`)
    - U-iso: ISOW1412 / ADM2587E / CA-IS2092W, SOIC-16W class.
-   - Logic side: +3V3, GND, TXD (GPIO8), RXD (GPIO0), DE (GPIO15),
+   - Logic side: +3V3, GND, TXD (GPIO8), RXD (GPIO0), DE (GPIO22),
      /RE to GND. Decoupling per datasheet.
    - Bus side: ISO_VCC (internal DC/DC output, its caps only), ISO_GND,
      A, B.
@@ -144,9 +158,8 @@ changes.
      bias, DNP; JST-XH 3p J-RS485.
 3. **CAN STB change** (canlink sheet)
    - TCAN1044V STB: from GPIO0 to 10 k to GND. Always normal mode.
-4. **Dry inputs** (expansion sheet)
-   - DRY_IN4 and its RC (R58 / C50 class) removed; J10 keeps its 5-pin
-     housing, pin 4 not connected, or moves to a 4-pin housing.
+4. **W5500 INTn** (ethernet sheet)
+   - ETH_INT net removed; INTn not connected. GPIO22 becomes RS485_DE.
 5. **granite-fw**
    - `hw::rs485`: UART1 setup in RS-485 half-duplex mode, RTU framing
      (3.5-character gap), CRC, collision and timeout counters.
@@ -159,7 +172,8 @@ changes.
      unavailable).
    - `hw::can_link`: no STB pin any more on the new rev (a board
      feature or a pin-map flag, like `link-canfd`).
-   - `hw::dry`: three pins on the new rev.
+   - `platform::net`: the W5500 in polling mode (no INT pin), on every
+     board once the bench test passes, so one image serves both revs.
 
 ### Data Flow / Interaction
 
@@ -197,12 +211,13 @@ changes.
 ### SPI UART bridge (SC16IS740 / SC16IS750 class) on SPI2
 - **The idea**: a UART on the shared SPI bus, CS on GPIO8, polled (no
   IRQ pin); it has its own automatic RS-485 RTS control.
-- **Optimizes for**: keeping all four dry inputs and GPIO0's STB.
+- **Optimizes for**: keeping GPIO0's STB and the W5500 interrupt.
 - **Sharpest tradeoff**: a third device on the bus that carries
   Ethernet and the plane link, a 64-byte FIFO to poll, one more chip and
   driver to own.
-- **Bets on**: four dry inputs per controller being worth more than a
-  simpler RS-485 path. Revive this if the user wants four inputs.
+- **Bets on**: the W5500 interrupt and the CAN standby being worth
+  more than a simpler RS-485 path. Revive this if polling fails the
+  bench test and the 1-wire fallback does too.
 
 ### Auto-direction (no DE), as on the module
 - **The idea**: copy the 74HC04 one-shot, or a transceiver with built-in
@@ -247,8 +262,11 @@ changes.
   (firmware ADR 0001) would need later.
 
 ### Negative
-- One dry input fewer (4 -> 3).
 - The TCAN1044V cannot be put in standby from firmware any more.
+- The W5500 is polled: up to one poll period (10 ms) more latency on
+  every received frame, slower incoming TCP (OTA uploads), ~100 SPI
+  status reads a second on the bus shared with the CAN controller.
+- No spare GPIO left at all; see Context, "the C6 is at its pin limit".
 - ~0.1-0.3 W more on a 12 V supply already called tight (the core's
   AUX_12V), even with the port off (the integrated DC/DC runs whenever
   +3V3 is up, unless the part has an enable and it gets a pin; it
@@ -314,9 +332,10 @@ supplies' terminals are known.
 
 ### Decisions you will probably want to tweak
 
-- **Dry inputs 4 -> 3 to free DE**
-  - Choice: GPIO15 from DRY_IN4.
-  - Alternative: SPI UART bridge, four inputs kept.
+- **W5500 polled to free DE**
+  - Choice: GPIO22 from ETH_INT, polling at 10 ms.
+  - Alternative: GPIO17 (probes on one pin through the RMT), or
+    GPIO15 from DRY_IN4.
   - Cost to change later: low before the schematic; a board rev after.
 - **Port on every controller**
   - Choice: populated on all, off by config.
@@ -340,27 +359,65 @@ supplies' terminals are known.
 - Single-chip isolated transceiver stock at LCSC. Default: ISOW1412.
   Pivot signal: none of the three in stock; then the two-part
   alternative.
+- W5500 polling. Default: 10 ms is fine. Pivot signal: the bench test
+  below fails a threshold; then the 1-wire fallback for DE.
 - 12 V budget. Default: the port fits. Pivot signal: the bench
   measurement of a controller + port over the core's AUX_12V shows less
   than ~20 % headroom; then DNP on non-masters.
 
 ### The mechanical work
 
-- Schematic: new rs485 sheet, STB strap, DRY_IN4 removed; ERC.
+- Schematic: new rs485 sheet, STB strap, ETH_INT removed; ERC.
 - Layout: placement study, barrier keep-out, In1 / In2 cut-outs; DRC;
   pcbkit flow.
 - Firmware: `hw::rs485`, RTU core in granite-core with host tests
   (framing, CRC, gateway policy), gateway route in `modbus.rs`, `rs485`
   config section and setup page fields, a board-rev pin-map switch for
-  STB and the dry inputs, console `rs485` (counters, a one-shot read).
+  STB, console `rs485` (counters, a one-shot read).
 - Bench: the user's isolated module on a USB-UART as the far end, then
   one CB3000.
 - Docs: site book (commissioning: which controller is master, the
   jumper), block-cabling.md (the RS-485 run and its topology).
 
+### Bench test: the W5500 polled (before the schematic)
+
+Runs on today's controller-fd; no hardware change, GPIO22 simply not
+used.
+
+- **Build**: granite-fw with a `eth-poll` cargo feature (to add) that
+  builds the W5500 driver with `SpiEventSource` polling at
+  `poll_period_ms` (10 ms; also try 5 and 20) and does not claim GPIO22.
+  The log line at bring-up says which mode runs.
+- **Board and network**: granite-b52b8f on the lab switch, the laptop on
+  the same switch, no other load. The CAN link connected to a core if
+  one is at hand (for the shared-bus check), else without.
+- **Baseline first**: the same tests on the current interrupt image,
+  same day, same setup.
+- **Measurements**, each with the INT image and the poll image:
+  1. `ping -c 200 -i 0.2`: avg / max RTT. Expect avg +~5 ms, max +~10.
+  2. Setup page cold load (browser dev tools, cache off): total time.
+  3. OTA upload of a full image over HTTPS: wall time.
+  4. Request bursts, read-only (no commands that could move a node):
+     1000 back-to-back Modbus TCP input-register reads (`mbpoll`,
+     laptop on the allow-list) and 200 HTTPS GETs of the status page;
+     count timeouts and errors.
+  5. Flood: `ping -f -s 1400` for 30 s from the laptop; the controller
+     stays up, recovers, no watchdog, no stuck receive afterwards.
+  6. With a core on the link: CAN frame error and retry counters during
+     tests 3 and 5, against the INT baseline.
+  7. 24 h soak with the normal MQTT / HTTPS load: no receive stall
+     (heartbeat continuous, no `link down` without a cable pull).
+- **Pass**: tests 1-3 within 2x the baseline time, 4 has no timeouts
+  or errors, 5 and 7 recover with no reboot, 6 shows no rise in CAN
+  errors.
+  Then polling becomes the default on every board, the schematic frees
+  GPIO22, and this ADR's pin plan stands.
+- **Fail**: DE goes to GPIO17 (1-wire through the RMT, its own bench
+  test), and this section records the numbers that failed.
+
 ### Review asks
 
-1. Dry inputs: drop to 3 (this ADR), or keep 4 with an SPI UART bridge?
+1. W5500 polled to free DE (four dry inputs kept), as now proposed?
 2. Port populated on every controller, or only on one per pod?
 3. Gateway writes: opt-in per controller as proposed, or never (reads
    only, setpoints through a typed command)?
@@ -374,7 +431,8 @@ supplies' terminals are known.
 - [ ] CB3000 RS-485: register map, baud / parity, isolated or on the
       output negative? (Decides how critical the isolation is and the
       gateway's range checks.)
-- [ ] Dry inputs: is 3 enough per block? (Review ask 1.)
+- [ ] Does the W5500 bench test pass at 10 ms? (Decides GPIO22 or
+      GPIO17 for DE.)
 - [ ] Gateway only, or the controller owns the supplies (snapshot,
       MQTT, typed commands)?
 
