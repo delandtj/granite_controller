@@ -183,6 +183,12 @@ they sit on the carrier's pin standoffs with clips (next section).
   The infra frame got a pocket in its ledge for the first node's cooler; the fins end 0.3 mm from
   the switch at its assumed size. `frame_k129.*` (a 47.6 mm deep variant) is obsolete.
 - Other candidate: Lori LGA115X-1U-P11, 88 x 88 x 23, full copper, 3 to 15 days lead time.
+- 2026-12-11, first AXB35 boards on the bench: the K129 screwed fully down leaves its base
+  about 2 mm above the chip, as the 2.1 mm check below predicted (posts 3.8, chip 1.7, the
+  K129's pad barely proud). Needs a copper shim/pedestal. Next: measure the gap exactly
+  (solder-wire or putty crush test), see how the K129 screws load the base (springs?), then
+  size the shim at gap + a few tenths so the base lifts off the posts and the springs carry
+  the load. The cooler then rises only by those tenths (3.5 mm stays free behind it).
 
 ## Open checks (also on the page under "Bench checks")
 
