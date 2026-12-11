@@ -189,6 +189,20 @@ they sit on the carrier's pin standoffs with clips (next section).
   (solder-wire or putty crush test), see how the K129 screws load the base (springs?), then
   size the shim at gap + a few tenths so the base lifts off the posts and the springs carry
   the load. The cooler then rises only by those tenths (3.5 mm stays free behind it).
+- 2026-12-11, later: the Chinese 20 mm cooler presses lightly on the chip. What stops it is
+  the screws (M3, not M2) bottoming before the springs load the base. User's plan: longer M3
+  screws, only the 2 holes on the diagonal through the core, a Thermal Grizzly KryoSheet
+  (needs little pressure, does not wash out in the fluid). Notes:
+  - Longer screws only help if the thread runs out (shank on the post); if the tip hits
+    the bottom of the hole, a shorter screw compresses the spring more. Check without the
+    cooler first.
+  - KryoSheet is graphite, electrically conductive: cut it to the dies with a margin, so no
+    corner or flake can reach the package caps around the bare dies.
+  - Two screws make a hinge along the diagonal: tighten a half turn each, alternating, and
+    check the free corners do not rock (upright board, fluid flow). If they do: a third
+    screw or a spacer of exact height under a free corner.
+  - Check: lift once and read the imprint on the sheet (all dies), then temperature under
+    a long all-core load in the fluid.
 
 ## Open checks (also on the page under "Bench checks")
 
