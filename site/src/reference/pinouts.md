@@ -417,8 +417,10 @@ chosen yet and the jack's polarity is to be metered.
 
 The photoMOS LEDs are driven by the unit's TCA6424A (0x22) and return
 through a FET gated by PRESS_EN: no PRESS_EN, no press. Mate: GHR-04V-S
-housing, SSHL-002T-P0.2 contacts. The motherboard end of the cable and
-the motherboard's front-panel pinout are not confirmed.
+housing, SSHL-002T-P0.2 contacts. At the AXB35-03 the four wires go to
+header pins 6 (power button), 7 (reset), 2 (PLED+) and 4 (PLED-,
+PWR_LED_N_GRE); see [Connections](../planning/connections.md#front-panel-j2-j52).
+The motherboard's power LED drive is not measured yet.
 
 ### J3, J53 - module aux socket (2x3, 1.27 mm)
 

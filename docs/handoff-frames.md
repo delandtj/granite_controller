@@ -219,10 +219,11 @@ Mon 2026-11-23, controller and plane boards arrive (a carrier half is printed):
   into J2 beside the moved clip (about 0.5 mm in the model)
 - front panel cable: the unit connector is 4 pins (JST GH: 1 PWR_SW, 2 RST_SW, 3 PLED+,
   4 PLED-), by design one less than controller rev C (JST PH 5p with node GND on pin 3).
-  Presses return through the 19 V cable, so they need it plugged in. With a meter on the
-  AXB35 header before making cables: which pin of each button is ground (wire the other,
-  leave ground open), and polarity and voltage of the power LED pins. The pinout is
-  unconfirmed in the electronics repo (cabling/node.yml, site/src/reference/pinouts.md)
+  Presses return through the 19 V cable, so they need it plugged in. AXB35-03 header
+  pinout from the board layout (2026-12-11), Intel-style 2x5, pin 10 keyed: 1 HDD LED+,
+  2 PLED+, 3 SSD_LED, 4 PWR_LED_N_GRE, 5 GND, 6 PWRBTN_IN_N, 7 RESET_BUTTON#, 8 GND, 9 GND.
+  Cable: GH 1-4 -> header 6, 7, 2, 4 (cabling/node.yml, site book updated). Still to meter:
+  PLED drive voltage and current pin 2 -> 4 (the TLP291 needs about 1 mA or more)
 - to order for the front panel cables (urgent, asked 2026-11-21): JST GH series, 1.25 mm,
   4 positions, latching. Housing GHR-04V-S, contacts SSHL-002T-P0.2 (26 to 30 AWG); shops
   list it as "JST GH 1.25 mm 4-pin" ("GHR" is only the housing's part-number prefix).

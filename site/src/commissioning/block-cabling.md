@@ -159,19 +159,21 @@ meter, all power off, ribbon A on: JP301 pin 1 to pin 3 reads about
 
 <div class="draw"><svg viewBox="0 0 630 390" style="min-width:460px;max-width:630px" role="img" aria-label="The front-panel cable leaves the bottom of the plane, crosses under the motherboard and rises on the far side"><rect x="170" y="56" width="370" height="290" rx="2" fill="none" stroke="var(--cb-soft)" stroke-width="1.5"/><text x="355" y="82" font-size="14" fill="var(--cb-soft)" text-anchor="middle">one node frame, seen from the infra end</text><text x="355" y="106" font-size="14" fill="var(--cb-soft)" text-anchor="middle">216 mm across</text><rect x="204" y="120" width="300" height="188" rx="2" fill="var(--cb-board)" stroke="var(--cb-boardline)" stroke-width="1.5"/><text x="354" y="208" font-size="17" fill="var(--cb-ink)" text-anchor="middle" font-weight="700">motherboard</text><rect x="106" y="140" width="40" height="146" rx="2" fill="var(--cb-board)" stroke="var(--cb-boardline)" stroke-width="1.5"/><text x="126" y="128" font-size="15" fill="var(--cb-ink)" text-anchor="middle" font-weight="700">plane</text><text x="8" y="262" font-size="14" fill="var(--cb-ink)" text-anchor="start">GH plug,</text><text x="8" y="280" font-size="14" fill="var(--cb-ink)" text-anchor="start">bottom edge</text><rect x="112" y="274" width="28" height="14" rx="2" fill="var(--cb-sheet)" stroke="var(--cb-D)" stroke-width="1.5"/><rect x="472" y="160" width="26" height="56" rx="2" fill="var(--cb-sheet)" stroke="var(--cb-D)" stroke-width="1.5"/><text x="548" y="180" font-size="15" fill="var(--cb-ink)" text-anchor="start" font-weight="700">header</text><text x="548" y="199" font-size="14" fill="var(--cb-soft)" text-anchor="start">far side</text><path d="M126 288 V326 H522 V188 H498" fill="none" stroke="var(--cb-D)" stroke-width="5" stroke-linejoin="round"/><circle cx="330" cy="326" r="14" fill="var(--cb-D)" stroke="var(--cb-D)" stroke-width="1.5"/><text x="330" y="332" font-size="17" fill="var(--cb-tag)" text-anchor="middle" font-weight="700">D</text><text x="355" y="372" font-size="14" fill="var(--cb-soft)" text-anchor="middle">down, under the board along the frame, up the far side</text></svg></div>
 
-<div class="tw"><table class="wide"><thead><tr><th>GH pin</th><th>Way</th><th>Signal</th><th>Motherboard pin</th></tr></thead><tbody><tr><td>1</td><td>red stripe</td><td>PWR_SW</td><td>power switch, the pin that is <b>not</b> ground</td></tr><tr><td>2</td><td>2nd</td><td>RST_SW</td><td>reset switch, the pin that is <b>not</b> ground</td></tr><tr><td>3</td><td>3rd</td><td>PLED+</td><td>power LED plus</td></tr><tr><td>4</td><td>4th</td><td>PLED-</td><td>power LED minus</td></tr></tbody></table></div>
+<div class="tw"><table class="wide"><thead><tr><th>GH pin</th><th>Way</th><th>Signal</th><th>Motherboard pin</th></tr></thead><tbody><tr><td>1</td><td>red stripe</td><td>PWR_SW</td><td>6, PWRBTN_IN_N</td></tr><tr><td>2</td><td>2nd</td><td>RST_SW</td><td>7, RESET_BUTTON#</td></tr><tr><td>3</td><td>3rd</td><td>PLED+</td><td>2, PLED+</td></tr><tr><td>4</td><td>4th</td><td>PLED-</td><td>4, PWR_LED_N_GRE</td></tr></tbody></table></div>
 
-<div class="note hold"><b>Hold for the motherboard end:</b> the header's pinout and how it drives the power LED are not confirmed. Find them as below and have them checked before the first cable is plugged in.</div>
+<div class="note hold"><b>Hold for the motherboard end:</b> the AXB35-03 pinout is known (pin numbers above, Intel-style 2x5, pin 1 the square pad, pin 10 keyed), but how it drives the power LED is not measured. Check as below before the first cable is plugged in.</div>
 
 ### First, find the pins on the motherboard
 
-1. With the node unpowered, beep from each switch pin to the
-   motherboard's ground, for example the metal shell of its network
-   socket. The one that beeps is ground. **Leave it empty** and use its
-   partner.
-2. With the node running from its own adapter, measure DC volts across
-   the two power LED pins. When the reading is positive, the red probe
-   is on plus.
+1. With the node unpowered, beep pins 5, 8 and 9 to the motherboard's
+   ground, for example the metal shell of its network socket: all
+   three should beep, pins 6 and 7 should not. **Leave the grounds
+   empty.**
+2. With the node running from its own adapter, measure DC volts from
+   pin 2 (red probe) to pin 4: positive and roughly 3 to 5 V means the
+   pinout holds. Then the current with the meter on mA across the same
+   two pins: it is what the optocoupler will get (it needs about 1 mA
+   or more).
 3. Write the result down and have it checked. It is the same for all
    eight boards of one type.
 

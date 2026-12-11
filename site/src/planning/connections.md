@@ -228,18 +228,23 @@ the input strip.
 Four wires per node, from the slot to the motherboard's front-panel
 header. The header is on the other side of the plane, so the cable is
 about 0.6 m: a JST GH 4p housing at the slot, single 2.54 mm
-Dupont-style housings (one per wire) at the motherboard. **Open**: the
-motherboard's front-panel pinout and how it drives its power LED are
-not confirmed; meter the header before plugging in. PWR_SW and RST_SW
-go on the switch pins that are not ground; the header's ground pins
-stay open.
+Dupont-style housings (one per wire) at the motherboard. The AXB35-03
+pinout is below (from the board layout). **Open**: how it drives its
+power LED (voltage, series resistor) is not measured; meter it before
+plugging in. PWR_SW and RST_SW go on the switch pins that are not
+ground; the header's ground pins stay open.
 
-| Pin | Signal | Motherboard side |
+| Pin | Signal | AXB35-03 header pin |
 |---|---|---|
-| 1 | `PWR_SW` | PWR_SW (the button input pin) |
-| 2 | `RST_SW` | RESET_SW (the button input pin) |
-| 3 | `PLED+` | PLED+ |
-| 4 | `PLED-` | PLED- |
+| 1 | `PWR_SW` | 6, PWRBTN_IN_N |
+| 2 | `RST_SW` | 7, RESET_BUTTON# |
+| 3 | `PLED+` | 2, PLED+ |
+| 4 | `PLED-` | 4, PWR_LED_N_GRE (power LED, low = lit) |
+
+The AXB35-03 header is the Intel-style 2x5 with pin 10 keyed, pin 1
+the square pad: 1 HDD LED+, 2 PLED+, 3 HDD LED- (SSD_LED), 4 PLED-,
+5 GND, 6 power button, 7 reset button, 8 GND, 9 GND. Pins 1, 3, 5, 8
+and 9 stay empty.
 
 How it works, and what to check on your motherboard:
 

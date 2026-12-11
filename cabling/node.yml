@@ -8,8 +8,11 @@ metadata:
     The front-panel cable has no ground wire. The photoMOS outputs close
     PWR_SW and RST_SW to the slot's ground, which reaches the node over
     the 19 V cable, so presses only work with the power cable connected.
-    The motherboard's front-panel pinout and its power LED drive are not
-    confirmed.
+    AXB35-03 front-panel header pinout from the board layout
+    (2026-12-11), Intel-style 2x5 with pin 10 keyed: 1 HDD LED+,
+    2 PLED+, 3 HDD LED- (SSD_LED), 4 PLED- (PWR_LED_N_GRE),
+    5 GND, 6 PWRBTN_IN_N, 7 RESET_BUTTON#, 8 GND, 9 GND. The power
+    LED drive (voltage, series resistor) is still to meter.
 
 connectors:
   UNIT_19V:
@@ -29,9 +32,10 @@ connectors:
     notes: crimp SSHL-002T-P0.2, latching
   NODE_FP:
     type: Motherboard front-panel header
-    subtype: 2.54 mm, pinout not confirmed
-    pinlabels: [PWR_SW, RST_SW, PLED+, PLED-]
-    notes: the header's ground pins stay open
+    subtype: AXB35-03, 2x5 2.54 mm, pin 10 keyed
+    pins: [6, 7, 2, 4]
+    pinlabels: [PWRBTN_IN_N, RESET_BUTTON#, PLED+, PWR_LED_N_GRE]
+    notes: pins 1/3 (HDD LED) and the grounds 5, 8, 9 stay open
 
 cables:
   W_19V:
@@ -52,4 +56,4 @@ connections:
     - NODE_DC: [1, 2]
   - - UNIT_FP: [1-4]
     - W_FP: [1-4]
-    - NODE_FP: [1-4]
+    - NODE_FP: [6, 7, 2, 4]
