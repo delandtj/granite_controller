@@ -167,18 +167,28 @@ for k in device mac recovery; do
     [ -n "${ID[$k]:-}" ] || die "the console did not give '$k' (is it running granite-fw?)"
 done
 DEVICE=${ID[device]}
+# The commit the image itself states (`image` in `id`, firmware from
+# 2026-12-13 on); older images do not say, then the checkout's is used.
+if [ -n "${ID[image]:-}" ]; then
+    IMAGE=${ID[image]}
+    if [ "$FLASH" = 1 ] && [ "$IMAGE" != "$COMMIT$DIRTY" ]; then
+        echo "   WARNING: the controller runs $IMAGE, the checkout is $COMMIT$DIRTY"
+    fi
+else
+    IMAGE="$COMMIT$DIRTY (checkout; image does not say)"
+fi
 NOW=$(date -u +%Y-%m-%dT%H:%MZ)
 echo "   device    $DEVICE"
 echo "   eth mac   ${ID[mac]}"
 [ -n "$BASE_MAC" ] && echo "   base mac  $BASE_MAC (USB, espflash)"
-echo "   fw        ${ID[fw]:-?}, image $COMMIT$DIRTY"
+echo "   fw        ${ID[fw]:-?}, image $IMAGE, built ${ID[built]:-?}"
 echo "   cert      sha256 ${ID[cert]:-?}"
 if [ "$SHOW" = 1 ]; then echo "   recovery  ${ID[recovery]}"; else echo "   recovery  (read; --show-token to print)"; fi
 
 NOTES="device $DEVICE
 eth mac ${ID[mac]}
 base mac ${BASE_MAC:-?}
-fw ${ID[fw]:-?}, image granite_controller $COMMIT$DIRTY
+fw ${ID[fw]:-?}, image granite_controller $IMAGE, built ${ID[built]:-?}
 cert sha256 ${ID[cert]:-?}
 recorded $NOW by $USER@$(hostname)
 password field = recovery token (POST /recover resets the controller)"
@@ -219,8 +229,8 @@ fi
 if [ -n "$LOG" ]; then
     [ -f "$LOG" ] || die "no flash log at $LOG"
     if [ "$FLASH" = 1 ]; then what="flashed"; else what="recorded"; fi
-    printf '| %s | controller | %s (%s) | %s%s | %s | %s%s |\n' \
-        "$(date +%F)" "$DEVICE" "${ID[mac]}" "$COMMIT" "$DIRTY" "$USER" "$what" \
+    printf '| %s | controller | %s (%s) | %s | %s | %s%s |\n' \
+        "$(date +%F)" "$DEVICE" "${ID[mac]}" "${ID[image]:-$COMMIT$DIRTY}" "$USER" "$what" \
         "${ENTRY:+, $ENTRY}" >> "$LOG"
     say "appended a row to $LOG (commit it)"
 fi

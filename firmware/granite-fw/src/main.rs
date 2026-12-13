@@ -201,8 +201,10 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     log::info!(
-        "granite-fw {} on {}, boot reason {}",
+        "granite-fw {} ({}, built {}) on {}, boot reason {}",
         platform::FW_VERSION,
+        platform::FW_COMMIT,
+        platform::FW_BUILT,
         platform.device_id(),
         platform::boot_reason()
     );

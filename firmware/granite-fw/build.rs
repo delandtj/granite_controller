@@ -1,3 +1,5 @@
+use std::path::Path;
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
@@ -15,15 +17,77 @@ fn main() {
 
     check_app_version();
 
+    // Any rerun-if-changed turns off cargo's default (rerun on any change
+    // in the package), so name every input the commit and stamp describe:
+    // this crate's and its path dependencies' sources, and git's HEAD,
+    // branch ref and index, so a commit or checkout also reruns.
+    for p in [
+        "src",
+        "examples",
+        "Cargo.toml",
+        "Cargo.lock",
+        "../granite-core/src",
+        "../granite-core/Cargo.toml",
+        "../granite-proto/src",
+        "../granite-proto/Cargo.toml",
+        "../mcp2518fd/src",
+        "../mcp2518fd/Cargo.toml",
+    ] {
+        println!("cargo:rerun-if-changed={p}");
+    }
+    let commit = git_commit();
+    println!("cargo:rustc-env=GRANITE_GIT_COMMIT={commit}");
+
     // Build timestamp: the clock starts here until SNTP syncs (ADR
     // component 6) and it is the notBefore of the device certificate
-    // (component 13).
+    // (component 13). It changes whenever one of the inputs above does.
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     println!("cargo:rustc-env=GRANITE_BUILD_UNIX={secs}");
     println!("cargo:rustc-env=GRANITE_BUILD_X509={}", x509_time(secs));
+    println!("cargo:rustc-env=GRANITE_BUILD_ISO={}", iso_time(secs));
+}
+
+/// Short commit of the checkout, `+dirty` when tracked files under
+/// firmware/ differ from it, `unknown` without git. Also asks cargo to
+/// rerun when HEAD moves.
+fn git_commit() -> String {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git").args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let Some(git_dir) = git(&["rev-parse", "--absolute-git-dir"]) else {
+        return "unknown".into();
+    };
+    let git_dir = Path::new(&git_dir);
+    println!("cargo:rerun-if-changed={}", git_dir.join("HEAD").display());
+    println!("cargo:rerun-if-changed={}", git_dir.join("index").display());
+    println!("cargo:rerun-if-changed={}", git_dir.join("packed-refs").display());
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        println!("cargo:rerun-if-changed={}", git_dir.join(branch).display());
+    }
+    let Some(commit) = git(&["rev-parse", "--short=7", "HEAD"]) else {
+        return "unknown".into();
+    };
+    let dirty = git(&["--no-optional-locks", "status", "--porcelain", "--untracked-files=no", "--", ".."])
+        .is_some_and(|s| !s.is_empty());
+    if dirty { format!("{commit}+dirty") } else { commit }
+}
+
+/// Unix seconds as ISO 8601 UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+fn iso_time(secs: u64) -> String {
+    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 /// The ESP-IDF app version (sdkconfig.defaults) must be the crate version

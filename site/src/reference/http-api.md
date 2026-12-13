@@ -34,7 +34,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/id` | none | Identity: `device`, `boot`, `mac`, `fw`, `cert_sha256`, `nonce`, `password_set`, `uptime_s`, `ota{running,state,pending_verify}`, `modbus_map_version`, `v`. `boot` is this run's boot id: eight lower-case hex digits made at start and kept in RAM, so a different value between two reads means the controller restarted |
+| GET | `/id` | none | Identity: `device`, `boot`, `mac`, `fw`, `fw_commit`, `fw_built`, `cert_sha256`, `nonce`, `password_set`, `uptime_s`, `ota{running,state,pending_verify}`, `modbus_map_version`, `v`. `fw_commit` is the commit the image was built from (short hash, `+dirty` when built from uncommitted firmware changes), `fw_built` its build time (ISO 8601 UTC); both are `null` on images from before 2026-12-13 and in the simulator. `boot` is this run's boot id: eight lower-case hex digits made at start and kept in RAM, so a different value between two reads means the controller restarted |
 | POST | `/recover` | none | Factory reset with `{"token":..}` or `{"device","nonce","sig"}`; 1 attempt per minute |
 | POST | `/api/v1/session` | none | Login `{"password":..}` -> `{ok, session_hours}` + cookie |
 | DELETE | `/api/v1/session` | none | Logout |

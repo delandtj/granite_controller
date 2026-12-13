@@ -8,6 +8,8 @@ commands answered as key=value lines:
     device=granite-b52b8f
     mac=d4:05:92:b5:2b:8c
     fw=...
+    image=<commit>[+dirty]   (images from 2026-12-13 on)
+    built=<ISO 8601 UTC>
     cert=<sha256>
     recovery=XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 
@@ -36,6 +38,8 @@ FIELDS = {
     "device": re.compile(r"^device\s+(\S+)", re.M),
     "mac": re.compile(r"^mac\s+([0-9a-fA-F:]{17})", re.M),
     "fw": re.compile(r"^fw\s+(\S+)", re.M),
+    "image": re.compile(r"^image\s+(\S+)", re.M),
+    "built": re.compile(r"^built\s+(\S+)", re.M),
     "cert": re.compile(r"^cert\s+sha256\s+(\S+)", re.M),
     "recovery": re.compile(r"^recovery\s+([A-Z2-7]{4}(?:-[A-Z2-7]{4}){7})\s*$", re.M),
 }

@@ -523,6 +523,17 @@ pub trait Platform {
     /// Firmware version string, as published in `status`.
     fn fw_version(&self) -> String;
 
+    /// Commit the running image was built from, `+dirty` when built from
+    /// uncommitted changes. `None` where there is no such build (host).
+    fn fw_commit(&self) -> Option<String> {
+        None
+    }
+
+    /// When the running image was built, ISO 8601 UTC.
+    fn fw_built(&self) -> Option<String> {
+        None
+    }
+
     /// Seconds since boot.
     fn uptime_s(&self) -> u32;
 
@@ -1523,6 +1534,8 @@ fn identity_response(ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "boot": ctx.auth.boot_id(),
         "mac": ctx.identity.mac(),
         "fw": ctx.platform.fw_version(),
+        "fw_commit": ctx.platform.fw_commit(),
+        "fw_built": ctx.platform.fw_built(),
         "cert_sha256": ctx.identity.cert_sha256(),
         "nonce": nonce,
         "password_set": password_set,
@@ -1698,6 +1711,8 @@ fn status(ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "device": ctx.identity.device_id(),
         "mac": ctx.identity.mac(),
         "fw": ctx.platform.fw_version(),
+        "fw_commit": ctx.platform.fw_commit(),
+        "fw_built": ctx.platform.fw_built(),
         "cert_sha256": ctx.identity.cert_sha256(),
         "boot_reason": ctx.platform.boot_reason().as_str(),
         "crash": ctx.platform.crash().to_value(),

@@ -422,7 +422,8 @@ fn cmd_id(platform: &Platform) {
         super::identity::mac_string(&id.mac)
     ));
     say(&format!("fw        {}", super::FW_VERSION));
-    say(&format!("built     {}", super::identity::BUILD_X509_TIME));
+    say(&format!("image     {}", super::FW_COMMIT));
+    say(&format!("built     {}", super::FW_BUILT));
     say(&format!("cert      sha256 {}", id.cert_sha256));
 }
 

@@ -61,6 +61,13 @@ use store::Store;
 /// Firmware version, from `Cargo.toml`.
 pub const FW_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Commit the image was built from (`build.rs`): short hash, `+dirty`
+/// when firmware/ had uncommitted changes, `unknown` without git.
+pub const FW_COMMIT: &str = env!("GRANITE_GIT_COMMIT");
+
+/// When the image was built, ISO 8601 UTC (`build.rs`).
+pub const FW_BUILT: &str = env!("GRANITE_BUILD_ISO");
+
 /// PBKDF2 iterations for the admin password (ADR component 8).
 pub const PBKDF2_ITERS: u32 = 20_000;
 /// Salt length in bytes.

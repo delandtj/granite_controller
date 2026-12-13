@@ -53,6 +53,14 @@ impl ApiPlatform for PlatformApi {
         super::FW_VERSION.to_string()
     }
 
+    fn fw_commit(&self) -> Option<String> {
+        Some(super::FW_COMMIT.to_string())
+    }
+
+    fn fw_built(&self) -> Option<String> {
+        Some(super::FW_BUILT.to_string())
+    }
+
     fn uptime_s(&self) -> u32 {
         (super::now_ms() / 1000) as u32
     }
