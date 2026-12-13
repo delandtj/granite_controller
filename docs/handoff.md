@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-10)
+# Handoff - granite-plane (updated 2026-12-13)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -70,6 +70,31 @@ Infra
   below)
 - Workstation lacks clang21 (clean granite-fw build fails). (2026-12-08
   remote, below)
+
+## 2026-12-13: granite-b4499b as the demo controller, from scratch
+
+- granite-b4499b (the home-bench controller-fd) is now the demo
+  controller: on the laptop's lab network, 48 V supply, USB console, no
+  flat cable. One core still answers on CAN (1 of the scanned
+  addresses), bus clean.
+- Factory-reset from the console (`factory-reset CONFIRM`): config,
+  stage and secrets erased; device id, cert, recovery token and fleet
+  key kept. Then reflashed with master 3da4e10 (flash-controller.sh
+  without `--entry`; token in
+  ~/.config/granite/controllers/granite-b4499b.txt, the user has it as
+  the demo recovery key).
+- No DHCP at first: the Sodola still had VLANs that kept the
+  controller off the laptop's segment (tcpdump on the laptop NIC saw
+  none of its frames). The user reset the Sodola; the controller then
+  got 10.1.1.88 (DHCP, gw 10.1.1.1), HTTPS answers.
+- Opening the USB console resets the C6 (boot reason external) despite
+  DTR/RTS low.
+
+Next steps:
+- Set the admin password (setup page or `set-password`).
+- MQTT: off after the reset; to set up later (the user's call).
+- Old crash record (task_watchdog in the console task, boot 76) still
+  stored: `crash clear` if not needed.
 
 ## 2026-12-10: controller bench on the road - probe, late-link fix
 
