@@ -265,7 +265,11 @@ instead of a column edge.
        on its own: the third unit 1-3 times a second, two different
        boards in that position, and units 0 and 1 in pairs. A finger
        on a module coil (the 0-48 V switch node) reset both units in
-       the same tick, repeatably, and once tripped a slot.
+       the same tick, repeatably, and once tripped a slot. That bench
+       was not earthed (floating 48 V supply), so the touch test also
+       injected mains leakage. Repeat it earthed before it counts as
+       evidence. The untouched resets of the 3-unit chain stand either
+       way.
    - **The value.** 10k x 10 nF is ~100 us, which rejects coupled
      spikes. The time constant is the same for any chain length: n
      pull-ups and n caps in parallel. The core's pulse goes to 5 ms
