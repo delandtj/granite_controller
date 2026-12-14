@@ -41,21 +41,24 @@ higher node numbers of its block unused.
 
 SW1 is a 3-way DIP switch on the core board, next to the
 microcontroller. Switch 1 is ADR0, switch 2 ADR1, switch 3 ADR2. **ON
-is 0**, OFF is 1, and the address is 0x30 + ADR[2:0]; on the CAN FD
+is 1**, OFF is 0, and the address is 0x30 + ADR[2:0]; on the CAN FD
 link the plane's node id is ADR[2:0]:
 
 | SW1-3 (ADR2) | SW1-2 (ADR1) | SW1-1 (ADR0) | Address |
 |---|---|---|---|
-| ON | ON | ON | 0x30 |
-| ON | ON | OFF | 0x31 |
-| ON | OFF | ON | 0x32 |
-| ON | OFF | OFF | 0x33 |
-| OFF | ON | ON | 0x34 |
-| OFF | ON | OFF | 0x35 |
-| OFF | OFF | ON | 0x36 |
-| OFF | OFF | OFF | 0x37 |
+| OFF | OFF | OFF | 0x30 |
+| OFF | OFF | ON | 0x31 |
+| OFF | ON | OFF | 0x32 |
+| OFF | ON | ON | 0x33 |
+| ON | OFF | OFF | 0x34 |
+| ON | OFF | ON | 0x35 |
+| ON | ON | OFF | 0x36 |
+| ON | ON | ON | 0x37 |
 
-All three ON is the first plane. Set the switch with the core
+All three OFF, the way the switch comes from the factory, is the first
+plane: a single-plane block needs nothing set. A core flashed before
+2026-12-14 reads the switch the other way round (ON = 0); reflashing
+it moves its address unless its switches are flipped too. Set the switch with the core
 unpowered; the core reads it when it starts. Two planes on the same
 link with the same address answer the same requests under the same
 identifier, and their replies collide; only the switches can fix

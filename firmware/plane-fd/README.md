@@ -242,7 +242,7 @@ ELF (it is not loaded) because probe-rs and defmt-decoder need it.
   see below. Both parts have 2 KB pages and 8-byte writes, so the same
   two pages serve both builds.
 - **Identity**: the address is the three straps (0x30 + ADR[2:0], read
-  once), the CAN node id is that minus 0x30, and INFO 0x05 is a CRC-32
+  once; a closed switch is 1 since 2026-12-14, so all OFF = 0x30), the CAN node id is that minus 0x30, and INFO 0x05 is a CRC-32
   of the STM32's 96-bit unique id. The reset cause of STATUS 0x1B comes
   from RCC_CSR, specific flags first (a software or watchdog reset also
   sets PINRSTF on this family), and the flags are cleared so the next

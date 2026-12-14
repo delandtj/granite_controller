@@ -139,6 +139,16 @@ Note on units: plane telemetry is volts in 10 mV, amps in mA, watts in
   touch the coils, watch the plane log. If resets remain, scope 3V3 at
   the expander (local decoupling next).
 
+### Plane address straps inverted (2026-12-14, user)
+- plane-fd now reads a closed SW1 switch as 1: all OFF (as delivered)
+  = 0x30, so a single-plane setup needs no switch set.
+- **Every core flashed before this moves address when reflashed**
+  unless its SW1 is flipped (address 0x30 + N becomes 0x37 - N). That
+  changes its node ids (node = 8 x plane + slot + 1) and orphans their
+  per-node config. The demo bench core (SW1 all ON, 0x30) becomes 0x37
+  on reflash: set its SW1 all OFF at the same time. Same for the cph01
+  cores recorded 2026-12-09.
+
 ### Other findings
 - **48 V plugged into the units with the core already up** (the units'
   LM5069 handles a live XT60 plug):

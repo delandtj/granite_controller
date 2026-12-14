@@ -237,8 +237,10 @@ see [Chain and link joints](#chain-and-link-joints-unit-to-unit).
 | 2 | ADR1 | PD1 |
 | 3 | ADR2 | PA8 |
 
-Each strap has a pull-up; the switch closes it to GND. ON = 0, OFF =
-1. Plane address = 0x30 + ADR[2:0]: all ON = 0x30, all OFF = 0x37. On
+Each strap has a pull-up; the switch closes it to GND, and the
+firmware reads a closed switch as 1: ON = 1, OFF = 0. Plane address =
+0x30 + ADR[2:0]: all OFF (as delivered) = 0x30, all ON = 0x37. Cores
+flashed before 2026-12-14 read it the other way round (ON = 0). On
 the CAN FD link the plane's node id is ADR[2:0] (0-7); the controller
 is node 14.
 

@@ -37,8 +37,10 @@ pub fn cause() -> u8 {
 
 /// Read the three address straps.
 ///
-/// They are pulled up and a closed DIP switch pulls one to ground, so a
-/// closed switch is a 0 (plane-core-fd-pins.toml, ADR 0002). The pins are
+/// They are pulled up and a closed DIP switch pulls one to ground. Since
+/// 2026-12-14 a closed (ON) switch is a **1**, so a core as delivered,
+/// all switches OFF, is 0x30 with nothing to set (plane-core-fd-pins.toml,
+/// ADR 0002 update of 2026-12-14). The pins are
 /// read once and then left as inputs: the address of a plane never
 /// changes while it runs, and the controller's seq memory and CRC are
 /// what notice a board strapped twice.
@@ -47,9 +49,10 @@ pub fn address(
     adr1: embassy_stm32::Peri<'static, pins::ADR1>,
     adr2: embassy_stm32::Peri<'static, pins::ADR2>,
 ) -> u8 {
-    let bit0 = Input::new(adr0, Pull::Up).is_high();
-    let bit1 = Input::new(adr1, Pull::Up).is_high();
-    let bit2 = Input::new(adr2, Pull::Up).is_high();
+    // Low (switch ON) is a 1.
+    let bit0 = Input::new(adr0, Pull::Up).is_low();
+    let bit1 = Input::new(adr1, Pull::Up).is_low();
+    let bit2 = Input::new(adr2, Pull::Up).is_low();
     BASE_ADDRESS | u8::from(bit0) | (u8::from(bit1) << 1) | (u8::from(bit2) << 2)
 }
 

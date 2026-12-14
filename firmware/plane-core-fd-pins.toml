@@ -93,7 +93,7 @@ port = "PA15"
 pin = 37
 net = "ADR0"
 mode = "input"
-use = "address strap ADR0: pulled up, DIP switch SW1 ON = 0; CAN node id = ADR[2:0] (ADR 0006)"
+use = "address strap ADR0: pulled up, DIP switch SW1 ON = 1 (firmware reads low as 1, all OFF = 0x30, since 2026-12-14); CAN node id = ADR[2:0] (ADR 0006)"
 
 [[pin]]
 port = "PB8"

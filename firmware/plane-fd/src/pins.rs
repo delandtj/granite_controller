@@ -91,7 +91,8 @@ core_pins! {
     /// CTRL 0x4D only.
     EXP_RSTN : PD0 = "output open-drain";
 
-    /// Address straps, pulled up, DIP switch closed = 0; the plane's
+    /// Address straps, pulled up, DIP switch closed (ON) = 1, so all
+    /// OFF is 0x30 (since 2026-12-14; it was ON = 0); the plane's
     /// CAN node id is ADR\[2:0\] and its ADR 0003 address 0x30 + node.
     ADR0 : PA15 = "input";
     /// Address strap ADR1.

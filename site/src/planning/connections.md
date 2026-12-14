@@ -169,7 +169,7 @@ the probe ground to the bus ground anywhere.
 | J3 | LINK OUT, to unit 1 | 2x3 2.54 mm right-angle socket (CJT A2541HWR-2x3P) | as J2 |
 | J301 | Chain out, to unit 1 | 2x7 2.54 mm right-angle socket (CJT A2541HWR-2x7P) | see [pinouts](../reference/pinouts.md) |
 | JP1 | Link termination | 2x2 2.54 mm pin header | no caps on a core in a block row; see [pinouts](../reference/pinouts.md) |
-| SW1 | Plane address | 3-way DIP switch | ON = 0, address 0x30 + ADR[2:0] |
+| SW1 | Plane address | 3-way DIP switch | ON = 1, all OFF = 0x30, address 0x30 + ADR[2:0] |
 | J6 | SWD, bench programming | ARM Cortex 10-pin, 1.27 mm, keyed shroud | standard ARM 10-pin SWD |
 | J5 | SWD, bench programming | Tag-Connect TC2030-NL pads | standard TC2030 SWD |
 
