@@ -15,7 +15,10 @@ decision 3a; replacement FET in the source for the next order, FD
 batch 1 unchanged); 2026-11-26 (FD batch 2: the slot FET is TI
 CSD19532Q5B with the slot timer cap at 100 nF, decision 3a; the chain
 plug is an HCTL PZ254-2-07-W-8.5, decision 4 - both because the parts
-of batch 1 ran out at JLC)
+of batch 1 ran out at JLC); 2026-12-14 (decision 4: EXP_RSTN gets an
+RC on every unit's TCA6424A /RESET in the next unit revision, after a
+finger on a module coil reset every expander of the chain at once on
+the demo bench; a risk on bused lines over the joints)
 
 Related: docs/adr/0004-plane-column-layout.md (decisions 1, 1a, 2, 6
 and 9 stand; 3, 4, 5, 7 and 8 are replaced here, see "What changes"),
@@ -249,6 +252,32 @@ instead of a column edge.
    firmware toggles, 100k pull-down): a hung, stuck or reset MCU ends every press within ~1 s.
    EXP_RSTN (option A, recovery): PD0 open drain to every unit's
    TCA6424A /RESET (R30 pull-ups).
+   **Next unit revision (2026-12-14): 10 nF from /RESET (U5 pin 28)
+   to GND at the part, on every unit.** The value is provisional until
+   the bench bodge below.
+   - **Why.**
+     - The line has no capacitor anywhere: 10k (R30) to 3V3 per unit,
+       open drain at the core, straight through every joint.
+     - The TCA6424A resets on a ~500 ns low pulse, so any coupled
+       glitch resets every expander on the chain, and their slots go
+       back to the hardware default ON.
+     - On the demo bench (docs/handoff.md, 2026-12-14) this happened
+       on its own: the third unit 1-3 times a second, two different
+       boards in that position, and units 0 and 1 in pairs. A finger
+       on a module coil (the 0-48 V switch node) reset both units in
+       the same tick, repeatably, and once tripped a slot.
+   - **The value.** 10k x 10 nF is ~100 us, which rejects coupled
+     spikes. The time constant is the same for any chain length: n
+     pull-ups and n caps in parallel. The core's pulse goes to 5 ms
+     with it (firmware ADR 0002 decision 7g). 100 nF filters harder
+     but needs a pulse of 50 ms or more.
+   - **Bench check before the value is fixed.**
+     - Tack 10 nF on pin 28 of each fitted unit, run three units, and
+       touch the coils: the resets should stop.
+     - If they do not, scope the expander's 3V3: the next suspect is a
+       dip, fixed with more local decoupling.
+   - **Optional:** a ~2.2k pull-up at the core end, so a single-unit
+     chain is held as firmly as a long one.
 
 5. **3V3 for the units' logic comes from the core** (user 2026-10-29) through the chain
    (expanders, INA238s, ID ADCs, latches, photoMOS LEDs: < 50 mA per
@@ -392,6 +421,12 @@ instead of a column edge.
   than a few tenths of a mm apart in height or along the edge. The
   boards' holes and the bar set it; check the first frame with the
   boards screwed down and the joints unplugged.
+- **Bused lines over the joints pick up switching noise** (2026-12-14).
+  EXP_RSTN, PRESS_EN and 3V3 run past every module's switch node,
+  through 4 joints. A line that acts on a short pulse has to be
+  filtered at each unit, not only at the core: EXP_RSTN was not (see
+  decision 4). PRESS_EN already has its 100k pull-down and only enables
+  a press the expander also drives; it was not seen to misbehave.
 - **3V3 drop over 4 joints**: ~0.2 A x 4 joints x ~40 mOhm per contact
   pair is well under 50 mV.
 
@@ -522,4 +557,7 @@ input strip on the far side (right of slot B).
 - [x] Firmware: chain topology discovery and re-scan: plane-logic
   discovery.rs (probe 0x22 per channel, 2 s re-scan, lost after two
   NAKs).
+- [ ] EXP_RSTN filter value: 10 nF (with a 5 ms pulse) or 100 nF
+  (with 50 ms or more), after the bench bodge (decision 4,
+  2026-12-14).
 - [x] Unit presence: I2C only (no present pin on the 2x7 chain).

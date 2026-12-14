@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-10-29
-**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before); 2026-11-30 (naming only: the slot's `ov_latched` is `tripped` everywhere a person or a client reads it - SLOT 0x20 bit 4, EVENTS kind 4, the log line "slot tripped <slot>" - because the latch has three sources and only one is an overvoltage: the module's OV_KILL, the slot monitor's ALERT (the power limit) and the PGOOD-loss trip, which is what a short on a node port sets; the wire is unchanged)
+**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before); 2026-11-30 (naming only: the slot's `ov_latched` is `tripped` everywhere a person or a client reads it - SLOT 0x20 bit 4, EVENTS kind 4, the log line "slot tripped <slot>" - because the latch has three sources and only one is an overvoltage: the module's OV_KILL, the slot monitor's ALERT (the power limit) and the PGOOD-loss trip, which is what a short on a node port sets; the wire is unchanged); 2026-12-14 (decision 7f, proposed: a unit whose 48 V arrives after the core is up, from the demo bench, where every slot left on tripped and 7b ran at boot with no 48 V present; decision 7g, proposed: the EXP_RSTN pulse to 5 ms to go with the RC filter on each expander /RESET of ADR 0005)
 
 Related: docs/adr/0001-48v-power-plane.md (safety rules, TLV message
 format, data flow), docs/adr/0005-chained-plane-boards.md (core + unit
@@ -494,6 +494,86 @@ Two things in the hardware shape the firmware more than the ADRs say:
      than that seam is worth - it is the operator's only way out of a
      latch, and a slot whose ID is a fault ends up cut either way.
 
+7f. **A unit whose 48 V arrives after the core is up** (proposed
+   2026-12-14, from the demo bench; not implemented).
+
+   - **What the bench found.** Core and units on the chain's 3V3, the
+     units' XT60s unplugged, every slot intended ON. The log said "unit
+     input up, latch clear due 0 / 1" at 0.029 s with no 48 V on
+     either unit. The units' 48 V was plugged in live about 175 s
+     later:
+
+     | Time | Log line |
+     |---|---|
+     | 174.479 | slot tripped 2 |
+     | 174.629 | unit input up, latch clear due 0 |
+     | 174.629 | slot tripped 1 |
+     | 174.729 | power-up latch clear 0 / 1 |
+     | 175.179 | slot tripped 1 |
+     | 175.429 | slot tripped 0 |
+
+     There was no "input up" line for unit 1 at all. Slots 0, 1 and 2
+     stayed tripped until `clear_latch` and then `on`, which brought
+     all three up clean.
+   - **Why 7b missed it** (reading, not measured):
+     - U_PGD is the LM5069-2's open-drain PGD, pulled up to the unit's
+       3V3. The 3V3 comes over the chain, and with no 48 V the LM5069
+       is unpowered and does not pull PGD low. So U_PGD reads "up"
+       with no input at all, and 7b's one clear per rising edge is
+       spent at boot.
+     - When the 48 V does come, PGD may go low for less than one 50 ms
+       poll (unit 1: no edge seen) or bounce with the plug (unit 0:
+       edge seen).
+     - The single clear then lands before the slots' own hot-swaps have
+       brought the modules VIN. Each slot hot-swap ramps on its own
+       timer after the unit's, so the module's start-up glitch
+       (decision 7b) comes 0.5-0.7 s after the clear and latches the
+       slot.
+   - **The rule (proposed).**
+     - **Input up** is U_PGD high **and** the unit input monitor (0x44)
+       reading above `UNIT_VIN_UP` (proposal: 40 V) for
+       `UNIT_VIN_STABLE_MS` (proposal: 500 ms, longer than a plug
+       bounce). Either alone is not enough: U_PGD floats high
+       unpowered, and the monitor lags.
+     - **While a unit's input is not up**, its slots are treated as
+       off for the latch: LCLR held (as decision 7d), the OFF line
+       left as intended, nothing reported as tripped.
+     - **When input comes up**, every slot whose intent is ON goes
+       through the normal switch-on with 7c's blanking, one slot at a
+       time. LCLR stays held until the slot's own hot-swap has brought
+       the module VIN plus `SWITCH_ON_BLANK_MS`, capped at a bounded
+       maximum. A late input is then just a switch-on, the case 7c
+       already handles, and 7b's timed clear becomes the boot-time
+       special case of it.
+     - **When input goes away** (below `UNIT_VIN_UP`, or U_PGD low), the
+       unit is back to "not up" and LCLR goes back to held. Intent is
+       untouched.
+   - **What it gives up.** The blind window of 7b / 7c (no OV latching
+     while LCLR is held) now also covers the time from the plug to the
+     slot's ramp. That is bounded by the cap, and in it the module's
+     VIN is still ramping, so there is no node behind it to protect
+     yet.
+   - **Open.**
+     - Is the slot hot-swap's own power-good readable from the
+       expander, so "module has VIN" can replace a timer?
+     - What are the slot ramp times for batch 1 against batch 2 (C_T
+       100 nF)?
+     - Plug bounce on an XT60: scope U_PGD and the unit input during a
+       live plug.
+
+7g. **EXP_RSTN pulse length** (proposed 2026-12-14, goes with ADR 0005
+   decision 4).
+   - CTRL 0x4D holds EXP_RSTN low for `EXP_RESET_MS` (plane-fd
+     core_pins.rs), today 1 ms. The unit's next revision puts a 10 nF
+     RC (with the 10k R30) on each TCA6424A /RESET (ADR 0005). With
+     that RC, 1 ms reaches only part of the way to a valid low at the
+     far unit.
+   - **The rule:** 5 ms, five time constants of 10k x 10 nF, more than
+     enough for the 500 ns the part needs. It works on units with and
+     without the cap, so it can go in before the hardware does.
+   - If the bench settles on 100 nF instead, the pulse has to go to
+     at least 5 ms x 10 = 50 ms; the constant is one line.
+
 7a. **The unit hot-swap latch is this firmware's** (ADR 0005 decision 3,
    user 2026-10-30: the unit stage became an LM5069-**2**, auto-retry,
    because JLC had one -1 in stock against ~8k of the -2).
@@ -875,6 +955,10 @@ proposed); the state after a unit glitch stays open.
   - EXP_RSTN (PD0, open drain) is the CTRL 0x4D recovery action:
     every unit's expander resets (all slots ON), then the plane
     restores the intended state (decision 3).
+    2026-12-14: the line itself was the problem on the demo bench. It
+    has no filter, and a finger on a module coil reset every expander
+    at once. RC on each /RESET (ADR 0005) and a 5 ms pulse (decision
+    7g).
 
 **Behavior definers**
 - [x] State after a reset or a unit glitch: OFF slots go back OFF
@@ -886,6 +970,9 @@ proposed); the state after a unit glitch stays open.
   per unit input start, and the switch-on blanking of decision 7c, at
   every rail switch-on of a slot that is not already latched - neither
   is a fault clear.
+- [ ] A unit's 48 V arriving after the core is up: decision 7f
+  (proposed 2026-12-14). U_PGD reads up with no input, so 7b's clear is
+  spent at boot, and the slots trip when the 48 V comes.
 - [x] Power-up stagger: dropped, command only.
 - [x] After a rollback: adopt from the backup registers like any
   reset.
