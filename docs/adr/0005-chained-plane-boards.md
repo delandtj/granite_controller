@@ -273,8 +273,8 @@ instead of a column edge.
    - **The value.** 10k x 10 nF is ~100 us, which rejects coupled
      spikes. The time constant is the same for any chain length: n
      pull-ups and n caps in parallel. The core's pulse goes to 5 ms
-     with it (firmware ADR 0002 decision 7g). 100 nF filters harder
-     but needs a pulse of 50 ms or more.
+     with it (firmware ADR 0002 decision 7g). 100 nF (1 ms) filters
+     harder and still works with that 5 ms pulse.
    - **Bench check before the value is fixed.**
      - Tack 10 nF on pin 28 of each fitted unit, run three units, and
        touch the coils: the resets should stop.
@@ -561,7 +561,6 @@ input strip on the far side (right of slot B).
 - [x] Firmware: chain topology discovery and re-scan: plane-logic
   discovery.rs (probe 0x22 per channel, 2 s re-scan, lost after two
   NAKs).
-- [ ] EXP_RSTN filter value: 10 nF (with a 5 ms pulse) or 100 nF
-  (with 50 ms or more), after the bench bodge (decision 4,
-  2026-12-14).
+- [ ] EXP_RSTN filter value: 10 nF or 100 nF (the core's 5 ms pulse
+  covers both), after the bench bodge (decision 4, 2026-12-14).
 - [x] Unit presence: I2C only (no present pin on the 2x7 chain).

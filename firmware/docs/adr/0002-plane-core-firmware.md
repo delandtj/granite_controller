@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-10-29
-**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before); 2026-11-30 (naming only: the slot's `ov_latched` is `tripped` everywhere a person or a client reads it - SLOT 0x20 bit 4, EVENTS kind 4, the log line "slot tripped <slot>" - because the latch has three sources and only one is an overvoltage: the module's OV_KILL, the slot monitor's ALERT (the power limit) and the PGOOD-loss trip, which is what a short on a node port sets; the wire is unchanged); 2026-12-14 (decision 7f, proposed: a unit whose 48 V arrives after the core is up, from the demo bench, where every slot left on tripped and 7b ran at boot with no 48 V present; decision 7g, proposed: the EXP_RSTN pulse to 5 ms to go with the RC filter on each expander /RESET of ADR 0005)
+**Updated**: 2026-10-29 (user answers: image integrity, stagger, latches decided; unit glitch state open; press deadline line asked from the hardware, docs/press-deadline-line.md); 2026-10-30 (the unit hot-swap is an LM5069-2 now, so the latch is this firmware's: decision 7a, and `unit reset` in decision 6 releases instead of pulsing); 2026-11-25 (decision 7b, the power-up clear of the slot OV latches, from the first bench unit with modules; decision 7c, switch-on blanking, from the same session: every rail switch-on latches, not only the unit's power-up; decision 7d, LCLR held while a slot is off, after the bench run of 7c: a switched-off slot latches ~10 ms after the cut, so `off` then `on` stayed latched); 2026-11-26 (decision 4: the monitor kind comes from DEVICE_ID, because the FD batch 2 units carry an INA228 where batch 1 carries an INA238; decision 7e, the module ID as the condition for a slot carrying power, which the firmware did not enforce at all before); 2026-11-30 (naming only: the slot's `ov_latched` is `tripped` everywhere a person or a client reads it - SLOT 0x20 bit 4, EVENTS kind 4, the log line "slot tripped <slot>" - because the latch has three sources and only one is an overvoltage: the module's OV_KILL, the slot monitor's ALERT (the power limit) and the PGOOD-loss trip, which is what a short on a node port sets; the wire is unchanged); 2026-12-14 (decision 7f, proposed: a unit whose 48 V arrives after the core is up, from the demo bench, where every slot left on tripped and 7b ran at boot with no 48 V present; decision 7g: the EXP_RSTN pulse to 5 ms to go with the RC filter on each expander /RESET of ADR 0005)
 
 Related: docs/adr/0001-48v-power-plane.md (safety rules, TLV message
 format, data flow), docs/adr/0005-chained-plane-boards.md (core + unit
@@ -561,18 +561,17 @@ Two things in the hardware shape the firmware more than the ADRs say:
      - Plug bounce on an XT60: scope U_PGD and the unit input during a
        live plug.
 
-7g. **EXP_RSTN pulse length** (proposed 2026-12-14, goes with ADR 0005
-   decision 4).
+7g. **EXP_RSTN pulse length** (2026-12-14, implemented the same day in
+   plane-fd core_pins.rs; goes with ADR 0005 decision 4).
    - CTRL 0x4D holds EXP_RSTN low for `EXP_RESET_MS` (plane-fd
-     core_pins.rs), today 1 ms. The unit's next revision puts a 10 nF
-     RC (with the 10k R30) on each TCA6424A /RESET (ADR 0005). With
-     that RC, 1 ms reaches only part of the way to a valid low at the
-     far unit.
-   - **The rule:** 5 ms, five time constants of 10k x 10 nF, more than
-     enough for the 500 ns the part needs. It works on units with and
-     without the cap, so it can go in before the hardware does.
-   - If the bench settles on 100 nF instead, the pulse has to go to
-     at least 5 ms x 10 = 50 ms; the constant is one line.
+     core_pins.rs). It was 1 ms. The unit's next revision puts an RC on
+     each TCA6424A /RESET (the 10k R30 with 10 nF, perhaps 100 nF; ADR
+     0005). With 100 nF the time constant is 1 ms, and a 1 ms pulse
+     only reaches 63 % of the way down.
+   - **The rule:** 5 ms. That is five time constants with 100 nF and
+     fifty with 10 nF, so it covers either value the bench settles on.
+     It is harmless on units without the cap, so it went in before the
+     hardware does.
 
 7a. **The unit hot-swap latch is this firmware's** (ADR 0005 decision 3,
    user 2026-10-30: the unit stage became an LM5069-**2**, auto-retry,

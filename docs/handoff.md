@@ -131,8 +131,8 @@ Note on units: plane telemetry is volts in 10 mV, amps in mA, watts in
     R and n C in parallel).
   - 100 nF would need a ~5 ms reset pulse, because 1 ms only reaches
     63 %.
-- Fix, firmware: raise `EXP_RESET_MS` to 5 ms. Not done yet; it costs
-  nothing.
+- Fix, firmware: `EXP_RESET_MS` raised to 5 ms (2026-12-14, ADR 0002
+  decision 7g).
 - Optional: a ~2.2k pull-up at the core end, so a single-unit chain is
   held firmly too.
 - To confirm on the bench: tack 10 nF on pin 28 of each fitted unit,

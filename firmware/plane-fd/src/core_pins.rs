@@ -16,8 +16,11 @@ use plane_logic::device::CorePins;
 use crate::pins;
 
 /// How long EXP_RSTN is held low on CTRL 0x4D. The TCA6424A needs
-/// 500 ns; 1 ms is safe across the chain's RC.
-const EXP_RESET_MS: u64 = 1;
+/// 500 ns. The next unit revision puts an RC on each /RESET (10k R30
+/// with 10 nF or 100 nF, ADR 0005 decision 4): 5 ms is five time
+/// constants even with 100 nF (firmware ADR 0002 decision 7g), and
+/// harmless on units without it.
+const EXP_RESET_MS: u64 = 5;
 
 /// VIN_SNS divider: 220k over 10k, so the input is 23 times the pin.
 const DIVIDER: u32 = 23;
