@@ -112,6 +112,11 @@ Note on units: plane telemetry is volts in 10 mV, amps in mA, watts in
 - The clincher: touching a module's coil (on the 0-48 V switch node)
   reset both expanders in the same tick, and the second time tripped
   node 2's slot. Repeatable by hand.
+- Caveat: the bench is not earthed (48 V supply and laptop floating).
+  The supplies' Y-caps leave the whole DC side at a share of mains, so
+  a finger also injects 50 Hz leakage. The touch result may be partly a
+  bench artifact. Redo it with 48 V minus tied to PE at one point. The
+  untouched resets of the 3-unit chain were seen floating too.
 - The circuit:
   - Core PD0 is open drain (plane-fd core_pins.rs, 1 ms pulse
     `EXP_RESET_MS`).
