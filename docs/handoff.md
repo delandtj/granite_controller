@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-13)
+# Handoff - granite-plane (updated 2026-12-14)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -29,10 +29,15 @@ Not re-checked on 2026-12-10; some may be stale. The section in the
 archive where each one is described is in parentheses.
 
 Bench and firmware
-- TCA6424A expanders reset mid-run, cause unknown; the watcher
-  (a57f5fc) catches and undoes it. Next: scope a unit's 3V3 and
-  expander RESET, wiggle-test the chain connectors. Next unit rev
-  candidate: 100 nF on each expander /RESET. (2026-12-02, 2026-11-30)
+- TCA6424A expanders reset mid-run: cause found 2026-12-14, the bused
+  EXP_RSTN line has no filtering (touching a module coil resets every
+  expander at once). Fix proposed: 10 nF on each /RESET plus a longer
+  core pulse; bench-bodge one unit to confirm. The watcher (a57f5fc)
+  still catches and undoes it. (2026-12-14 below; 2026-12-02,
+  2026-11-30)
+- 48 V arriving at a unit after the core is up trips every slot that
+  was left on; the plane does not blank the latches while a unit's
+  input comes up. (2026-12-14 below)
 - On the next 48 V cycle: check nodes stay intended-off, no duplicate
   slot_on / slot_off or extra power_off jobs. (2026-11-29)
 - `NO_LED_AFTER_CYCLE` is sticky on empty slots: confirm on the bench,
@@ -58,6 +63,8 @@ Hardware next revs and orders
   stay on SWD (image ~54 KB, over the 52 KB slot). (2026-11-25)
 - core-fd next rev: DNP SWD header, USART2 and BOOT0 / NRST test pads.
   (2026-11-25: core-fd next rev)
+- unit-fd next rev: 10 nF on each TCA6424A /RESET (U5 pin 28), with
+  the core's EXP_RSTN pulse raised to 5 ms. (2026-12-14)
 - PM boards next rev: COILANK land for the coil. (2026-11-23)
 - Batch 1 boards: decide the slot-FET rework. Pod: protection outside
   the fluid, frames checked before filling. (2026-11-12)
@@ -70,6 +77,98 @@ Infra
   below)
 - Workstation lacks clang21 (clean granite-fw build fails). (2026-12-08
   remote, below)
+
+## 2026-12-14: plane 0 on the demo bench - EXP_RSTN, late 48 V, idle heat
+
+Setup: granite-b4499b (10.1.1.88, image 9303b11 with commit and build
+time embedded, see 2026-12-13), pp48_chained core at 0x30 (plane 0),
+units chained in front of it. A GMKtec mini PC on node 4 (plane 0 slot
+3, unit 1), power cable only, no front-panel cable: node 4 is set to
+`front_panel: false`, its BIOS does not auto-boot on AC restore (a PWR
+press started it once), it is off (`off` = rail cut, no shutdown on
+such a node). Nodes 1-3 have modules and no hosts. All nodes off at
+the end of the session.
+
+Units 0 and 1 are fitted at the end of the session. Unit 2 is out
+(either board resets constantly in that position) and so is the
+suspect fourth unit.
+
+Note on units: plane telemetry is volts in 10 mV, amps in mA, watts in
+0.1 W. An idle module with its rail on reads ~1.7 W, not 17.
+
+### TCA6424A resets: the bused EXP_RSTN line
+- What was seen:
+  - 4 units: units 0 and 3 lost / reset.
+  - 3 units: unit 2 reset 1-3 times a second (two different boards in
+    that position), unit 0 about once a second.
+  - 2 units: an occasional pair of resets, units 0 and 1 in the same
+    tick.
+  - Each reset puts the unit's slots back ON (hardware default):
+    `powered while off` on empty slots, and once `slot tripped`.
+- Termination (JP301 caps on the last unit) changed the pattern, it
+  did not cause it. With caps on unit 2, unit 0 also reset; with them
+  off, unit 0 went quiet but unit 2 kept resetting. The last unit still
+  needs its caps for CAN.
+- The clincher: touching a module's coil (on the 0-48 V switch node)
+  reset both expanders in the same tick, and the second time tripped
+  node 2's slot. Repeatable by hand.
+- The circuit:
+  - Core PD0 is open drain (plane-fd core_pins.rs, 1 ms pulse
+    `EXP_RESET_MS`).
+  - The line runs through every 2x7 joint (pin 1) to each unit's R30
+    (10k to 3V3) and U5 pin 28 (TCA6424A /RESET).
+  - There is no capacitor anywhere on the line. The TCA6424A resets on
+    a ~500 ns low pulse, so any coupled glitch resets every unit at
+    once. A longer chain picks up more.
+- Fix, unit board, next rev:
+  - 10 nF from U5 pin 28 to GND, at the part. With 10k that is a
+    ~100 us filter, and it stays the same whatever the chain length (n
+    R and n C in parallel).
+  - 100 nF would need a ~5 ms reset pulse, because 1 ms only reaches
+    63 %.
+- Fix, firmware: raise `EXP_RESET_MS` to 5 ms. Not done yet; it costs
+  nothing.
+- Optional: a ~2.2k pull-up at the core end, so a single-unit chain is
+  held firmly too.
+- To confirm on the bench: tack 10 nF on pin 28 of each fitted unit,
+  touch the coils, watch the plane log. If resets remain, scope 3V3 at
+  the expander (local decoupling next).
+
+### Other findings
+- **48 V plugged into the units with the core already up** (the units'
+  LM5069 handles a live XT60 plug):
+  - Slots 0, 1 and 2 tripped. Slot 1 tripped twice: again after the
+    power-up latch clear, probably plug bounce.
+  - `clear_latch` and then `on` recovered all three.
+  - Firmware gap: hold or blank the slot latches while a unit's input
+    comes up, then clear them.
+- **Cutting node 1's rail (`power_off`) once made the core drop off
+  CAN** (job `link_lost`):
+  - The LED_RUN blinked very fast, which is not one of the defined
+    patterns, so probably a reset loop. Not confirmed; no ST-LINK was
+    attached.
+  - A power cycle brought it back.
+  - The same `power_off` later, one node at a time, was clean.
+  - Likely the same family as EXP_RSTN, a switching transient. If it
+    repeats, attach SWD and read RCC_CSR.
+- **`off` on nodes with `front_panel: true` and no front-panel cable**
+  waits ~30 s, logs `no led after cycle` and leaves a sticky
+  `cross_check`. Expected per nodes.md. Setting `front_panel: false` on
+  nodes 1-3 would make them `power_on` / `power_off` nodes.
+- **Intended-off survives a controller reboot** (the plane keeps it). A
+  full 48 V / core power cycle resets the expanders, so an off slot can
+  come up ON until the core re-applies it (`powered while off`).
+- **A unit that is LOST still reports its last V / I / P** (48.07 V,
+  38 mA) in /api/v1/planes/0. It should zero them or mark them stale.
+- **Idle module heat**: about 1.7 W per node with its rail on and no
+  host; the coils reach 45-50 C on the open bench.
+  - The LM5116 has DEMB to GND through 10k, so diode emulation, but no
+    pulse skipping: it switches every cycle at full frequency.
+  - That is fine thermally, but 64 idle nodes come to about 110 W.
+  - Switch empty slots' rails off in operation; PM rev C could use a
+    converter with a light-load mode (docs/pm-rev-c-handoff.md).
+- The `granite-sim` flow test `first_boot_then_power_a_node_on` failed
+  once at `action_done` (flow.rs:209) and passed when rerun: flaky.
 
 ## 2026-12-13: granite-b4499b as the demo controller, from scratch
 
