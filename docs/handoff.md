@@ -95,8 +95,8 @@ Infra
   the laptop in).
 - Container `hero_box` (my_provider_compute_metal, mycelium,
   hero_router) on a USB disk labelled `hero`; wg-operator 10.77.0.6/24.
-- To fix: weak admin password; telnet, ftp and plain www enabled (the
-  REST login crosses the LAN in clear).
+- Weak admin password and telnet / ftp / plain www are fine by the
+  user (2026-12-15): the router sits behind a NAT firewall.
 
 ## 2026-12-14: plane 0 on the demo bench - EXP_RSTN, late 48 V, idle heat
 
