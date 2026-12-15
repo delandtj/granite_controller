@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-14)
+# Handoff - granite-plane (updated 2026-12-15)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -77,6 +77,26 @@ Infra
   below)
 - Workstation lacks clang21 (clean granite-fw build fails). (2026-12-08
   remote, below)
+
+## 2026-12-15: the bench now lives behind the RB5009
+
+- RB5009UG+S+ (RouterOS 7.23.4 long-term, identity RB5009UG), WAN
+  ether1 by DHCP on the old lab net (10.1.1.93). Admin login: ask the
+  user (not in git). REST API on http://10.40.0.1/rest works.
+- LAN bridge 10.40.0.0/24 (gw 10.40.0.1, DHCP .100-.199, PXE options):
+  laptop on ether7 (10.40.0.199), SFP+ in use. Provider lease
+  10.40.0.11 "N1" reserved.
+- granite-mgmt bridge on ether8, 10.10.0.0/24 (DHCP .100-.250), VLAN
+  100 `granite-data` on it bridged into the LAN, as in
+  docs/integration-metal-provider-handoff.md. **granite-b4499b is at
+  10.10.0.250** (HTTPS answers, API needs auth).
+- Firewall: LAN -> granite-mgmt dropped, except source address list
+  `granite-operators` (added by someone else on 2026-12-15, now lets
+  the laptop in).
+- Container `hero_box` (my_provider_compute_metal, mycelium,
+  hero_router) on a USB disk labelled `hero`; wg-operator 10.77.0.6/24.
+- To fix: weak admin password; telnet, ftp and plain www enabled (the
+  REST login crosses the LAN in clear).
 
 ## 2026-12-14: plane 0 on the demo bench - EXP_RSTN, late 48 V, idle heat
 
