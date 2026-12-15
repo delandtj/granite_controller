@@ -18,7 +18,10 @@ plug is an HCTL PZ254-2-07-W-8.5, decision 4 - both because the parts
 of batch 1 ran out at JLC); 2026-12-14 (decision 4: EXP_RSTN gets an
 RC on every unit's TCA6424A /RESET in the next unit revision, after a
 finger on a module coil reset every expander of the chain at once on
-the demo bench; a risk on bused lines over the joints)
+the demo bench; a risk on bused lines over the joints); 2026-12-15
+(decision 8, proposed: status LEDs on the unit in the next unit
+revision, after a unit that the core had lost could not be read on
+the bench)
 
 Related: docs/adr/0004-plane-column-layout.md (decisions 1, 1a, 2, 6
 and 9 stand; 3, 4, 5, 7 and 8 are replaced here, see "What changes"),
@@ -304,6 +307,56 @@ instead of a column edge.
    5 mm of the plug's pins in the socket); the bar holds the boards'
    height and the pin rows' line within ~0.2 mm.
 
+8. **Status LEDs on the unit (proposed 2026-12-15, user; next unit
+   revision).** A unit shows its own state, so a unit the core has
+   lost, or a slot whose reading looks wrong, can be read at the
+   board. Seen on the demo bench (docs/handoff.md, 2026-12-15): units
+   0 and 3 lost and not answering the 2 s re-scan, with nothing on the
+   boards to say whether they had 3V3, whether their slots were on
+   (hardware default ON) or tripped; node 5 reported "on" at 0 V with
+   its module warm.
+   - **Most LEDs are driven by hardware, not firmware.** They must
+     stay true when the expander is reset, at its defaults or off the
+     bus, and when the core is gone: that is when they are needed.
+   - **Proposed set** (colours and parts provisional):
+
+     | LED | Colour | Lit when | Driven from |
+     |---|---|---|---|
+     | 3V3 | green | chain 3V3 present on this unit | 3V3, ~1 mA |
+     | UNIT | green | unit hot-swap power good | U_PGD through a 2N7002, 3V3 |
+     | SLOT A / B ON | green | the slot's output is up | the slot output (48 V side), ~1 mA |
+     | SLOT A / B TRIP | red | the slot's OV latch is set | LQ through a 2N7002, 3V3 |
+     | ID | amber | firmware asks (identify, unit fault) | a small I2C expander, see below |
+
+   - **SLOT ON from the slot output, not from PGD.** It then shows the
+     rail itself, also with no 3V3 and no expander. ~1 mA from 48 V
+     is ~50 mW: a resistor (47k, 0805 or larger, check its voltage
+     rating) or a constant-current diode. The ~1.2 V an off slot reads
+     (handoff 2026-11-25) must not light it: a series zener or the CCD's
+     drop.
+   - **Buffers, not loads.** LQ and U_PGD are expander inputs; each LED
+     hangs off a 2N7002 gate so the input levels do not move.
+   - **ID needs an output the TCA6424A does not have.** All 24 of its
+     pins are taken (11 per slot, U_OFF, U_PGD). Proposed: a 4-bit
+     I2C expander (PCA9536 class) on the unit's mux channel, the same
+     address on every unit (each unit is its own channel). Firmware
+     uses it for `identify` (blink a unit or a slot from the controller
+     or the provider) and to show a unit latched off in `fault`. Not
+     wanted: anything that must be right for the slots to work; if
+     this part is missing or dead, nothing else changes.
+   - **Budget.** Decision 5 allows < 50 mA of 3V3 per unit; the 3V3-fed
+     LEDs add ~2 mA steady (3V3 + UNIT) and ~1 mA per lit TRIP or ID.
+     Use high-efficiency LEDs at ~1 mA.
+   - **Placement.** Visible from the open side of the frame with the
+     boards on the bar, each slot's LEDs next to its connector, the
+     unit's at the input strip. Check that they read through the
+     immersion fluid and are not shaded by the modules
+     (docs/handoff-frames.md).
+   - **Not proposed:** an LED on EXP_RSTN. With the 10 nF filter of
+     decision 4 a glitch would be too short to see; it would need a
+     pulse stretcher. The firmware's `unit reset seen` already counts
+     them.
+
 ### What changes in ADR 0004
 
 | 0004 decision | Now |
@@ -563,4 +616,9 @@ input strip on the far side (right of slot B).
   NAKs).
 - [ ] EXP_RSTN filter value: 10 nF or 100 nF (the core's 5 ms pulse
   covers both), after the bench bodge (decision 4, 2026-12-14).
+- [ ] Unit status LEDs (decision 8, proposed 2026-12-15): confirm the
+  set and colours; pick the SLOT ON feed (resistor + zener or a
+  constant-current diode) and the ID expander, both in LCSC stock;
+  check visibility in the fluid. Firmware: an `identify` verb for a
+  unit or slot, and the unit fault on the ID LED (ADR 0002).
 - [x] Unit presence: I2C only (no present pin on the 2x7 chain).
