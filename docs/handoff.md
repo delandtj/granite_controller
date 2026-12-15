@@ -121,9 +121,14 @@ Infra
   voltage reading is suspect, meter slot 4 when it is next on.
 - Not yet: the controller shows `dns: []` and no SNTP sync although the
   router's DHCP hands out DNS 10.10.0.1.
-- Next (user): power off, swap units 0 and 3 (marked), caps on the last
-  board, then see whether the dead positions or the dead boards move.
-  If the boards: 3V3 and pin 28 (/RESET) at U5, the joint's I2C pins.
+- Next (user, decided later the same day): a full new lab setup with
+  4 units instead of debugging this one. The swap / J301 checks below
+  stay valid if the dead units come back.
+- Probe points without touching U5: J301 (2x7 chain plug, THT, solder
+  side on top, left edge), inner column odd pins: row 1 EXP_RSTN, row
+  6 the unit's own SDA (outer: SCL), row 7 +3V3 (outer: GND). Swap
+  test: if the dead positions stay, it is the chain ends; if they
+  follow the boards, 3V3 / EXP_RSTN / own SDA-SCL on those boards.
 - ADR 0005 decision 8 (proposed): status LEDs on the unit, b1e8f90.
 
 ## 2026-12-14: plane 0 on the demo bench - EXP_RSTN, late 48 V, idle heat
