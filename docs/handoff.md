@@ -98,6 +98,34 @@ Infra
 - Weak admin password and telnet / ftp / plain www are fine by the
   user (2026-12-15): the router sits behind a NAT firewall.
 
+### Same day: plane 0 behind the RB5009 - units 0 and 3 gone
+- Controller granite-b4499b, admin login works (ask the user for the
+  password). Core plane 0 at 0x30, units 1 and 2 present, **units 0
+  and 3 lost**: `unit reset seen 0` / `3` every second, then `unit
+  lost` for both at ~922 s (~15 min after boot, not at power-on).
+  First and last unit again, as on 12-14 (4 units: 0 and 3; 3 units:
+  0 and 2; 2 units: 0 and 1).
+- They NAK at 0x22 on every 2 s re-scan and after two `plane_reboot`s
+  (core boot 2 and 3, fresh EXP_RSTN): no expander answers on those
+  channels, so not a glitch that clears. `unit_reset` is refused for
+  a unit that is not present.
+- Termination: caps were on the core (JP1) and the last unit (JP301),
+  three ends with the controller. Core caps removed; then the last
+  unit's too as a test: no change to units 0 / 3. **Put the caps back
+  on JP301 of the last board.**
+- Two GMKtecs (test) on nodes 1 and 2 = unit 0: with unit 0 lost its
+  slots sit at the hardware default ON and cannot be switched.
+- Nodes 5 and 6 were on after the power cycle (expander default,
+  `intended_state_lost`); `power_off`ed, all of 3-6 off and held over
+  the reboots. Node 5 read 0 V while on with a warm module: the
+  voltage reading is suspect, meter slot 4 when it is next on.
+- Not yet: the controller shows `dns: []` and no SNTP sync although the
+  router's DHCP hands out DNS 10.10.0.1.
+- Next (user): power off, swap units 0 and 3 (marked), caps on the last
+  board, then see whether the dead positions or the dead boards move.
+  If the boards: 3V3 and pin 28 (/RESET) at U5, the joint's I2C pins.
+- ADR 0005 decision 8 (proposed): status LEDs on the unit, b1e8f90.
+
 ## 2026-12-14: plane 0 on the demo bench - EXP_RSTN, late 48 V, idle heat
 
 Setup: granite-b4499b (10.1.1.88, image 9303b11 with commit and build
