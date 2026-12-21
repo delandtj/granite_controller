@@ -1,0 +1,4 @@
+block_asm.step
+block_asm.sc
+*.bak
+.~*.lock

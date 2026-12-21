@@ -9,20 +9,24 @@
 # direction (0 = back, the side that lies on the print bed), z = the frame's own
 # height axis.
 #
-# IN THE TANK THE FRAMES STAND WITH FRAME z POINTING DOWN (checked on printed
-# parts, 2026-11-19: a frame seated on the dovetails of its neighbours has
-# frame z = 0 at the top). The first infra frame was laid out with frame z up
-# and came out upside down.
+# Since the first block in the aquarium (2026-12-21) the block stands with
+# FRAME z POINTING UP: the whole block is the model turned half a turn about x
+# (before, 2026-11-19 to 12-21, frame z pointed down). The switch is on top.
 #
-# The numbers below are in LAYOUT axes, which are the tank's: lx across, lz up,
-#   frame_x = W - lx      frame_z = H - lz      (y is the same)
-# so in layout axes the bus bar side is at lx = W. turn() does the conversion;
-# the CHK lines print frame axes.
+# The numbers below are in LAYOUT axes: lx across with the bus bar side at
+# lx = W, lz up,
+#   frame_x = W - lx      frame_z = lz      (y is the same)
+# turn() does the conversion (a mirror across x: every added part is a box,
+# cylinder or a prism symmetric in x, and the core is placed so that it is
+# not mirrored, see below); the CHK lines print frame axes.
 #
-# The core faces the BACK of the frame (-y), so that its two ribbon plugs for
-# unit 1 point to the bus bar side, where the plane carrier is:
+# The core faces the FRONT of the frame (+y, towards node 1), so that its two
+# ribbon plugs for unit 1 point to the bus bar side, where the plane carrier
+# is, with its XT30 at the bottom edge:
 #   lx = CORE_X0 + board_x      lz = CORE_ZTOP - board_y
-# Its parts side is towards y = 0, its ribbon headers towards the front.
+# Its ribbon headers are towards y = 0 (the back band), its parts side
+# towards the front. It sits on standoffs from the back with pins through its
+# holes, clips over its top and bottom edge (barbs on the parts side).
 #
 # The added parts are plain solids fused onto the parametric frame body, so
 # after changing a number below (or the Params sheet of Frame.FCStd) run this
@@ -49,7 +53,7 @@ SHELF_T = 4.0
 # core: 68 x 72, holes 4 mm in from each corner
 CORE_X0, CORE_ZTOP = 100.0, 93.5     # lx of board x = 0, lz of board y = 0. The board is 48 mm in from the bus bar
                                       # side: at 18 mm the two ribbon plugs for unit 1 ran into that side's bar
-CORE_YF = 14.0                        # parts side of the board (it faces the back)
+CORE_YF = 14.0                        # header side of the board (it faces the back), on the standoffs
 CORE_W, CORE_H = 68.0, 72.0
 
 # The core is mounted like the boards on the plane carrier (plane_carrier.py), no screws:
@@ -155,8 +159,7 @@ def build():
 
     # layout axes -> frame axes
     def turn(sh):
-        sh.rotate(V(W / 2.0, 0, H / 2.0), V(0, 1, 0), 180)
-        return sh
+        return sh.mirror(V(W / 2.0, 0, 0), V(1, 0, 0))
 
     add = [turn(s) for s in add]
     cut = [turn(s) for s in cut]
@@ -182,7 +185,7 @@ def build():
         shape = shape.cut(box(tx, tx + 16.0, DEPTH + 0.9, DEPTH + 5.3, -1.0, 1.6))
     shape = shape.removeSplitter()
 
-    yb = CORE_YF + 1.6                 # ribbon header side of the core
+    yb = CORE_YF + 1.6                 # parts side of the core (front)
     core = box(CORE_X0, CORE_X0 + CORE_W, CORE_YF, yb, CORE_ZTOP - CORE_H, CORE_ZTOP)
     for (x, z) in core_holes:
         core = core.cut(cyl(x, z, CORE_YF - 1, yb + 1, 3.2))      # the pins go through these
@@ -190,11 +193,12 @@ def build():
         "Switch": box((W - SW_W) / 2, (W + SW_W) / 2, SW_Y, SW_Y + SW_T, SW_Z, SW_Z + SW_H),
         "Core": core,
         # connector envelopes from the board files (courtyards), with the plug that goes on them
-        "Core_J2_link_plug": box(CORE_X0 - 15, CORE_X0 + 8.4, yb, yb + 7.5, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),
-        "Core_J3_link_plug": box(CORE_X0 + 57.7, CORE_X0 + 85, yb, yb + 7.5, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),
-        "Core_J301_chain_plug": box(CORE_X0 + 57.7, CORE_X0 + 85, yb, yb + 7.5, CORE_ZTOP - 59.6, CORE_ZTOP - 40.8),
-        "Core_XT30_plug": box(CORE_X0 + 31.3, CORE_X0 + 45.7, CORE_YF - 6.9, CORE_YF, CORE_ZTOP - 72.4 - 20, CORE_ZTOP - 56.5),
-        "Core_C1_cap": box(CORE_X0 + 16.2, CORE_X0 + 28.8, CORE_YF - 10.9, CORE_YF, CORE_ZTOP - 54.8, CORE_ZTOP - 44.0),
+        # ribbon plugs on the header side (back), XT30 and C1 on the parts side (front)
+        "Core_J2_link_plug": box(CORE_X0 - 15, CORE_X0 + 8.4, CORE_YF - 7.5, CORE_YF, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),
+        "Core_J3_link_plug": box(CORE_X0 + 57.7, CORE_X0 + 85, CORE_YF - 7.5, CORE_YF, CORE_ZTOP - 36.8, CORE_ZTOP - 28.2),
+        "Core_J301_chain_plug": box(CORE_X0 + 57.7, CORE_X0 + 85, CORE_YF - 7.5, CORE_YF, CORE_ZTOP - 59.6, CORE_ZTOP - 40.8),
+        "Core_XT30_plug": box(CORE_X0 + 31.3, CORE_X0 + 45.7, yb, yb + 6.9, CORE_ZTOP - 72.4 - 20, CORE_ZTOP - 56.5),
+        "Core_C1_cap": box(CORE_X0 + 16.2, CORE_X0 + 28.8, yb, yb + 10.9, CORE_ZTOP - 54.8, CORE_ZTOP - 44.0),
     }
     refs = {n: turn(r) for n, r in refs.items()}
     return shape, refs, W, H, bad, flood
@@ -228,15 +232,8 @@ def main():
         grp.addObject(o)
     doc.recompute()
     doc.saveAs(HERE + "InfraFrame.FCStd")
-    # the STEP file is in tank axes (z up), so its origin is the corner diagonally opposite the
-    # frame-axes origin on the x-z face. InfraFrame.FCStd stays in frame axes: other scripts read it.
-    st = doc.addObject("Part::Feature", "InfraFrame_step")
-    tm = App.Matrix()
-    tm.A11, tm.A14, tm.A33, tm.A34 = -1.0, W, -1.0, H      # x -> W - x, z -> H - z
-    st.Shape = shape.transformGeometry(tm)
-    doc.recompute()
-    Import.export([st], HERE + "InfraFrame.step")
-    doc.removeObject("InfraFrame_step")
+    # the STEP file is in frame axes, which are the tank's (z up) since 2026-12-21
+    Import.export([f], HERE + "InfraFrame.step")
 
     # print orientation: back on the bed, legs up, centred (same as the node frame)
     m = App.Matrix()
