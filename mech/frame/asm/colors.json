@@ -1,0 +1,245 @@
+[
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "InfraFrame",
+    "EndFrame"
+   ],
+   "color": "#c9ccd1"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Node1_frame",
+    "Node2_frame",
+    "Node3_frame",
+    "Node4_frame",
+    "Node5_frame",
+    "Node6_frame",
+    "Node7_frame",
+    "Node8_frame"
+   ],
+   "color": "#e6e7ea"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Node1_board",
+    "Node2_board",
+    "Node3_board",
+    "Node4_board",
+    "Node5_board",
+    "Node6_board",
+    "Node7_board",
+    "Node8_board"
+   ],
+   "color": "#1f5f3a"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Node1_cooler",
+    "Node2_cooler",
+    "Node3_cooler",
+    "Node4_cooler",
+    "Node5_cooler",
+    "Node6_cooler",
+    "Node7_cooler",
+    "Node8_cooler"
+   ],
+   "color": "#c8743a"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Switch"
+   ],
+   "color": "#3b6fb5"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Core"
+   ],
+   "color": "#d08a2e"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Core_XT30_plug",
+    "Unit1_XT60_plug",
+    "Unit2_XT60_plug",
+    "Unit3_XT60_plug",
+    "Unit4_XT60_plug",
+    "Unit1_XT60",
+    "Unit2_XT60",
+    "Unit3_XT60",
+    "Unit4_XT60"
+   ],
+   "color": "#e8d44a"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Core_J2_link_plug",
+    "Core_J3_link_plug",
+    "Core_J301_chain_plug",
+    "Ctl_J15_link_plug",
+    "Unit1_chain_plug",
+    "Unit2_chain_plug",
+    "Unit3_chain_plug",
+    "Unit4_chain_plug",
+    "Unit1_chain_socket",
+    "Unit2_chain_socket",
+    "Unit3_chain_socket",
+    "Unit4_chain_socket"
+   ],
+   "color": "#7a5cc0"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "CarrierHalfA"
+   ],
+   "color": "#e0b040"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "CarrierHalfB"
+   ],
+   "color": "#c89a30"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Unit1_board",
+    "Unit2_board",
+    "Unit3_board",
+    "Unit4_board"
+   ],
+   "color": "#2a7a4a"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Unit1_terminals",
+    "Unit2_terminals",
+    "Unit3_terminals",
+    "Unit4_terminals",
+    "BusBarPos"
+   ],
+   "color": "#d9534f"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Unit1_moduleA",
+    "Unit1_moduleB",
+    "Unit2_moduleA",
+    "Unit2_moduleB",
+    "Unit3_moduleA",
+    "Unit3_moduleB",
+    "Unit4_moduleA",
+    "Unit4_moduleB"
+   ],
+   "color": "#555b63"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Unit1_GHA_plug",
+    "Unit1_GHB_plug",
+    "Unit2_GHA_plug",
+    "Unit2_GHB_plug",
+    "Unit3_GHA_plug",
+    "Unit3_GHB_plug",
+    "Unit4_GHA_plug",
+    "Unit4_GHB_plug"
+   ],
+   "color": "#f2f2f2"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Controller"
+   ],
+   "color": "#2e9e5b"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Ctl_RJ45",
+    "Ctl_ESP32"
+   ],
+   "color": "#9aa0a6"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Ctl_RJ45_cable"
+   ],
+   "color": "#4a90d9"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "SwitchSupply_DQD50"
+   ],
+   "color": "#b04a4a"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "BusBarNeg"
+   ],
+   "color": "#333333"
+  }
+ },
+ {
+  "command": "appearance.assign",
+  "params": {
+   "bodies": [
+    "Core_C1_cap"
+   ],
+   "color": "#444444"
+  }
+ }
+]
