@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-15)
+# Handoff - granite-plane (updated 2026-12-21)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -72,11 +72,56 @@ Hardware next revs and orders
   for ~100 mA, the controller needs ~0.2 A. (2026-11-29)
 
 Infra
-- RB5009 metal provider blocked on the admin password; resume from
-  docs/integration-metal-provider-handoff.md. (2026-12-08 remote,
-  below)
+- RB5009 metal provider: the admin login works since 2026-12-15
+  (below); resume the provider work from
+  docs/integration-metal-provider-handoff.md.
 - Workstation lacks clang21 (clean granite-fw build fails). (2026-12-08
   remote, below)
+
+## 2026-12-21: context session, no bench work - next: I2C stabilization
+
+The user is back from Copenhagen; their parts are being shipped from
+there, hoped for 2026-12-22. Bench work waits for them. This
+session pulled 29 commits, rebuilt the context and wrote down what the
+user learnt building a full block in a test aquarium.
+
+Next session, in order:
+1. **I2C / EXP_RSTN stabilization** (2026-12-14 below for the cause):
+   - bench earthed: 48 V minus to PE at one point,
+   - JP301 caps back on the last unit (pulled on 2026-12-15),
+   - tack 10 nF from U5 pin 28 to GND on every fitted unit; firmware
+     already has the 5 ms EXP_RSTN pulse (a742309),
+   - touch the coils and watch the plane log for `unit reset seen`;
+     if resets remain, scope 3V3 and EXP_RSTN at the expander,
+   - the real block has a ~10 cm 2x7 ribbon between core and unit 1:
+     test with one fitted once the cables are made.
+2. Units 0 and 3 lost behind the RB5009 (2026-12-15 below): the user
+   planned a fresh 4-unit lab setup instead; the J301 swap test stays
+   valid if they come back.
+3. Frames, with the aquarium block at hand: see docs/handoff-frames.md,
+   section "First block in the aquarium" (2026-12-21) - orientation,
+   core place, the cooler hole through the infra frame, how the carrier
+   sits on the frames (does not add up yet), cord and XT60 lead
+   rework.
+
+Decided / learnt today:
+- Block orientation: plane carrier with the unit XT60s at the bottom and
+  the node outputs at the top (Strix barrel jacks are near the top). The
+  infra frame always sits at unit 1's chain plug end (the chain is
+  directional). The core does not fit on the carrier (block too short by
+  ~33 mm): it goes on a ribbon; where it lives is open.
+- Flat cables per block (specs for the RS order in handoff-frames.md):
+  2x7 core -> unit 1 male-female ~10 cm, 2x3 controller -> core
+  female-female ~50 cm. No core -> unit link cable: one plane per block,
+  so CAN is controller - core only; terminate on the controller and the
+  core's JP1. In the aquarium block the core is plugged straight into
+  unit 1, so the link joint mates and the bus runs to the last unit:
+  keep JP301's caps on there.
+- Shared I2C with DIP-switch addresses instead of the rotating 4
+  channels: rejected. The TCA6424A has 2 addresses only, and per-unit
+  segments keep a stuck unit from taking down the plane.
+
+Not checked today: whether the workstation still lacks clang21.
 
 ## 2026-12-15: the bench now lives behind the RB5009
 
