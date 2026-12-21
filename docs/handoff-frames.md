@@ -50,12 +50,50 @@ day, and it differs from the model in ways that are now decided:
   the core needs 68 mm + the 4 mm joint gap in front of unit 1, so it would stick out ~33 mm
   past the block, and there are only ~13 mm spare at the end frame. In the aquarium block the
   core is plugged straight in and sticks out (no flat cable at hand).
-  - Ribbon: 14-way 2.54 mm flat cable, ~10 cm. MALE IDC plug at the core end (into the core's
-    2x7 socket), FEMALE IDC socket at the unit end (onto unit 1's 2x7 plug, 6 mm pins). A
-    male-female 2x7 IDC extension, ready-made or crimped in a vise; no soldering.
   - The ribbon lengthens EXP_RSTN and the I2C channels: run the I2C stabilization tests
     (10 nF on U5 pin 28, 5 ms reset pulse, earthed coil touch; docs/handoff.md 2026-12-14)
     with the ribbon fitted.
+- **Flat cables per block (to order from RS, 2026-12-21).** One plane and one controller per
+  block, so the CAN bus is controller - core only and the units' link joints stay unused.
+  - Chain, core -> unit 1: 2x7 (14-way), ~10 cm, MALE end into the core's chain socket
+    (right-angle female, 0.64 mm square pins), FEMALE end onto unit 1's chain plug (bare
+    right-angle 2x7 header, 6 mm mating pins). Pin 1 (EXP_RSTN) on the red wire.
+  - Link, controller -> core: 2x3 (6-way), FEMALE both ends, pin 1 to pin 1 (the AVR-ISP 6-pin
+    cable, sold ready-made), ~50 cm until the core's place is settled (plan: 30 to 35 cm
+    around the block corner). Controller end on J15 (shrouded, keyed); core end on its bare
+    2x3 link plug, NOT keyed: reversed puts AUX_12V on CANH / CANL (survived, link down). Pin
+    order 1 CANH, 2 CANL, 3/4 LINK_GND, 5/6 AUX_12V (ADR 0006 decision 3).
+  - Not needed: core -> unit 1 link cable (only when CAN runs on through the units to another
+    plane or a standby controller). With the 2x3 cable, terminate at the controller and the
+    core (JP1); the last unit's JP301 no longer matters for CAN. While a core is plugged
+    straight into unit 1 (aquarium block) the link joint mates too and the bus runs to the
+    last unit: keep JP301's caps on there.
+  - Parts: grey ribbon, 1.27 mm wire pitch, 28 AWG stranded (7/0.127), 14-way and 6-way.
+    Female ends: "IDC socket, female, 2 row, 2.54 mm" (14 and 6 way), strain relief clip if
+    offered. Male end: a 2x7 IDC plug with 0.64 mm square mating pins of 6 mm or more, or
+    easier to source: a female IDC plus a male-male double-ended 2x7 pin header (long pins,
+    0.64 mm square) as adapter; pin n still meets pin n. NOT a "DIP plug" / DIP transition
+    connector (rows 7.62 mm apart, PCB pins).
+  - Press in a vise between flat wood or with an IDC press; cut the cable square first; red
+    stripe to pin 1 at both ends, both connectors facing the same way.
+  - Quantities (12 cph01 blocks + aquarium block + spares): ~20 of each IDC socket, ~20 2x7
+    adapters, a few metres of each cable.
+  - Open: PVC ribbon in the fluid (ThermaSafe R / PAO) may leach plasticizer and stiffen: look
+    for an oil-resistant cable, or soak a piece with the PETG test.
+- **Open, to settle with the block at hand (2026-12-22):**
+  - How the carrier sits on the frames. The Strix boards are the right way up as modelled
+    (top towards the infra frame, DC jack and RJ45 up), yet the carrier is turned (XT60s
+    down) with unit 1's plug still at the infra frame end. A carrier turned against the
+    frames should put the plug at the end frame end, and its screw slots (SCREW_Y 30.4 /
+    155.2 per half, not symmetric) would miss the legs' pilot holes. Is it screwed on?
+  - The first node's copper reaches into the infra frame; the user shortened the board legs
+    of the first two node frames so it just touches. The modelled "pocket" (COOLER_* in
+    infra_frame.py, 6 mm into the front) removes nothing: there is no material at y 30..36.
+    The copper hits ~17 cm3 behind it (frame x 70..162, z 102.5..146, y 0..30): the switch
+    shelf and the core's standoffs and top clips. User: make it a hole through. Needs the
+    copper's footprint and centre and how far it reaches in. The core leaving the infra
+    frame would free most of that window.
+  - Where the core lives.
 - **Rework for the next frames:**
   - the 19 V cords now go over the frame to the boards: give them a path,
   - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,
