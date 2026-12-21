@@ -89,8 +89,19 @@ Next session, in order:
 1. **I2C / EXP_RSTN stabilization** (2026-12-14 below for the cause):
    - bench earthed: 48 V minus to PE at one point,
    - JP301 caps back on the last unit (pulled on 2026-12-15),
-   - tack 10 nF from U5 pin 28 to GND on every fitted unit; firmware
-     already has the 5 ms EXP_RSTN pulse (a742309),
+   - tack 10 nF on EXP_RSTN to GND on every fitted unit; firmware
+     already has the 5 ms EXP_RSTN pulse (a742309). Solder it at J301
+     (the 14-pin chain plug), not at U5: U5 (TCA6424A, 5 x 5 QFN near
+     the board centre, reference hidden on the silk) has 0.5 mm pads,
+     pin 28 on the side facing the XT60, GND pin 25 three pads right.
+     J301 is through hole: front side up, XT60 at the top right, J301
+     is the 14-pin on the left edge. Its inner column (away from the
+     edge), counted from the top: row 1 = pin 1 EXP_RSTN, row 4 =
+     pin 7 GND, 7.62 mm apart. A leaded 10 nF ceramic (or 0805 / 1206
+     on two short wires) between those two joints. Same net as U5 pin
+     28 about 4 cm away (R30 10k pull-up on the back behind U5); only
+     that trace stays unfiltered, fine for the test. The next unit rev
+     puts the cap at pin 28,
    - touch the coils and watch the plane log for `unit reset seen`;
      if resets remain, scope 3V3 and EXP_RSTN at the expander,
    - the real block has a ~10 cm 2x7 ribbon between core and unit 1:
