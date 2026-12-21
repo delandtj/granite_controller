@@ -45,22 +45,6 @@
   "command": "appearance.assign",
   "params": {
    "bodies": [
-    "Node1_cooler",
-    "Node2_cooler",
-    "Node3_cooler",
-    "Node4_cooler",
-    "Node5_cooler",
-    "Node6_cooler",
-    "Node7_cooler",
-    "Node8_cooler"
-   ],
-   "color": "#c8743a"
-  }
- },
- {
-  "command": "appearance.assign",
-  "params": {
-   "bodies": [
     "Switch"
    ],
    "color": "#3b6fb5"
