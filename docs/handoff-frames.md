@@ -16,12 +16,15 @@ carrier hooked on the bus bar side.
 - Moved into this repo (granite) on 2026-11-26; `~/Granite/Hardware` is a symlink to `mech/`.
 - Tank spec sheet: `"~/Granite/Documents/DCX PRO9 immersion tank spec sheet v1.pdf"`
 
-## The one thing that bites: frame z points DOWN in the tank
+## The one thing that bites: which way up (frame z points UP since 2026-12-21)
 
-A frame seated on its neighbours' dovetails has frame z = 0 at the TOP. Checked on printed parts.
-The motherboard reference inside Frame.FCStd suggests the opposite; do not use it to decide "up".
-Describe parts to the user the tank way up, and render them rotated 180 degrees about y.
-Boards cannot be mirrored, so flipping "up" swaps which side their edge plugs point to.
+Since the first block in the aquarium (2026-12-21) the block stands with frame z pointing UP:
+the whole block is the model turned half a turn about x, so the model's coordinates are the
+tank's (infra_frame.py d5c27b9, tools/block_asm.py 483c383). From 2026-11-19 to 12-21 the
+rule was the opposite (frame z down, frame z = 0 at the top, render rotated 180 degrees about
+y): text and comments written in that time, including plane_carrier.py's header, describe the
+old way up. Boards cannot be mirrored, so flipping "up" swaps which side their edge plugs
+point to.
 
 Frame axes: x across (0 = bus bar side), y = stacking direction (0 = back = print bed side),
 z = frame height axis.
@@ -31,15 +34,19 @@ z = frame height axis.
 The user built a full block in a test aquarium (photo shared 2026-12-21). It took about half a
 day, and it differs from the model in ways that are now decided:
 
-- **Plane carrier the other way up from the model.** In the tank: unit XT60s (48 V) at the
-  BOTTOM, node outputs (19 V barrel cords, front panel GH) at the TOP, the controller (its
-  holder is part of the carrier) at the bottom, unit 1's chain plug and the infra frame at the
-  right end seen from the carrier side. Reason: the AXB35-03's barrel jack is near the top of
-  the board; with the node outputs at the bottom (as modelled) stock 18 AWG barrel cords are
-  too short, and the user will not make cords.
-  - plane_carrier.py (comment at line 22: "XT60 at the top edge, node cables at the bottom")
-    and the infra frame placement are modelled the old way up. The units cannot be turned on
-    the carrier alone (their mounting holes are not symmetric), so the whole carrier turns.
+- **The whole block stands the other way up: frame z UP** (see "which way up" above). The
+  carrier sits on the frames as modelled (nothing turned relative to the frames); only "up"
+  in the tank changed. In the tank: unit XT60s (48 V) at the BOTTOM, node outputs
+  (19 V barrel cords, front panel GH) at the TOP, the controller (its holder is part of the
+  carrier) below the units, unit 1's chain plug and the infra frame at the right end seen
+  from the carrier side. Reason: the AXB35-03's barrel jack is near the top of the board;
+  with the node outputs at the bottom (the old way up) stock 18 AWG barrel cords are too
+  short, and the user will not make cords.
+  - Done in the model: infra_frame.py laid out frame z up, switch on top, core below it facing
+    the front (d5c27b9); tools/block_asm.py builds the block as built (483c383).
+  - Still the old way up in text: plane_carrier.py's header comment ("XT60 at the top edge,
+    node cables at the bottom") and the layout page (pictures, Sheet 6). The carrier's
+    geometry itself needs no change for the orientation.
   - Rule that holds either way: the infra frame sits at unit 1's chain PLUG end. The chain is
     directional (ADR 0005 decision 4: plug = input on the unit's left edge, rotating I2C
     channels), so the core can never feed the far end's socket.
@@ -81,11 +88,6 @@ day, and it differs from the model in ways that are now decided:
   - Open: PVC ribbon in the fluid (ThermaSafe R / PAO) may leach plasticizer and stiffen: look
     for an oil-resistant cable, or soak a piece with the PETG test.
 - **Open, to settle with the block at hand (2026-12-22):**
-  - How the carrier sits on the frames. The Strix boards are the right way up as modelled
-    (top towards the infra frame, DC jack and RJ45 up), yet the carrier is turned (XT60s
-    down) with unit 1's plug still at the infra frame end. A carrier turned against the
-    frames should put the plug at the end frame end, and its screw slots (SCREW_Y 30.4 /
-    155.2 per half, not symmetric) would miss the legs' pilot holes. Is it screwed on?
   - The first node's copper reaches into the infra frame; the user shortened the board legs
     of the first two node frames so it just touches. The modelled "pocket" (COOLER_* in
     infra_frame.py, 6 mm into the front) removes nothing: there is no material at y 30..36.
@@ -97,7 +99,8 @@ day, and it differs from the model in ways that are now decided:
 - **Rework for the next frames:**
   - the 19 V cords now go over the frame to the boards: give them a path,
   - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,
-  - plane_carrier.py and infra_frame.py to the decided orientation, then the layout page
+  - plane_carrier.py's header comment to the decided orientation (infra_frame.py done,
+    d5c27b9), then the layout page
     pictures and Sheet 6.
 
 ## Current design (all regenerated 2026-11-19, all clash checks 0)
