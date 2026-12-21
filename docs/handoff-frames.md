@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19, updated 2026-12-07. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-21. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -25,6 +25,42 @@ Boards cannot be mirrored, so flipping "up" swaps which side their edge plugs po
 
 Frame axes: x across (0 = bus bar side), y = stacking direction (0 = back = print bed side),
 z = frame height axis.
+
+## First block in the aquarium: orientation decided (2026-12-21)
+
+The user built a full block in a test aquarium (photo shared 2026-12-21). It took about half a
+day, and it differs from the model in ways that are now decided:
+
+- **Plane carrier the other way up from the model.** In the tank: unit XT60s (48 V) at the
+  BOTTOM, node outputs (19 V barrel cords, front panel GH) at the TOP, the controller (its
+  holder is part of the carrier) at the bottom, unit 1's chain plug and the infra frame at the
+  right end seen from the carrier side. Reason: the AXB35-03's barrel jack is near the top of
+  the board; with the node outputs at the bottom (as modelled) stock 18 AWG barrel cords are
+  too short, and the user will not make cords.
+  - plane_carrier.py (comment at line 22: "XT60 at the top edge, node cables at the bottom")
+    and the infra frame placement are modelled the old way up. The units cannot be turned on
+    the carrier alone (their mounting holes are not symmetric), so the whole carrier turns.
+  - Rule that holds either way: the infra frame sits at unit 1's chain PLUG end. The chain is
+    directional (ADR 0005 decision 4: plug = input on the unit's left edge, rotating I2C
+    channels), so the core can never feed the far end's socket.
+  - The infra frame sits on the side where the first node's cooler sticks out (it has the
+    cooler pocket for that).
+- **The core stays in the infra frame, on a short ribbon to unit 1.** Plugging the core
+  straight into unit 1 on the carrier does not fit: units span y 39..365 of a ~378 mm block,
+  the core needs 68 mm + the 4 mm joint gap in front of unit 1, so it would stick out ~33 mm
+  past the block, and there are only ~13 mm spare at the end frame. In the aquarium block the
+  core is plugged straight in and sticks out (no flat cable at hand).
+  - Ribbon: 14-way 2.54 mm flat cable, ~10 cm. MALE IDC plug at the core end (into the core's
+    2x7 socket), FEMALE IDC socket at the unit end (onto unit 1's 2x7 plug, 6 mm pins). A
+    male-female 2x7 IDC extension, ready-made or crimped in a vise; no soldering.
+  - The ribbon lengthens EXP_RSTN and the I2C channels: run the I2C stabilization tests
+    (10 nF on U5 pin 28, 5 ms reset pulse, earthed coil touch; docs/handoff.md 2026-12-14)
+    with the ribbon fitted.
+- **Rework for the next frames:**
+  - the 19 V cords now go over the frame to the boards: give them a path,
+  - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,
+  - plane_carrier.py and infra_frame.py to the decided orientation, then the layout page
+    pictures and Sheet 6.
 
 ## Current design (all regenerated 2026-11-19, all clash checks 0)
 
