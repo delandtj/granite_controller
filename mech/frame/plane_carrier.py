@@ -17,16 +17,20 @@
 #
 # Block axes: x across (0 = bus bar side, the carrier is at x < 0), y = stacking
 # direction (0 = back of the infra frame), z = the frames' own height axis.
-# IN THE TANK FRAME z POINTS DOWN (checked on printed parts, 2026-11-19), so
-# low z is the top of the block. The boards are the right way up in the tank:
-# the units have their XT60 at the top edge and the node cables at the bottom
-# edge, and unit 1's chain plug is at the infra frame end:
+# IN THE TANK FRAME z POINTS UP since the first block in the aquarium
+# (2026-12-21): the whole block is the model turned half a turn about x, so
+# these coordinates are the tank's and low z is the bottom of the block (from
+# 2026-11-19 to 12-21 the rule was frame z down). The units have their XT60 at
+# the bottom edge and the node outputs (terminals, front panel GH) at the top
+# edge, towards the motherboards' DC jacks; unit 1's chain plug is at the
+# infra frame end:
 #   y = Y1 + n * 82.5 + board_x      z = Z0 + board_y      board front faces -x
 #
-# The strip between the units and the top of the block (z 10 .. 92) carries the
-# switch supply and the controller (granite-controller-fd, 105 x 50), same
-# mapping, network jack at the top edge. The 48 V leads of the units turn in to
-# the bus bars between the units and the controller (z 64 .. 92).
+# The strip between the units and the bottom of the block (z 10 .. 92) carries
+# the switch supply and the controller (granite-controller-fd, 105 x 50), same
+# mapping, network jack at its bottom edge with the cable leaving downwards.
+# The 48 V leads of the units turn in to the bus bars between the units and
+# the controller (z 64 .. 92).
 #
 # Heights come from the KiCad STEP exports: unit back side parts 5.2 mm (chain
 # connectors), port module top 18.6 mm above the unit's front face.
@@ -89,7 +93,7 @@ DC_Y0, DC_Z0 = 13.25, 13.0                 # corner of the converter on the pad
 CTL_W, CTL_H, CTL_SPACER = 105.0, 50.0, 10.0
 CTL_Y0, CTL_Z0 = 51.0, 12.0                # board corner (x 0, y 0), relative to the half
 CTL_HOLES = [(4.0, 4.0), (4.0, 46.0), (101.0, 4.0), (101.0, 46.0)]
-CTL_RAIL = (LEG_H - 3.0, LEG_H + 12.0)     # rail along the top edge, under hole row board_y 4 and its clips
+CTL_RAIL = (LEG_H - 3.0, LEG_H + 12.0)     # rail along the bottom edge (low z), under hole row board_y 4 and its clips
 CTL_CLIPS = [(-1, 37.0, 8.0), (-1, 77.0, 8.0), (1, 1.0, 8.0), (1, 95.0, 8.0)]
 LEAD_WIN_Y, LEAD_WIN_Z = (147.0, 161.0), (66.0, 90.0)   # opening in the second strut for a 48 V lead
 

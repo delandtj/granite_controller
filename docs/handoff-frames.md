@@ -44,9 +44,8 @@ day, and it differs from the model in ways that are now decided:
   short, and the user will not make cords.
   - Done in the model: infra_frame.py laid out frame z up, switch on top, core below it facing
     the front (d5c27b9); tools/block_asm.py builds the block as built (483c383).
-  - Still the old way up in text: plane_carrier.py's header comment ("XT60 at the top edge,
-    node cables at the bottom") and the layout page (pictures, Sheet 6). The carrier's
-    geometry itself needs no change for the orientation.
+  - plane_carrier.py's header comment follows (frame z up). Still the old way up: the layout
+    page (pictures, Sheet 6). The carrier's geometry needs no change for the orientation.
   - Rule that holds either way: the infra frame sits at unit 1's chain PLUG end. The chain is
     directional (ADR 0005 decision 4: plug = input on the unit's left edge, rotating I2C
     channels), so the core can never feed the far end's socket.
@@ -99,9 +98,8 @@ day, and it differs from the model in ways that are now decided:
 - **Rework for the next frames:**
   - the 19 V cords now go over the frame to the boards: give them a path,
   - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,
-  - plane_carrier.py's header comment to the decided orientation (infra_frame.py done,
-    d5c27b9), then the layout page
-    pictures and Sheet 6.
+  - the layout page pictures and Sheet 6 to the decided orientation (infra_frame.py and
+    plane_carrier.py's comments done).
 
 ## Current design (all regenerated 2026-11-19, all clash checks 0)
 
