@@ -97,12 +97,51 @@ day, and it differs from the model in ways that are now decided:
       behind the front face at its assumed 25 mm thickness. The K129 (5.2 proud) clears it
       by 0.3. The core is 20 mm back and is not in the way.
     - Between two nodes a cooler of about 90 x 90 can be at most 8.7 mm proud of the rail back
-      (12.5 for 80 x 80 or less), so the infra frame never needs more than that. Proposal: switch
-      about 4.5 mm further back (SW_Y), which means cutting the back rib and the lower
-      10.5 mm (z 179..189.5) of the top band behind it.
-    - Reprint only if the copper is more than about 5 mm proud. Measure first: how far it is
-      proud, its footprint, the real switch size.
+      (12.5 for 80 x 80 or less), so the infra frame never needs more than that.
+    - K129 on all 8 nodes, sitting on the chip: 0.3 mm to the switch at node 1, 3.6 mm to the
+      board in front at nodes 2 to 8. With the ~2 mm shim it needs on the bench, node 1 is
+      about 1.7 mm INTO the cased switch.
+    - Still to measure: how far the real copper is proud, and its footprint.
+    - Way out: the bare switch board, next section. It replaces the earlier idea of moving
+      the cased switch 4.5 mm back.
   - Where the core lives.
+- **Bare switch board in the infra frame (user, 2026-12-23; measuring NOT finished):** the
+  switch comes out of its case and is fixed to the back of the infra frame like the core:
+  standoffs with pins through its holes, clips on the edges, no screws, ports up. This
+  replaces the shelf for the cased switch and is the reason for the next infra frame print.
+  - Measured (user): board 147.4 x 86.5 mm (the model has the case, 160 x 90 x 25).
+  - Read off the user's photo (PCB-SWTG018AS V2.1.0, 2026-12-23), scaled on the 147.4 mm, so
+    about +-0.5 mm, to confirm with calipers. Ports up, parts facing you, from the bottom left:
+    - The PCB itself looks 80 mm high: 86.5 seems to be up to the front of the RJ45 jacks.
+    - Three holes, 3.4 mm. Calipers (user), nearest edge to nearest edge: H1-H2 100.4, H1-H3
+      138.9, H2-H3 64.5, so centres 103.8, 142.3, 67.9. Use these for the pins. Placed on the
+      board with the photo (within ~0.5 mm of the board edges): H1 (3.6, 32.4), H2 (103.5, 4.0),
+      H3 (143.4, 58.9).
+    - Top edge: SFP cage left, eight RJ45, 12 V jack right, all facing up: no room for clips.
+      Free for clips: left edge below H1, right edge y 10..45, bottom edge x 10..24 and
+      x 110..125. Reset button SW1 sticks out of the bottom edge near x 135.
+    - Two heatsinks of about 15 x 15 (x 39..54 and x 98..113, y 31..47), so the chips on
+      this side do not need the case. The two standing capacitors, near (34, 5) and (133, 47),
+      may be the tallest parts: height to measure. The back has not been seen.
+  - Expected, NOT measured: front of the parts about 23 mm from the frame's back (5 band + 3
+    solder side + 1.6 board + 13.5 jacks) against 30.5 with the case. That leaves 5 to 6 mm
+    to a K129 with a 2 mm shim, about 4 mm to a cooler at the 8.7 mm limit.
+  - Still to measure, ports up, parts side facing you, from the bottom left corner:
+    1. board thickness, notches or cut corners;
+    2. each mounting hole: from the left edge, from the bottom edge, diameter (to 0.1 mm: a
+       pin has about 0.15 mm of play per side);
+    3. back: tallest solder pin or part (sets the standoff height);
+    4. front: height of the jacks, SFP cages, heatsink, tall capacitors; position of anything
+       taller than the jacks;
+    5. how far jacks and cages stick out past the top edge;
+    6. 12 V jack: position, which edge it faces, how far the plug sticks out;
+    7. free stretches of about 10 mm on the top and bottom edges, nothing within 3 mm (clips);
+    8. a straight photo of each side with a ruler beside the board.
+  - Check on opening: is the chip cooled through the case (thermal pad on the metal)? Then the
+    bare board needs its own heatsink, and its height counts in 4.
+  - Then: infra_frame.py gets pins and clips for this board instead of the shelf, the core's
+    two back bars get a new support at the top (they end on the shelf now), and the XT30 lead
+    gets room to bend, all in one print. Re-check against a copper on node 1 and the core.
 - **Controller turned half a turn (as built, user 2026-12-23):** network jack at the top edge,
   because the cable ran into the tank floor at the bottom. Same standoffs, pins and clips; the
   printed carrier half does not change. In plane_carrier.py (ctl_refs, DC_HALF), all clash
