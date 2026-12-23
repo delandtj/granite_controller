@@ -162,8 +162,8 @@ day, and it differs from the model in ways that are now decided:
       C165 4.7 mm (just under 13 mm high, user).
     - Board 1.55 mm thick (user). Assumed: the other capacitor also 13 mm, heatsinks 10 mm, jacks 23 mm from the
       frame's back (1 mm solder pins).
-    - NOT done: room for the core's XT30 lead. The plug still ends 1 mm above the bottom
-      edge: feet under the block, or a right-angle plug.
+    - Core's XT30: no change needed. The model's plug (20 mm past the board edge) is longer
+      than the real one (user, 2026-12-23).
     - Layout page pictures and text still show the cased switch.
 - **Controller turned half a turn (as built, user 2026-12-23):** network jack at the top edge,
   because the cable ran into the tank floor at the bottom. Same standoffs, pins and clips; the
@@ -178,8 +178,8 @@ day, and it differs from the model in ways that are now decided:
   - The board STEP has 3.8 mm posts on the cooler side at the four mounting holes, where our
     standoffs are. If the real boards have them, a board sits 3.8 mm further out and a 3 x 10
     screw has 4.6 mm of thread instead of 8.4. To check on a board.
-  - The core's XT30 plug ends 1 mm above the block's bottom edge, before its lead has bent:
-    the block needs feet, or a right-angle plug.
+  - The core's XT30 plug ends 1 mm above the block's bottom edge in the model; the real plug
+    is shorter, not a concern (user, 2026-12-23).
   - Two layers at 212 mm do not clear a straight 19 V barrel plug (39 mm above the frame): it
     needs about 240 mm, so a stack of 450 against 422 mm of liquid. Right-angle plugs?
   - With frame z up a frame lifts up off the one on its infra side: build from the infra end.
