@@ -55,7 +55,8 @@ planes' isolated 12 V aux, never from the 48 V bus.
 - No fuse or PTC (R11). The plane's isolated module limits its own
   output current (6 W class); a short on the controller is that
   module's short-circuit case.
-- Buck U8 LMR51430 and everything after it unchanged (4.5-36 V in).
+- Buck U8 LMR51430 and everything after it unchanged (4.5-36 V in is the
+  chip's range; the board takes 9-15 V, see docs/controller.md, Power).
 - Budget: 3V3 ~0.6 A worst case (radio off: ~0.25 A typical) incl. the
   plane link supply below; ~2 W from 12 V, inside one 6 W module.
 - Ground: CTRL_GND of both planes meet at the controller GND. That is

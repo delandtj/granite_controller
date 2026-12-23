@@ -55,6 +55,21 @@ later. Choose materials for the harsher case now.
 
 ### Power
 
+**controller-fd (the current board): 9-15 V DC in, 12 V nominal.** The
+rest of this section is rev C, which takes the 19 V bus.
+
+- Input: J15 pins 5 / 6 (AUX_12V), pins 3 / 4 ground, from the plane
+  link or a bench supply. Never 19 V, 24 V or the 48 V bus.
+- Top, 15 V: D12 SMAJ15A across the input (15 V standoff, breakdown
+  from 16.7 V, 24.4 V clamp). There is no fuse or PTC in front of it,
+  so a steady higher voltage burns it.
+- Bottom, 9 V: U8 regulates to 5.44 V and D10 (SS34, in series, also
+  reverse polarity) drops 0.3-0.4 V, so regulation ends at about 7 V in
+  (calculated, not tested); 9 V leaves margin.
+- 4.5-36 V is the range of the LMR51430 chip, not of the board.
+
+Rev C:
+
 - Input: J3 (JST PH 2p, pin 1 = +19 V, pin 2 = GND) from the frame's
   redundant 19 V bus. Tap it upstream of the per-node LTC4282 hot-swap
   channels, with its own fuse: a node channel that trips or is disabled
