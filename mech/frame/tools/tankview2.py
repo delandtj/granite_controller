@@ -9,8 +9,10 @@ i=App.openDocument(FRAME + "InfraFrame.FCStd")
 fr=App.openDocument(FRAME + "Frame.FCStd")
 node=fr.getObject("FrameBody").Shape.copy()
 n=App.newDocument("viz")
+# frame z points up in the tank since 2026-12-21 (aquarium block): model axes are tank axes,
+# nothing is rotated (from 2026-11-19 to 12-21 this turned the model 180 degrees about y)
 def add(name,shape):
-    s=shape.copy(); s.rotate(V(108,0,105),V(0,1,0),180)
+    s=shape.copy()
     o=n.addObject("Part::Feature",name); o.Shape=s; out.append(o)
 for o in objs: add(o.Name,o.Shape)
 for o in i.Objects:

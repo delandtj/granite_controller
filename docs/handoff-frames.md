@@ -12,7 +12,7 @@ carrier hooked on the bus bar side.
 
 - CAD and generators: `mech/frame/` (the vendor board STEP, MoboRef.FCStd and the superseded FCStd saves are on disk but gitignored)
 - Layout page (the canonical overview): https://claude.ai/artifact/EHnSezyqRZ5oaNb7SHNWJ6
-  (version 23). Source copy: `mech/pod-layout/pod-layout.html` with `img/` and `smoke.js`.
+  (version 1797874543-86a3, 2026-12-21; see the divergence note under "Layout page"). Source copy: `mech/pod-layout/pod-layout.html` with `img/` and `smoke.js`.
 - Moved into this repo (granite) on 2026-11-26; `~/Granite/Hardware` is a symlink to `mech/`.
 - Tank spec sheet: `"~/Granite/Documents/DCX PRO9 immersion tank spec sheet v1.pdf"`
 
@@ -44,8 +44,8 @@ day, and it differs from the model in ways that are now decided:
   short, and the user will not make cords.
   - Done in the model: infra_frame.py laid out frame z up, switch on top, core below it facing
     the front (d5c27b9); tools/block_asm.py builds the block as built (483c383).
-  - plane_carrier.py's header comment follows (frame z up). Still the old way up: the layout
-    page (pictures, Sheet 6). The carrier's geometry needs no change for the orientation.
+  - plane_carrier.py's header comment and the layout page follow (frame z up). The carrier's
+    geometry needs no change for the orientation.
   - Rule that holds either way: the infra frame sits at unit 1's chain PLUG end. The chain is
     directional (ADR 0005 decision 4: plug = input on the unit's left edge, rotating I2C
     channels), so the core can never feed the far end's socket.
@@ -98,8 +98,8 @@ day, and it differs from the model in ways that are now decided:
 - **Rework for the next frames:**
   - the 19 V cords now go over the frame to the boards: give them a path,
   - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,
-  - the layout page pictures and Sheet 6 to the decided orientation (infra_frame.py and
-    plane_carrier.py's comments done).
+  - docs/block-cabling.md and the cabling guide to the decided orientation and cables (layout
+    page, infra_frame.py and plane_carrier.py done 2026-12-21).
 
 ## Current design (all regenerated 2026-11-19, all clash checks 0)
 
@@ -345,10 +345,20 @@ Whenever possible:
   rotated to tank-up, rendered with `/usr/bin/solidcraft-cli snapshot`. The scripts write into
   the current directory. Camera yaws that work: 3.85 (carrier side), 4.7124 pitch 0 (square on
   the carrier), 4.34 (infra front), -1.2 (infra back), 3.75 pitch 0.45 (end frame).
-- Stale on the page: Sheet 6 (block wiring) and its cable schedule still draw the controller in
-  the infra frame; Sheet 3 draws the node frame with the model's "up". The wiring sheets and
-  `docs/block-cabling.md` in the electronics repo have the same stale controller location.
+- Page brought to frame z up on 2026-12-21: pictures re-rendered (the render scripts no longer
+  turn the model; cameras yaw -> -yaw, x -> 216 - x), sheets 8 to 10 text, link and
+  termination at the core, one 2x7 chain ribbon, cable schedule. Sheet 3 draws the node frame
+  in model axes, which are the tank's now. Still stale: `docs/block-cabling.md` and the
+  cabling guide artifact (controller location, link cables).
 - The page has never been checked in a browser by the assistant, only by the smoke test.
+- **Live page and repo copy have diverged (found 2026-12-21).** The live page (version
+  1797874543-86a3) has a mixed CB3000 / CB5000 supply feature (preset n48: 1 x CB5000 +
+  3 x CB3000, `supplyList` / `kwLabel` helpers, a generalised renderPower with one-out,
+  two-out and phase-loss cards) and still the per-block fuse text and drawing. The repo copy
+  has the 2026-12-01 "no block fuse" decision instead and no CB5000. The frame z up edits of
+  2026-12-21 went to both (to the live page as text edits, not by replacing it). Do not
+  publish the repo copy over the live page, nor the other way round, until the user decides
+  how the power section merges: CB5000 mix from live + no-block-fuse from the repo.
 
 ## Working rules the user set
 
