@@ -148,7 +148,9 @@ day, and it differs from the model in ways that are now decided:
     8. a straight photo of each side with a ruler beside the board.
   - Check on opening: is the chip cooled through the case (thermal pad on the metal)? Then the
     bare board needs its own heatsink, and its height counts in 4.
-  - **Drawn 2026-12-23 (infra_frame.py), all clash checks 0, NOT printed:**
+  - **Drawn and test printed 2026-12-23 (infra_frame.py), all clash checks 0. The switch board
+    fits and the four clips are good (user)**; light fast print, 61 g. Final prints: 3-4 walls,
+    so the 2.2 mm clip arms come out solid.
     - The shelf, its rib and lips and the cooler pocket are gone. Board corner at layout
       (34.3, 104.0), centred across the frame, back of the board 8 mm from the frame's back:
       standoffs 3 mm (user) on the 5 mm bars, 6 mm diameter, pins 3.1.
