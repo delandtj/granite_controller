@@ -1,6 +1,6 @@
 # Handoff: PRO9 immersion pod, frames and layout
 
-Written 2026-11-19, updated 2026-12-21. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
+Written 2026-11-19, updated 2026-12-23. Production date: 2026-12-16. About 3 weeks to order frames for 12 blocks
 (16 will be asked for). All prints so far are PLA test prints; production prints are PETG by a
 contact. PETG in the fluid (ThermaSafe R, PAO) is untested; no time for a long soak.
 
@@ -88,13 +88,40 @@ day, and it differs from the model in ways that are now decided:
     for an oil-resistant cable, or soak a piece with the PETG test.
 - **Open, to settle with the block at hand (2026-12-22):**
   - The first node's copper reaches into the infra frame; the user shortened the board legs
-    of the first two node frames so it just touches. The modelled "pocket" (COOLER_* in
-    infra_frame.py, 6 mm into the front) removes nothing: there is no material at y 30..36.
-    The copper hits ~17 cm3 behind it (frame x 70..162, z 102.5..146, y 0..30): the switch
-    shelf and the core's standoffs and top clips. User: make it a hole through. Needs the
-    copper's footprint and centre and how far it reaches in. The core leaving the infra
-    frame would free most of that window.
+    of the first two node frames so it just touches (unclear which way: in the model shorter
+    legs bring the copper further INTO the infra frame). User: make it a hole through. Model
+    check 2026-12-22 (the numbers here before were from the old layout, z upside down):
+    - The pocket (COOLER_*, 6 mm) does cut the shelf front now. Behind it, frame material is
+      at x 70..162, z 55..107.5.
+    - A hole through the frame does not help above the shelf: the SWITCH is there, 5.5 mm
+      behind the front face at its assumed 25 mm thickness. The K129 (5.2 proud) clears it
+      by 0.3. The core is 20 mm back and is not in the way.
+    - Between two nodes a cooler of about 90 x 90 can be at most 8.7 mm proud of the rail back
+      (12.5 for 80 x 80 or less), so the infra frame never needs more than that. Proposal: switch
+      about 4.5 mm further back (SW_Y), which means cutting the back rib and the lower
+      10.5 mm (z 179..189.5) of the top band behind it.
+    - Reprint only if the copper is more than about 5 mm proud. Measure first: how far it is
+      proud, its footprint, the real switch size.
   - Where the core lives.
+- **Controller turned half a turn (as built, user 2026-12-23):** network jack at the top edge,
+  because the cable ran into the tank floor at the bottom. Same standoffs, pins and clips; the
+  printed carrier half does not change. In plane_carrier.py (ctl_refs, DC_HALF), all clash
+  checks 0.
+  - Its link plug (J15) now points to the infra frame and would run 9.8 mm into the switch
+    supply on half A's pad, so the DQD50 goes on half B's pad (user agreed 2026-12-23). Its
+    leads to the switch get about 165 mm longer.
+  - The network cable has about 0.5 mm on each side between unit 2's XT60 plug and its module
+    B, and 35 mm of height before it must bend outward: slim or right-angle patch cable.
+- **Whole block check against the real board model (2026-12-22):** no clashes, except:
+  - The board STEP has 3.8 mm posts on the cooler side at the four mounting holes, where our
+    standoffs are. If the real boards have them, a board sits 3.8 mm further out and a 3 x 10
+    screw has 4.6 mm of thread instead of 8.4. To check on a board.
+  - The core's XT30 plug ends 1 mm above the block's bottom edge, before its lead has bent:
+    the block needs feet, or a right-angle plug.
+  - Two layers at 212 mm do not clear a straight 19 V barrel plug (39 mm above the frame): it
+    needs about 240 mm, so a stack of 450 against 422 mm of liquid. Right-angle plugs?
+  - With frame z up a frame lifts up off the one on its infra side: build from the infra end.
+    The zip ties are at the bottom now: fit them before lowering the block.
 - **Rework for the next frames:**
   - the 19 V cords now go over the frame to the boards: give them a path,
   - the 48 V leads from the units' XT60s to the bus bars are hard to reach: open that up,

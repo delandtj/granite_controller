@@ -27,8 +27,11 @@
 #   y = Y1 + n * 82.5 + board_x      z = Z0 + board_y      board front faces -x
 #
 # The strip between the units and the bottom of the block (z 10 .. 92) carries
-# the switch supply and the controller (granite-controller-fd, 105 x 50), same
-# mapping, network jack at its bottom edge with the cable leaving downwards.
+# the controller (granite-controller-fd, 105 x 50) on half A and the switch
+# supply on half B. The controller is turned half a turn in its own plane (as
+# built, 2026-12-23): network jack at its TOP edge, cable leaving upwards, link
+# plug (J15) towards the infra frame. With the jack at the bottom edge the cable
+# ran into the tank floor.
 # The 48 V leads of the units turn in to the bus bars between the units and
 # the controller (z 64 .. 92).
 #
@@ -80,18 +83,23 @@ TONGUE_L, TONGUE_H = 6.0, 3.3
 
 # switch supply: CUI DQD50-48-S12-T (chassis mount, 76 x 31.5 x 21.3, screw terminals),
 # standing on a pad below the first unit of a half, flat on the ladder, terminals outwards.
-# Both halves get the pad (they stay identical); the converter goes on half A.
+# Both halves get the pad (they stay identical); the converter goes on half B: on half A
+# it stands in the way of the turned controller's link plug (J15).
 DC_L, DC_W, DC_T = 76.0, 31.5, 21.3
 DC_HOLES = [(7.2, 27.25), (68.8, 4.25)]    # (along the length, across), 2 x 3.3 mm, diagonal
 PAD_Y = (13.0, 61.0)                       # around the first strut, up to the controller's first hole row
 PAD_Z = (LEG_H, RAIL_BOT[0])
 DC_Y0, DC_Z0 = 13.25, 13.0                 # corner of the converter on the pad
+DC_HALF = 1                                # 0 = half A, 1 = half B
 
 
 # controller: 105 x 50, holes 4 mm in from each corner, on 10 mm standoffs
 # (its link plug is 9 mm deep on the back of the board)
 CTL_W, CTL_H, CTL_SPACER = 105.0, 50.0, 10.0
 CTL_Y0, CTL_Z0 = 51.0, 12.0                # board corner (x 0, y 0), relative to the half
+# The controller is mounted turned half a turn: board (x, y) sits at (CTL_W - x, CTL_H - y) from
+# this corner. Holes and clips are given in carrier coordinates; the hole pattern is symmetric and
+# the clips miss the parts either way round (checked in the board file, 2026-12-23).
 CTL_HOLES = [(4.0, 4.0), (4.0, 46.0), (101.0, 4.0), (101.0, 46.0)]
 CTL_RAIL = (LEG_H - 3.0, LEG_H + 12.0)     # rail along the bottom edge (low z), under hole row board_y 4 and its clips
 CTL_CLIPS = [(-1, 37.0, 8.0), (-1, 77.0, 8.0), (1, 1.0, 8.0), (1, 95.0, 8.0)]
@@ -188,15 +196,19 @@ def unit_refs(n):
 
 
 def ctl_refs():
-    """Envelopes of the controller on half A, in block coordinates."""
+    """Envelopes of the controller on half A, in block coordinates (written for the board the
+    right way up, then turned half a turn about its centre, as it is mounted)."""
     y, z = Y1 + CTL_Y0, CTL_Z0
     xb = -PLATE_T - CTL_SPACER                 # back face of the board
     xf = xb - 1.6
-    return {"Controller": box(xf, xb, y, y + CTL_W, z, z + CTL_H),
-            "Ctl_RJ45": box(xf - 13.4, xf, y + 11.1, y + 30.1, z, z + 22.3),
-            "Ctl_RJ45_cable": box(xf - 11.0, xf - 2.0, y + 14.7, y + 26.5, z - 35.0, z),
-            "Ctl_J15_link_plug": box(xb, xb + 9.0, y + 95.1, y + 121.0, z + 24.4, z + 40.7),
-            "Ctl_ESP32": box(xf - 3.2, xf, y + 73.0, y + 93.0, z + 30.0, z + 56.5)}
+    r = {"Controller": box(xf, xb, y, y + CTL_W, z, z + CTL_H),
+         "Ctl_RJ45": box(xf - 13.4, xf, y + 11.1, y + 30.1, z, z + 22.3),
+         "Ctl_RJ45_cable": box(xf - 11.0, xf - 2.0, y + 14.7, y + 26.5, z - 35.0, z),
+         "Ctl_J15_link_plug": box(xb, xb + 9.0, y + 95.1, y + 121.0, z + 24.4, z + 40.7),
+         "Ctl_ESP32": box(xf - 3.2, xf, y + 73.0, y + 93.0, z + 30.0, z + 56.5)}
+    for s in r.values():
+        s.rotate(V(0, y + CTL_W / 2, z + CTL_H / 2), V(1, 0, 0), 180)
+    return r
 
 
 def block():
@@ -243,7 +255,8 @@ def main():
     refs = {}
     for n in range(4):
         refs.update(unit_refs(n))
-    refs["SwitchSupply_DQD50"] = box(-PLATE_T - DC_T, -PLATE_T, Y1 + DC_Y0, Y1 + DC_Y0 + DC_W, DC_Z0, DC_Z0 + DC_L)
+    refs["SwitchSupply_DQD50"] = box(-PLATE_T - DC_T, -PLATE_T, Y1 + DC_HALF * HALF_LEN + DC_Y0,
+                                     Y1 + DC_HALF * HALF_LEN + DC_Y0 + DC_W, DC_Z0, DC_Z0 + DC_L)
     crefs = ctl_refs()
     refs.update(crefs)
     for cn, cr in crefs.items():
