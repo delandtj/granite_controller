@@ -123,6 +123,12 @@ day, and it differs from the model in ways that are now decided:
     - Two heatsinks of about 15 x 15 (x 39..54 and x 98..113, y 31..47), so the chips on
       this side do not need the case. The two standing capacitors, near (34, 5) and (133, 47),
       may be the tallest parts: height to measure. The back has not been seen.
+  - **Pin test print (tools/switch_pin_test.py, 2026-12-23): the board goes on, just, and lies
+    flat** on 6 mm standoffs 4 mm high. All three pins are 0.2 mm too far out (user), so the
+    caliper distances above are slightly long. **Use these pin positions in the infra frame:**
+    H1 (3.82, 32.36), H2 (103.35, 4.18), H3 (143.23, 58.85), centres 103.44, 141.90, 67.66;
+    pins 3.1 mm. Not mirrored. Only the pins relative to each other are proven: the board
+    edges are still from the photo.
   - Measured (user): just under 16 mm overall at the RJ45 side, solder pins to top of the jacks.
     With the pins 1 mm in front of the 5 mm band the jacks end 22 mm from the frame's back
     (30.5 with the case): 6.8 mm to a K129 with a 2 mm shim, 5.3 mm to a cooler at the 8.7 mm
