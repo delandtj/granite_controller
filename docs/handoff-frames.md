@@ -123,9 +123,12 @@ day, and it differs from the model in ways that are now decided:
     - Two heatsinks of about 15 x 15 (x 39..54 and x 98..113, y 31..47), so the chips on
       this side do not need the case. The two standing capacitors, near (34, 5) and (133, 47),
       may be the tallest parts: height to measure. The back has not been seen.
-  - Expected, NOT measured: front of the parts about 23 mm from the frame's back (5 band + 3
-    solder side + 1.6 board + 13.5 jacks) against 30.5 with the case. That leaves 5 to 6 mm
-    to a K129 with a 2 mm shim, about 4 mm to a cooler at the 8.7 mm limit.
+  - Measured (user): just under 16 mm overall at the RJ45 side, solder pins to top of the jacks.
+    With the pins 1 mm in front of the 5 mm band the jacks end 22 mm from the frame's back
+    (30.5 with the case): 6.8 mm to a K129 with a 2 mm shim, 5.3 mm to a cooler at the 8.7 mm
+    limit. The standing capacitors are NOT covered by this. Board centred and facing node 1:
+    the one near (34, 5) is in front of the copper (frame x about 148), the one near (133, 47)
+    is beside it (x about 49).
   - Still to measure, ports up, parts side facing you, from the bottom left corner:
     1. board thickness, notches or cut corners;
     2. each mounting hole: from the left edge, from the bottom edge, diameter (to 0.1 mm: a
