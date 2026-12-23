@@ -199,3 +199,67 @@ fn a_healthy_plane_neither_logs_nor_reconfigures() {
     assert_eq!(sim.unit(0).expander.config, config, "untouched");
     assert_eq!(sim.unit(0).expander.output, output, "untouched");
 }
+
+/// Lines that start with `text`.
+fn lines_with(sim: &Sim, text: &[u8]) -> Vec<String> {
+    log_lines(sim)
+        .into_iter()
+        .filter(|l| l.starts_with(text))
+        .map(|l| String::from_utf8(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_bad_read_is_logged_apart_from_a_reset() {
+    let mut sim = settled();
+    let said = count_line(&sim, b"unit reset seen 0");
+    sim.unit(0).expander.misreads = 1;
+    sim.advance(EXP_CHECK_MS + 100);
+
+    let hex = |c: [u8; 3]| format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+    let good = expander::CONFIG_BYTES;
+    let bad = [good[0] ^ 1, good[1], good[2]];
+    assert_eq!(
+        lines_with(&sim, b"unit cfg"),
+        [format!("unit cfg 0 {} then {}", hex(bad), hex(good))]
+    );
+    assert_eq!(count_line(&sim, b"unit reset seen 0"), said, "not a reset");
+}
+
+#[test]
+fn a_part_that_resets_again_at_once_is_said() {
+    let mut sim = settled();
+    sim.unit(0).reset_expander();
+    sim.advance(EXP_CHECK_MS + 100);
+    assert_eq!(count_line(&sim, b"unit reset again at once 0"), 0, "one reset");
+    assert!(lines_with(&sim, b"unit cfg").is_empty(), "a clean reset");
+
+    sim.unit(0).reset_expander();
+    sim.unit(0).expander.relapses = 1;
+    sim.advance(EXP_CHECK_MS + 100);
+    assert_eq!(count_line(&sim, b"unit reset again at once 0"), 1);
+    // The next check configures it.
+    sim.advance(EXP_CHECK_MS + 100);
+    assert_eq!(sim.unit(0).expander.config, expander::CONFIG_BYTES);
+}
+
+#[test]
+fn a_silent_expander_says_whether_the_monitors_still_answer() {
+    let mut sim = settled();
+    sim.unit(0).expander.silent = true;
+    sim.advance(10_000);
+    assert_eq!(count_line(&sim, b"unit lost 0"), 1);
+    assert_eq!(count_line(&sim, b"unit 0 0x22 silent, ina 3/3"), 1, "once");
+
+    // The 3V3 goes as well: that is news.
+    sim.unit(0).powered = false;
+    sim.advance(5_000);
+    assert_eq!(count_line(&sim, b"unit 0 0x22 silent, ina 0/3"), 1);
+    // The three positions that never had a unit stay out of the ring.
+    assert_eq!(lines_with(&sim, b"unit 1").len(), 0);
+
+    sim.unit(0).powered = true;
+    sim.unit(0).expander.silent = false;
+    sim.advance(3_000);
+    assert!(sim.plane.unit(0).unwrap().status.contains(UnitStatus::PRESENT));
+}

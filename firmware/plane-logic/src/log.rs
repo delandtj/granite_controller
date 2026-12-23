@@ -43,6 +43,25 @@ impl Line {
     pub fn text(&self) -> &[u8] {
         &self.text[..self.len as usize]
     }
+
+    /// Append one byte while there is room.
+    fn add(&mut self, b: u8) {
+        if let Some(slot) = self.text.get_mut(self.len as usize) {
+            *slot = b;
+            self.len += 1;
+        }
+    }
+}
+
+/// A piece of a line for [`Log::push_parts`].
+#[derive(Debug, Clone, Copy)]
+pub enum Part<'a> {
+    /// Text as it is.
+    Text(&'a str),
+    /// One decimal digit (a channel, a small count).
+    Digit(u8),
+    /// Bytes as two hex digits each.
+    Hex(&'a [u8]),
 }
 
 /// The ring itself.
@@ -96,15 +115,44 @@ impl Log {
                 len += 1;
             }
         }
-        if self.ring.is_full() {
-            let _ = self.ring.pop_front();
-        }
-        let _ = self.ring.push_back(Line {
+        self.push_line(Line {
             uptime_ms,
             level,
             text,
             len: len as u8,
         });
+    }
+
+    /// Write a line put together from pieces, dropping the oldest when
+    /// the ring is full. What does not fit in [`LOG_TEXT`] is cut.
+    pub fn push_parts(&mut self, uptime_ms: u32, level: u8, parts: &[Part<'_>]) {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut line = Line {
+            uptime_ms,
+            level,
+            text: [0; LOG_TEXT],
+            len: 0,
+        };
+        for part in parts {
+            match *part {
+                Part::Text(text) => text.bytes().for_each(|b| line.add(b)),
+                Part::Digit(n) => line.add(b'0' + n % 10),
+                Part::Hex(bytes) => {
+                    for b in bytes {
+                        line.add(HEX[(b >> 4) as usize]);
+                        line.add(HEX[(b & 0xF) as usize]);
+                    }
+                }
+            }
+        }
+        self.push_line(line);
+    }
+
+    fn push_line(&mut self, line: Line) {
+        if self.ring.is_full() {
+            let _ = self.ring.pop_front();
+        }
+        let _ = self.ring.push_back(line);
     }
 
     /// The lines, oldest first.

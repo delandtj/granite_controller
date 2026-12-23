@@ -9,7 +9,7 @@
 
 use crate::device::{DevResult, DeviceError, SegmentBus};
 use crate::drivers::{expander, idadc, ina, mux};
-use crate::sim::unit::FakeUnit;
+use crate::sim::unit::{EXPANDER_RESET, FakeUnit};
 
 /// The simulated bus.
 #[derive(Debug, Default)]
@@ -95,6 +95,7 @@ impl SegmentBus for FakeBus {
             return Err(DeviceError::Nak);
         };
         match (addr, bytes) {
+            (expander::EXP_ADDR, _) if unit.expander.silent => Err(DeviceError::Nak),
             (expander::EXP_ADDR, [cmd, rest @ ..]) => {
                 let auto = cmd & expander::CMD_AUTO_INCREMENT != 0;
                 let base = cmd & !expander::CMD_AUTO_INCREMENT;
@@ -122,6 +123,15 @@ impl SegmentBus for FakeBus {
                         _ => return Err(DeviceError::Bus),
                     };
                     *port = *byte;
+                }
+                // The latch write is the last one of a configuration.
+                if base == expander::REG_OUTPUT0
+                    && unit.expander.configured()
+                    && unit.expander.relapses > 0
+                {
+                    unit.expander.relapses -= 1;
+                    unit.expander.output = EXPANDER_RESET;
+                    unit.expander.config = EXPANDER_RESET;
                 }
                 Ok(())
             }
@@ -172,6 +182,7 @@ impl SegmentBus for FakeBus {
             return Err(DeviceError::Nak);
         };
         match addr {
+            expander::EXP_ADDR if unit.expander.silent => Err(DeviceError::Nak),
             expander::EXP_ADDR => {
                 let [cmd] = cmd else {
                     return Err(DeviceError::Bus);
@@ -200,6 +211,10 @@ impl SegmentBus for FakeBus {
                         }
                         _ => return Err(DeviceError::Bus),
                     };
+                }
+                if base == expander::REG_CONFIG0 && unit.expander.misreads > 0 {
+                    unit.expander.misreads -= 1;
+                    out[0] ^= 0x01;
                 }
                 Ok(())
             }

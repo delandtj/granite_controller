@@ -16,7 +16,7 @@ use plane_logic::device::CorePins;
 use crate::pins;
 
 /// How long EXP_RSTN is held low on CTRL 0x4D. The TCA6424A needs
-/// 500 ns. The next unit revision puts an RC on each /RESET (10k R30
+/// 4 ns (SCPS193D, reset timing; 600 ns is its time to reset). The next unit revision puts an RC on each /RESET (10k R30
 /// with 10 nF or 100 nF, ADR 0005 decision 4): 5 ms is five time
 /// constants even with 100 nF (firmware ADR 0002 decision 7g), and
 /// harmless on units without it.

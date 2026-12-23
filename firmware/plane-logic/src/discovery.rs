@@ -24,7 +24,7 @@ use crate::device::{DeviceError, DevResult, Devices, SegmentBus};
 use crate::drivers::expander::{self, Expander};
 use crate::drivers::ina::{self, Ina};
 use crate::drivers::IdAdc;
-use crate::log::level;
+use crate::log::{Part, level};
 use crate::plane::Plane;
 
 /// How often a channel without a unit is probed again.
@@ -67,6 +67,9 @@ pub struct Channel {
     /// INA238s, a batch 2 unit three INA228s; the plane makes nothing
     /// of a unit that mixes them.
     pub ina: [ina::Kind; 3],
+    /// How many of the unit's three monitors answered while its expander
+    /// did not, as last logged ([`Plane::note_silent_expander`]).
+    pub silent_monitors: Option<u8>,
 }
 
 impl Default for Channel {
@@ -84,6 +87,7 @@ impl Channel {
             next_scan_ms: 0,
             needs_config: false,
             ina: [ina::Kind::Ina238; 3],
+            silent_monitors: None,
         }
     }
 
@@ -107,7 +111,7 @@ impl Plane {
             self.channels[ch].next_scan_ms = self.now_ms + RESCAN_MS;
             match self.probe_channel(dev, ch) {
                 Ok(true) => self.unit_appeared(dev, ch),
-                Ok(false) => {}
+                Ok(false) => self.note_silent_expander(dev, ch),
                 Err(e) => self.segment_error(dev, ch, e),
             }
         }
@@ -124,11 +128,50 @@ impl Plane {
         }
     }
 
+    /// The expander on the selected channel does not answer: say how
+    /// many of the unit's monitors do, once and again when it changes.
+    ///
+    /// They share the expander's segment and 3V3 but not its /RESET. All
+    /// three answering points at the expander or EXP_RSTN, none of them
+    /// at the segment, the joint or the 3V3. A channel that never had a
+    /// unit and where nothing answers is an empty position: no line.
+    fn note_silent_expander<D: Devices>(&mut self, dev: &mut D, ch: usize) {
+        let mut answered = 0u8;
+        for monitor in [
+            Ina::slot(false, ina::Kind::default()),
+            Ina::slot(true, ina::Kind::default()),
+            Ina::unit(ina::Kind::default()),
+        ] {
+            match monitor.manufacturer_id(dev.bus()) {
+                Ok(_) => answered += 1,
+                Err(DeviceError::Nak) => {}
+                // A segment in trouble is the next probe's to handle.
+                Err(_) => return,
+            }
+        }
+        let empty = answered == 0 && self.channels[ch].state == ChannelState::Absent;
+        if empty || self.channels[ch].silent_monitors == Some(answered) {
+            return;
+        }
+        self.channels[ch].silent_monitors = Some(answered);
+        self.note_parts(
+            level::WARN,
+            &[
+                Part::Text("unit "),
+                Part::Digit(ch as u8),
+                Part::Text(" 0x22 silent, ina "),
+                Part::Digit(answered),
+                Part::Text("/3"),
+            ],
+        );
+    }
+
     /// A unit answered on a channel that had none: configure it from
     /// scratch and put it back in its intended state.
     fn unit_appeared<D: Devices>(&mut self, dev: &mut D, ch: usize) {
         self.channels[ch].state = ChannelState::Present;
         self.channels[ch].naks = 0;
+        self.channels[ch].silent_monitors = None;
         self.units[ch].status |= UnitStatus::PRESENT;
         self.units[ch].status = self.units[ch].status.without(UnitStatus::LOST);
         self.note(level::INFO, "unit present", Some(ch as u32));

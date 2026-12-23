@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-21)
+# Handoff - granite-plane (updated 2026-12-23)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -78,6 +78,35 @@ Infra
 - Workstation lacks clang21 (clean granite-fw build fails). (2026-12-08
   remote, below)
 
+## 2026-12-23: unit resets - the reset pin needs 4 ns, cap across R30, new log lines
+
+- **Datasheet check:** the TCA6424A's shortest /RESET pulse is **4 ns**
+  (SCPS193D), not ~500 ns. The bodge at J301 (2026-12-21 below) is
+  **replaced**: J301 is 40 mm from U5 pin 28, and that trace picks up
+  spikes of its own.
+- **Bodge:** 10 nF 0402 piggyback **across R30** (back side, behind U5,
+  2.5 mm from pin 28), on every unit. It ties the line to 3V3, which C9
+  (100 nF) ties to GND next to it. The core's 5 ms pulse still works.
+- **The log could not tell** a reset from a bad read, nor one reset a
+  second from thousands: the check runs once a second. New plane log
+  lines (reflash the core to get them):
+  - `unit reset seen 0`: a clean reset, the registers at FFFFFF.
+  - `unit cfg 0 xxxxxx then yyyyyy`: anything else. xxxxxx is what was
+    read, yyyyyy the same registers read again at once. A right second
+    value = a bad read, not a reset.
+  - `unit reset again at once 0`: back at its defaults within
+    milliseconds of being configured, so it resets many times a second.
+  - `unit 0 0x22 silent, ina 3/3`: the expander does not answer, but
+    the unit's three power monitors do: segment, joint and 3V3 are
+    fine, so it is the expander or EXP_RSTN. `0/3` = the segment, the
+    joint or the 3V3. Logged when the answer changes.
+- **Not proven:** that units 0 and 3 went silent (2026-12-15) because
+  they were being reset over and over. `3/3` would support it.
+- **Bench order:** flash the core (mind SW1, straps read inverted since
+  8c5a25b); 48 V minus to PE at one point; JP301 caps on the last unit;
+  3 or 4 units without the R30 caps, note the lines; caps on R30, same
+  run, then touch the coils. Still resets: scope 3V3 and pin 28 at U5.
+
 ## 2026-12-21: context session, no bench work - next: I2C stabilization
 
 The user is back from Copenhagen; their parts are being shipped from
@@ -89,7 +118,8 @@ Next session, in order:
 1. **I2C / EXP_RSTN stabilization** (2026-12-14 below for the cause):
    - bench earthed: 48 V minus to PE at one point,
    - JP301 caps back on the last unit (pulled on 2026-12-15),
-   - tack 10 nF on EXP_RSTN to GND on every fitted unit; firmware
+   - (superseded 2026-12-23: solder it across R30, not at J301)
+     tack 10 nF on EXP_RSTN to GND on every fitted unit; firmware
      already has the 5 ms EXP_RSTN pulse (a742309). Solder it at J301
      (the 14-pin chain plug), not at U5: U5 (TCA6424A, 5 x 5 QFN near
      the board centre, reference hidden on the silk) has 0.5 mm pads,
@@ -231,8 +261,9 @@ Note on units: plane telemetry is volts in 10 mV, amps in mA, watts in
     `EXP_RESET_MS`).
   - The line runs through every 2x7 joint (pin 1) to each unit's R30
     (10k to 3V3) and U5 pin 28 (TCA6424A /RESET).
-  - There is no capacitor anywhere on the line. The TCA6424A resets on
-    a ~500 ns low pulse, so any coupled glitch resets every unit at
+  - There is no capacitor anywhere on the line. The TCA6424A needs a
+    low pulse of only 4 ns (SCPS193D; the ~500 ns here before was its
+    time to reset), so any coupled glitch resets every unit at
     once. A longer chain picks up more.
 - Fix, unit board, next rev:
   - 10 nF from U5 pin 28 to GND, at the part. With 10k that is a

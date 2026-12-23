@@ -35,7 +35,7 @@ use granite_proto::{EventKind, EventTarget, ResultCode, UnitStatus};
 
 use crate::device::{DevResult, Devices};
 use crate::drivers::expander;
-use crate::log::level;
+use crate::log::{Part, level};
 use crate::model::POLL_PERIOD_MS;
 use crate::plane::Plane;
 
@@ -83,15 +83,46 @@ impl Plane {
             }
         }
 
+        // The same registers once more, for the log only. A part that
+        // reset reads FFFFFF both times; a second read that is right
+        // means the first was a bad read, not a reset.
+        let again = self.expanders[ch].read_config(dev.bus());
+        if config != expander::CONFIG_RESET || again != Ok(expander::CONFIG_RESET) {
+            let second = match &again {
+                Ok(bytes) => Part::Hex(bytes),
+                Err(_) => Part::Text("error"),
+            };
+            self.note_parts(
+                level::WARN,
+                &[
+                    Part::Text("unit cfg "),
+                    Part::Digit(ch as u8),
+                    Part::Text(" "),
+                    Part::Hex(&config),
+                    Part::Text(" then "),
+                    second,
+                ],
+            );
+        }
+
         // At the hardware defaults `configure_unit` recognises the case
         // itself and raises the event; any other mismatch it would take
-        // for a configured part, so this is where that one gets said.
+        // for a configured part, so this is where that one gets raised.
         if config != expander::CONFIG_RESET {
             self.units[ch].status |= UnitStatus::RESET_SEEN;
             self.raise(EventTarget::Unit(ch as u8), EventKind::UnitResetSeen);
-            self.note(level::WARN, "unit reset seen", Some(ch as u32));
         }
         self.configure_unit(dev, ch);
+
+        // The check runs once a second, so one line a second says
+        // nothing about how often the part really resets. At its
+        // defaults again this soon (milliseconds) means many a second.
+        // For the log only: the next check configures it.
+        if !self.channels[ch].needs_config
+            && self.expanders[ch].read_config(dev.bus()) == Ok(expander::CONFIG_RESET)
+        {
+            self.note(level::WARN, "unit reset again at once", Some(ch as u32));
+        }
         Ok(true)
     }
 

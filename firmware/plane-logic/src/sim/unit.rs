@@ -29,6 +29,15 @@ pub struct FakeExpander {
     /// write and the output register reads back zero, which is how a
     /// wedged expander looks from the core.
     pub wedged: u32,
+    /// The part does not acknowledge although the unit has 3V3: held in
+    /// reset, or reset over and over.
+    pub silent: bool,
+    /// This many more reads of the configuration registers come back
+    /// with a bit flipped: a bad read, not a reset.
+    pub misreads: u8,
+    /// This many more configurations are lost again right after they
+    /// were written: a part that resets many times a second.
+    pub relapses: u8,
 }
 
 impl Default for FakeExpander {
@@ -45,6 +54,9 @@ impl FakeExpander {
             config: EXPANDER_RESET,
             polarity: [0; 3],
             wedged: 0,
+            silent: false,
+            misreads: 0,
+            relapses: 0,
         }
     }
 

@@ -27,7 +27,7 @@ use crate::drivers::{Expander, Mux};
 use crate::events::{Events, Results};
 use crate::id_guard::SlotId;
 use crate::link::PendingWrite;
-use crate::log::{Log, level};
+use crate::log::{Log, Part, level};
 use crate::model::{SlotModel, UnitModel};
 use crate::power_up_clear::PowerUpClear;
 use crate::sequencer::{Sequence, Stagger, UnitRelease};
@@ -506,6 +506,11 @@ impl Plane {
     pub(crate) fn note(&mut self, level: u8, message: &str, n: Option<u32>) {
         self.log
             .push(self.now_ms as u32, level, message, n);
+    }
+
+    /// Write one log line made of several pieces.
+    pub(crate) fn note_parts(&mut self, level: u8, parts: &[Part<'_>]) {
+        self.log.push_parts(self.now_ms as u32, level, parts);
     }
 
     /// Store the intended state in the backup registers.

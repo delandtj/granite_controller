@@ -261,7 +261,9 @@ instead of a column edge.
    - **Why.**
      - The line has no capacitor anywhere: 10k (R30) to 3V3 per unit,
        open drain at the core, straight through every joint.
-     - The TCA6424A resets on a ~500 ns low pulse, so any coupled
+     - The TCA6424A needs a low pulse of only 4 ns (SCPS193D, reset
+       timing; the ~500 ns written here before was its time to reset,
+       600 ns; corrected 2026-12-23), so any coupled
        glitch resets every expander on the chain, and their slots go
        back to the hardware default ON.
      - On the demo bench (docs/handoff.md, 2026-12-14) this happened
@@ -279,8 +281,11 @@ instead of a column edge.
      with it (firmware ADR 0002 decision 7g). 100 nF (1 ms) filters
      harder and still works with that 5 ms pulse.
    - **Bench check before the value is fixed.**
-     - Tack 10 nF on pin 28 of each fitted unit, run three units, and
-       touch the coils: the resets should stop.
+     - Solder 10 nF across R30 (on the back, 2.5 mm from pin 28) on
+       each fitted unit, run three units, and touch the coils: the
+       resets should stop. Across R30 the cap goes to 3V3, which C9
+       (100 nF) ties to GND next to it. Not at J301: 40 mm of trace
+       from pin 28 picks up nanosecond spikes of its own.
      - If they do not, scope the expander's 3V3: the next suspect is a
        dip, fixed with more local decoupling.
    - **Optional:** a ~2.2k pull-up at the core end, so a single-unit
