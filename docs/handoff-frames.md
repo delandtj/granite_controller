@@ -148,9 +148,23 @@ day, and it differs from the model in ways that are now decided:
     8. a straight photo of each side with a ruler beside the board.
   - Check on opening: is the chip cooled through the case (thermal pad on the metal)? Then the
     bare board needs its own heatsink, and its height counts in 4.
-  - Then: infra_frame.py gets pins and clips for this board instead of the shelf, the core's
-    two back bars get a new support at the top (they end on the shelf now), and the XT30 lead
-    gets room to bend, all in one print. Re-check against a copper on node 1 and the core.
+  - **Drawn 2026-12-23 (infra_frame.py), all clash checks 0, NOT printed:**
+    - The shelf, its rib and lips and the cooler pocket are gone. Board corner at layout
+      (34.3, 104.0), centred across the frame, back of the board 8 mm from the frame's back:
+      standoffs 3 mm (user) on the 5 mm bars, 6 mm diameter, pins 3.1.
+    - A cross bar (z 104.3..116) carries H2 and the tops of the core's bars, two upright bars
+      carry H1 and H3 up into the top band. Core, its pins and its clips are unchanged.
+    - Four clips: two on the bottom edge, one on each side edge; none on the top (jacks).
+      Upright posts on 3 mm standoffs would be too short to bend, so each post stands on an
+      arm that lies in the back plane and bends there: about 1 % strain at 1 mm, 1.5 % if
+      the board edge is 0.5 mm off. Barb reaches 1.0 mm over the board (edges from the photo).
+    - To the thickest 90 x 90 cooler on node 1 (8.7 mm proud): SFP cage 6.2 mm, capacitor
+      C165 4.7 mm (just under 13 mm high, user).
+    - Board 1.55 mm thick (user). Assumed: the other capacitor also 13 mm, heatsinks 10 mm, jacks 23 mm from the
+      frame's back (1 mm solder pins).
+    - NOT done: room for the core's XT30 lead. The plug still ends 1 mm above the bottom
+      edge: feet under the block, or a right-angle plug.
+    - Layout page pictures and text still show the cased switch.
 - **Controller turned half a turn (as built, user 2026-12-23):** network jack at the top edge,
   because the cable ran into the tank floor at the bottom. Same standoffs, pins and clips; the
   printed carrier half does not change. In plane_carrier.py (ctl_refs, DC_HALF), all clash
