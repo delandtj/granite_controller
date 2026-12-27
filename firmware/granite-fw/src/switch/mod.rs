@@ -37,10 +37,12 @@
 //! A staged switch section is applied **without saving**: the switch's
 //! flash keeps the last confirmed configuration, so a reboot of the
 //! switch is always a valid way back. On a confirm the worker saves; on
-//! a revert it plans from the current state back to the snapshot it took
-//! before it applied anything and, only if that cannot be done or does
-//! not verify, reboots the switch. Nothing in here calls
-//! [`client::SwitchClient::save`] on any other path.
+//! a revert it plans from the current state back to the state it read
+//! before the window's first write and, only if that cannot be done or
+//! does not verify, reboots the switch. A save or a revert that fails is
+//! tried again. The state machine is `granite_core::switch::window`, and
+//! it is also what stops the drift enforcement and the `switch_save`
+//! verb from saving something unconfirmed.
 //!
 //! ### Which switch it is talking to
 //!
@@ -74,13 +76,14 @@ use granite_core::msg::{Event, switch_event};
 use granite_core::observed::Observed;
 use granite_core::switch::bind::{self, Action, BindEvent, Binder};
 use granite_core::switch::mgmt;
-use granite_core::switch::model::{PortStats, SwitchDesired, SwitchState, same_mac};
+use granite_core::switch::model::{PortStats, SwitchState, same_mac};
 use granite_core::switch::obs::SwitchObs;
 use granite_core::switch::plan::{self, Protected};
 use granite_core::switch::profile::{self, Layout, Profile};
 use granite_core::switch::reach::{
     self, Link, Page, Reach, ReachAction, ReachEvent, WriteBlock,
 };
+use granite_core::switch::window::{self, Window, WindowAction, WindowEvent};
 use granite_core::switch::{counters, plan::Op};
 
 use client::{ClientError, PageBuf, SwitchClient};
@@ -101,6 +104,10 @@ const BIND_CHECK_MS: u64 = 1_000;
 /// MAC table pages the walk reads at most: 30 rows each, so this is
 /// 300 entries, well past the 8 nodes plus the uplink of a block.
 const MAC_PAGES: u32 = 10;
+
+/// A switch up for less than this right after it was asked to reboot did
+/// so \[s\].
+const REBOOTED_WITHIN_S: u32 = 60;
 
 /// Thread name and stack. It parses pages and serialises JSON. 10 KB
 /// was 83 % used after two minutes and overflowed in the MAC table
@@ -221,6 +228,9 @@ pub struct SwitchCtx {
     pub config: Box<dyn Fn() -> Config + Send + Sync>,
     /// The login password of one switch out of the secrets namespace.
     pub password: Box<dyn Fn(SwitchId) -> String + Send + Sync>,
+    /// True while the live section of one switch is not the confirmed
+    /// one: staged, or given up and not restored yet.
+    pub unsettled: Box<dyn Fn(SwitchId) -> bool + Send + Sync>,
     /// The snapshot the worker writes `switch` and `switch2` into.
     pub observed: Arc<RwLock<Observed>>,
     /// Where events go.
@@ -379,11 +389,9 @@ struct Unit {
     /// controller's own power actions proved it (ADR 0006 component
     /// 22). RAM only, rebuilt by normal operation.
     binder: Binder,
-    /// The state as it was before the last apply: what a revert goes
-    /// back to (ADR 0006 component 18).
-    snapshot: Option<SwitchState>,
-    /// The desired document that was applied without being saved.
-    applied: Option<SwitchDesired>,
+    /// The confirm window: what is on the switch and not in its flash,
+    /// and how to take it back (ADR 0006 component 18).
+    window: Window,
     last_reconcile_ms: u64,
     /// The profile row the switch resolved to, `None` while `info.cgi`
     /// has not been read or the unit has no row (ADR 0006 component
@@ -419,8 +427,7 @@ impl Unit {
             drift: Vec::new(),
             mgmt_exposed: Vec::new(),
             binder: Binder::new(),
-            snapshot: None,
-            applied: None,
+            window: Window::Clean,
             last_reconcile_ms: 0,
             profile: None,
             layout: Layout::widest(),
@@ -446,6 +453,10 @@ impl Unit {
         let next = (self.ctx.config)().switch_cfg(self.which).clone();
         let password = (self.ctx.password)(self.which);
         let changed = next != self.cfg;
+        if next.desired != self.cfg.desired {
+            // What differs from another desired state is news.
+            self.drift.clear();
+        }
         self.cfg = next;
         let tag = self.tag();
         if !self.cfg.should_poll() {
@@ -548,6 +559,13 @@ impl Unit {
         if now >= self.next_counters_ms {
             self.next_counters_ms = now + secs(self.cfg.poll.counters_s);
             self.publish_counters(now);
+        }
+        let ready = match self.window {
+            Window::Reverting { .. } => !self.reach.wrong_unit,
+            _ => self.cfg.manage && self.reach.write_block().is_none(),
+        };
+        if ready {
+            self.window_event(WindowEvent::Tick, page);
         }
         // Not only on the passes that read a page: a power action's
         // window has to be able to close on time (ADR 0006 component
@@ -792,11 +810,13 @@ impl Unit {
                 Some(format!("uptime {} s", info.uptime_s)),
             );
             self.last_stats = None;
-            // Unsaved changes are gone: the switch is back on what its
-            // flash holds, which is the last confirmed state.
-            self.applied = None;
-            self.snapshot = None;
+            let reverting = matches!(self.window, Window::Reverting { .. });
+            self.turn(WindowEvent::Rebooted);
+            if reverting {
+                self.event("switch_reverted", None, Some(String::from("reboot")));
+            }
         }
+        self.turn(WindowEvent::Unit(&info.mac));
         self.last_uptime_s = info.uptime_s;
         self.state.info = Some(info);
         // info.cgi carries the link state too, which keeps the port
@@ -954,9 +974,18 @@ impl Unit {
             // The desired state was confirmed once already, so putting
             // it back is applied and saved at once, with no new confirm
             // window (ADR 0006, "Who wins").
+            // Not while a change is staged, on its way back, or not
+            // saved yet: that would write it to the switch's flash.
+            if !self.window.may_enforce() || (self.ctx.unsettled)(self.which) {
+                log::warn!("{tag}: enforce waits until the staged change is confirmed or undone");
+                return;
+            }
+            if self.reach.write_block().is_some() {
+                return;
+            }
             log::warn!("{tag}: enforce is on, putting the desired state back");
-            if self.apply_desired(false, page).is_some() {
-                self.save_now(page);
+            if self.apply_desired(page).is_some() {
+                self.window_event(WindowEvent::Enforced, page);
             }
         }
     }
@@ -1072,6 +1101,25 @@ impl Unit {
     // -----------------------------------------------------------------
 
     fn handle(&mut self, verb: SwitchVerb, page: &mut PageBuf) {
+        // What happened to the staged section counts even while the
+        // switch is not polled: the state machine carries on when it is.
+        let window = match verb {
+            SwitchVerb::Staged => {
+                // The section it is about, not the one of the last tick.
+                self.refresh_config();
+                Some(WindowEvent::Staged)
+            }
+            SwitchVerb::Confirmed => Some(WindowEvent::Confirmed),
+            SwitchVerb::Revert => Some(WindowEvent::Revert),
+            _ => None,
+        };
+        if let Some(event) = window {
+            if self.window.undo().is_none() && event != WindowEvent::Staged {
+                log::info!("{}: {verb:?} with nothing applied to the switch", self.tag());
+            }
+            self.window_event(event, page);
+            return;
+        }
         if !self.cfg.should_poll() {
             log::warn!(
                 "{}: {verb:?} ignored, no switch is configured",
@@ -1079,7 +1127,7 @@ impl Unit {
             );
             return;
         }
-        if !matches!(verb, SwitchVerb::Revert) && !self.writes_allowed(page) {
+        if !self.writes_allowed(page) {
             return;
         }
         match verb {
@@ -1088,25 +1136,85 @@ impl Unit {
                 enabled,
                 force,
             } => self.port_command(port, enabled, force, page),
-            SwitchVerb::Save => self.save_now(page),
-            SwitchVerb::Reboot => self.reboot_switch(page),
+            SwitchVerb::Save => {
+                if self.window.may_save() {
+                    let saved = self.save_now(page);
+                    self.window_event(WindowEvent::Saved(saved), page);
+                } else {
+                    self.refuse(String::from(
+                        "save: the switch runs a change that is not confirmed; confirm or \
+                         revert it first",
+                    ));
+                }
+            }
+            SwitchVerb::Reboot => {
+                if self.reboot_switch(page) {
+                    self.window_event(WindowEvent::Rebooted, page);
+                }
+            }
             SwitchVerb::FactoryReset => {
                 if let Some(client) = self.client.as_mut() {
                     match client.factory_reset(page) {
-                        Ok(()) => self.event("switch_factory_reset", None, None),
+                        Ok(()) => {
+                            self.event("switch_factory_reset", None, None);
+                            self.window_event(WindowEvent::Rebooted, page);
+                        }
                         Err(e) => self.refuse(format!("factory reset: {e}")),
                     }
                 }
                 self.state = SwitchState::default();
-                self.snapshot = None;
-                self.applied = None;
             }
-            SwitchVerb::Reconcile | SwitchVerb::Staged => {
-                let staged = matches!(verb, SwitchVerb::Staged);
-                self.reconcile(staged, page);
+            SwitchVerb::Reconcile => {
+                if self.window.may_apply() {
+                    self.reconcile(page);
+                } else {
+                    self.refuse(String::from(
+                        "reconcile: an earlier change is still being saved or undone",
+                    ));
+                }
             }
-            SwitchVerb::Confirmed => self.confirm(page),
-            SwitchVerb::Revert => self.revert(page),
+            // Handled above.
+            SwitchVerb::Staged | SwitchVerb::Confirmed | SwitchVerb::Revert => {}
+        }
+    }
+
+    /// One step of the confirm window.
+    fn turn(&mut self, event: WindowEvent<'_>) -> Option<WindowAction> {
+        let open = self.window != Window::Clean;
+        let state = core::mem::take(&mut self.window);
+        let (next, action) = window::step(state, event, crate::platform::now_ms());
+        self.window = next;
+        if open && self.window == Window::Clean {
+            // What drifted while it was open was not looked at with
+            // `enforce` in mind.
+            self.drift.clear();
+            self.next_drift_ms = 0;
+        }
+        action
+    }
+
+    /// One event of the confirm window, and what it asks for.
+    fn window_event(&mut self, event: WindowEvent<'_>, page: &mut PageBuf) {
+        let mut action = self.turn(event);
+        while let Some(todo) = action {
+            action = match todo {
+                WindowAction::Apply => {
+                    if !self.cfg.should_poll() {
+                        log::info!("{}: staged, and no switch is configured", self.tag());
+                    } else if self.writes_allowed(page) {
+                        self.reconcile(page);
+                    }
+                    None
+                }
+                WindowAction::Save => {
+                    let saved = self.save_confirmed(page);
+                    self.turn(WindowEvent::Saved(saved))
+                }
+                WindowAction::Undo => {
+                    let undone = self.take_back(page);
+                    self.turn(WindowEvent::Undone(undone))
+                }
+            };
         }
     }
 
@@ -1200,10 +1308,8 @@ impl Unit {
         }
     }
 
-    /// Read, plan, apply. `staged` means this switch's section is in
-    /// its confirm window: the snapshot is kept so a revert can undo
-    /// it, and nothing is saved.
-    fn reconcile(&mut self, staged: bool, page: &mut PageBuf) {
+    /// Read, plan, apply; nothing is saved.
+    fn reconcile(&mut self, page: &mut PageBuf) {
         let tag = self.tag();
         if self.cfg.desired.is_empty() {
             self.refuse(format!(
@@ -1217,9 +1323,9 @@ impl Unit {
             ));
             return;
         }
-        match self.apply_desired(staged, page) {
+        match self.apply_desired(page) {
             Some(applied) => {
-                if staged {
+                if self.window.undo().is_some() {
                     log::warn!(
                         "{tag}: {applied} op(s) applied and not saved; a confirm saves them, the \
                          deadline undoes them"
@@ -1233,10 +1339,9 @@ impl Unit {
     /// Plan the desired state and apply it. Returns how many ops were
     /// applied, or `None` when there was nothing to do or nothing could
     /// be done.
-    fn apply_desired(&mut self, staged: bool, page: &mut PageBuf) -> Option<usize> {
-        let desired = self.cfg.desired.clone();
+    fn apply_desired(&mut self, page: &mut PageBuf) -> Option<usize> {
         let protected = self.protected(false);
-        let made = plan::plan(self.layout, &self.state, &desired, &protected);
+        let made = plan::plan(self.layout, &self.state, &self.cfg.desired, &protected);
         for refusal in &made.refusals {
             self.refuse(format!("{}: {}", refusal.kind.as_str(), refusal.reason));
         }
@@ -1251,12 +1356,15 @@ impl Unit {
             self.drift.clear();
             return None;
         }
-        // The snapshot is taken before the first write: it is what a
-        // revert plans back to (ADR 0006 component 18).
-        if staged {
-            self.snapshot = Some(self.state.clone());
-            self.applied = Some(desired);
-        }
+        // Before the first write: while the section is staged, this is
+        // where the window learns what a revert goes back to (ADR 0006
+        // component 18).
+        let write = WindowEvent::Write {
+            state: &self.state,
+            desired: &self.cfg.desired,
+        };
+        let window = core::mem::take(&mut self.window);
+        self.window = window::step(window, write, crate::platform::now_ms()).0;
         let count = made.ops.len();
         self.apply_ops(&made.ops, "switch_reconciled", page);
         Some(count)
@@ -1316,57 +1424,57 @@ impl Unit {
         self.publish_obs(None);
     }
 
-    /// A confirm: the one place that saves (ADR 0006's invariant).
-    fn confirm(&mut self, page: &mut PageBuf) {
-        if self.applied.is_none() {
-            log::info!(
-                "{}: a confirm with nothing applied; saving anyway is not done",
-                self.tag()
-            );
-            return;
+    /// Save what was confirmed (ADR 0006's invariant: nothing else gets
+    /// here). False when it is not in the switch's flash.
+    fn save_confirmed(&mut self, page: &mut PageBuf) -> bool {
+        if !self.reach.is_up() || !self.cfg.manage || self.reach.write_block().is_some() {
+            self.refuse(String::from(
+                "save: the switch cannot be written to now; the confirmed change is saved when \
+                 it can",
+            ));
+            return false;
         }
-        self.save_now(page);
-        self.snapshot = None;
-        self.applied = None;
+        self.save_now(page)
     }
 
-    fn save_now(&mut self, page: &mut PageBuf) {
+    fn save_now(&mut self, page: &mut PageBuf) -> bool {
         let Some(client) = self.client.as_mut() else {
-            return;
+            return false;
         };
         match client.save(page) {
-            Ok(()) => self.event("switch_saved", None, None),
-            Err(e) => self.refuse(format!("save: {e}")),
+            Ok(()) => {
+                self.event("switch_saved", None, None);
+                true
+            }
+            Err(e) => {
+                self.refuse(format!("save: {e}"));
+                false
+            }
         }
     }
 
-    /// A revert: undo while the switch is reachable, reboot it
-    /// otherwise, and say which it was (ADR 0006 component 18).
-    fn revert(&mut self, page: &mut PageBuf) {
+    /// Take the unconfirmed change back: undo while the switch is
+    /// reachable, reboot it otherwise, and say which it was (ADR 0006
+    /// component 18). False when neither worked; it is tried again.
+    fn take_back(&mut self, page: &mut PageBuf) -> bool {
         let tag = self.tag();
-        let Some(snapshot) = self.snapshot.clone() else {
-            log::info!("{tag}: a revert with nothing applied; nothing to undo");
-            return;
-        };
-        let applied = self.applied.clone().unwrap_or_default();
         if self.reach.is_up() && self.step(Page::Config, page, |w, p| w.read_config_pages(p)) {
-            let back = plan::undo(self.layout, &self.state, &snapshot, &applied);
+            let Some(undo) = self.window.undo() else {
+                return true;
+            };
+            let back = plan::undo(self.layout, &self.state, &undo.baseline, &undo.touched);
             if !back.ops.is_empty() {
                 log::warn!("{tag}: undoing {} op(s)", back.ops.len());
                 self.apply_ops(&back.ops, "switch_reverting", page);
             }
-            // Did it land? The read-back has to match the snapshot.
-            let left = plan::plan(
-                self.layout,
-                &self.state,
-                &plan::undo_desired(self.layout, &snapshot, &applied),
-                &Protected::none(),
-            );
+            // Did it land? The read-back has to match the baseline.
+            let Some(undo) = self.window.undo() else {
+                return true;
+            };
+            let left = plan::undo(self.layout, &self.state, &undo.baseline, &undo.touched);
             if left.ops.is_empty() {
                 self.event("switch_reverted", None, Some(String::from("undo")));
-                self.snapshot = None;
-                self.applied = None;
-                return;
+                return true;
             }
             log::error!(
                 "{tag}: the undo did not verify ({:?}); rebooting the switch instead",
@@ -1376,20 +1484,25 @@ impl Unit {
         // Either the switch is gone or the undo did not verify. A
         // reboot drops everything unsaved, and the flash still holds
         // the last confirmed configuration.
-        self.reboot_switch(page);
+        if !self.reboot_switch(page) {
+            log::error!("{tag}: the change may still be on the switch; trying again");
+            return false;
+        }
         self.event("switch_reverted", None, Some(String::from("reboot")));
-        self.snapshot = None;
-        self.applied = None;
+        true
     }
 
     /// Reboot the switch and wait for it to come back.
-    fn reboot_switch(&mut self, page: &mut PageBuf) {
+    /// False when it could not be asked to, or did not come back as one
+    /// that rebooted: a request that got no answer looks the same whether
+    /// the reboot cut it off or the switch never had it.
+    fn reboot_switch(&mut self, page: &mut PageBuf) -> bool {
         let Some(client) = self.client.as_mut() else {
-            return;
+            return false;
         };
         if let Err(e) = client.reboot(page) {
             self.refuse(format!("reboot: {e}"));
-            return;
+            return false;
         }
         self.event("switch_reboot", None, Some(String::from("asked for")));
         // Every port is down for about 3 s; nothing else here may run
@@ -1401,11 +1514,28 @@ impl Unit {
         }
         self.state = SwitchState::default();
         self.last_stats = None;
-        self.last_uptime_s = 0;
         self.next_info_ms = 0;
         self.next_stats_ms = 0;
         self.next_mac_ms = 0;
         self.next_drift_ms = 0;
+        // An address this window changed is the old one again.
+        if let Some(undo) = self.window.undo()
+            && undo.touched.ip.is_some()
+            && let Some(was) = undo.baseline.ip.as_ref()
+            && let Some(client) = self.client.as_mut()
+        {
+            client.set_host(&was.ip);
+        }
+        // Kept when it does not answer, so that the poll sees the reboot
+        // once it does.
+        let uptime_s = core::mem::take(&mut self.last_uptime_s);
+        let read = self.step(Page::Info, page, |w, p| w.read_health(p));
+        let rebooted = read && self.last_uptime_s < REBOOTED_WITHIN_S;
+        if !rebooted {
+            self.last_uptime_s = uptime_s;
+            log::error!("{}: it did not come back from a reboot", self.tag());
+        }
+        rebooted
     }
 
     // -----------------------------------------------------------------

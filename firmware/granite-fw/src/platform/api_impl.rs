@@ -337,6 +337,12 @@ pub fn is_staged(section: Section) -> bool {
     with_staged(|s| s.sections.contains(&section)).unwrap_or(false)
 }
 
+/// True while the live value of `section` is not the confirmed one: it is
+/// staged, or it was given up and the stored value is not back yet.
+pub fn is_unsettled(section: Section) -> bool {
+    with_staged(|s| s.sections.contains(&section) || s.restore.contains(&section)).unwrap_or(true)
+}
+
 /// Everything that is staged, in staging order.
 ///
 /// What the dispatcher is handed, so `config_confirm` and

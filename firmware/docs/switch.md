@@ -84,7 +84,7 @@ its own, `switch2`, with exactly these keys: section 12.
 | `mac` | `""` | The switch's MAC from provisioning. If set and the switch reports another MAC, the controller stops after `info.cgi` and raises `switch_mismatch`. Empty = no check. |
 | `user` | `"admin"` | Login user. |
 | `uplink_port` | `9` | Protected port (section 6). `0` = none. A port the switch in front of the controller has not got counts as none and is logged. |
-| `enforce` | `false` | On drift, put `desired` back by itself (and save). Off: drift is only reported. |
+| `enforce` | `false` | On drift, put `desired` back by itself (and save). Not while a change is staged. Off: drift is only reported. |
 | `poll.stats_s` | `5` | Link state and counters. |
 | `poll.info_s` | `60` | Uptime, firmware, MAC; a falling uptime = switch rebooted. |
 | `poll.mac_s` | `120` | MAC table walk (also after a link change). |
@@ -158,12 +158,15 @@ config_revert --> ack "reverted"
 - The window is `net.t_confirm_s` (default 300 s), shared with any other
   staged section (`net`, `mqtt`, `sec`): one confirm or revert closes
   them all, and the ack's `data` lists which.
-- The undo plans from what the switch has now back to what it had
-  before the change. If the switch cannot be reached, or the undo does
+- The undo plans from what the switch has now back to the last
+  confirmed state, however many changes were staged since. If the switch cannot be reached, or the undo does
   not read back right, the controller reboots the switch instead
   (`switch_reverted` detail `"reboot"`): every port drops for about 3 s
   and the switch comes back with its last saved (= last confirmed)
   config.
+- A save that fails after a confirm is tried again every minute, and an
+  undo that fails every 10 s, for as long as the switch answers. A
+  change staged while a save is owed is applied after that save.
 - Nothing is ever saved to the switch before a confirm, so power-cycling
   the switch is always a valid way back too.
 
@@ -307,7 +310,7 @@ With two switches, every command below takes an optional
 | Action | Args | Does |
 |---|---|---|
 | `switch_port` | `{"port":N}` or `{"node":N}`, `"enabled":bool`, optional `"force":true` | Enable or disable one port now. Not saved: lost on a switch reboot unless followed by `switch_save`. `node` needs `"node"` on that port in `desired`. |
-| `switch_save` | - | Write the switch's running config to its flash. |
+| `switch_save` | - | Write the switch's running config to its flash. Refused while a staged change is on the switch: `config_confirm` saves that one. |
 | `switch_reconcile` | - | Apply `desired` again now (never saves). |
 | `switch_reboot` | `"confirm":"<device id>"` | Reboot the switch: every port down about 3 s, unsaved changes lost. |
 | `switch_factory_reset` | `"confirm":"<device id>"` | Back to 192.168.2.1, admin/admin. The controller loses it until it is provisioned again. |

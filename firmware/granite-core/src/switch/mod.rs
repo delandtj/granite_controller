@@ -40,6 +40,7 @@ pub mod plan;
 pub mod profile;
 pub mod reach;
 pub mod scan;
+pub mod window;
 
 pub use bind::{Action, ActionKind, BindEvent, Binder, Binding, BoundBy};
 pub use counters::{PortCounters, PortRates};

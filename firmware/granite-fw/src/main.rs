@@ -37,7 +37,7 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use granite_core::boot::BootPolicyWatch;
-use granite_core::config::Section;
+use granite_core::config::{Section, SwitchId};
 use granite_core::dispatch::{DispatchCtx, SideEffect, SwitchRequest, SwitchVerb, dispatch};
 use granite_core::hal::{
     BoardTemp, BusVoltage, DryInputs, LedPattern, PlaneLink, Probes, StatusLed,
@@ -480,6 +480,7 @@ fn main() -> anyhow::Result<()> {
                     })
             }
         }),
+        unsettled: Box::new(|which| platform::api_impl::is_unsettled(which.section())),
         observed: Arc::clone(&platform.observed),
         events: Box::new({
             let p = Arc::clone(&platform);
@@ -661,6 +662,9 @@ fn dispatcher<L: PlaneLink>(
     // Set when this thread changed `cfg` and the shared copy has not
     // caught up yet.
     let mut push_pending = false;
+    // Switch sections staged here that their worker has not been told of:
+    // it applies what the shared copy says, so that has to be there first.
+    let mut staged_switches: Vec<SwitchId> = Vec::new();
     // Boot policy (ADR 0004 decision 2): once per *plane* boot, never
     // because this controller started (granite_core::boot).
     let mut boot_policies = BootPolicyWatch::new();
@@ -750,6 +754,12 @@ fn dispatcher<L: PlaneLink>(
                             faults.fetch_and(!fault_bits::CONFIG_FALLBACK, Ordering::Relaxed);
                         }
                     }
+                    if let SideEffect::StageSection(section) = &effect
+                        && let Some(which) = SwitchId::of_section(*section)
+                        && !staged_switches.contains(&which)
+                    {
+                        staged_switches.push(which);
+                    }
                     apply_effect(&platform, &cfg, &cmd, effect);
                 }
                 if cfg != before {
@@ -787,6 +797,15 @@ fn dispatcher<L: PlaneLink>(
             }
             cfg = next;
             apply_config(&platform, &cfg, &mut plane, &mut rules);
+        }
+
+        if !push_pending {
+            for which in staged_switches.drain(..) {
+                // Given up or refused in the meantime.
+                if platform::api_impl::is_staged(which.section()) {
+                    submit_staged(which);
+                }
+            }
         }
 
         // The plane client: discovery, the poll schedule, EXP_INT, the
@@ -1161,16 +1180,9 @@ fn apply_effect(
                 // which reads that switch, plans and applies the ops
                 // without saving, and keeps the snapshot a revert goes
                 // back to (ADR 0006 components 18 and 26).
-                Section::Switch | Section::Switch2 => {
-                    let which = granite_core::config::SwitchId::of_section(section)
-                        .unwrap_or_default();
-                    if !switch::submit(SwitchRequest::new(which, SwitchVerb::Staged)) {
-                        log::error!(
-                            "config: the switch worker is not running, so the staged {section} \
-                             section was not applied"
-                        );
-                    }
-                }
+                // It is told once the shared configuration has the
+                // section (the caller's `staged_switches`).
+                Section::Switch | Section::Switch2 => {}
                 // mqtt and sec are applied live by their owners: the MQTT
                 // worker rebuilds its client when the live section stops
                 // matching it (mqtt::supervise) and the config watcher
@@ -1293,6 +1305,16 @@ fn apply_effect(
         // The command loop does this one itself, before the ack goes
         // out: it is the only place that holds the plane link.
         SideEffect::ReadPlaneLog { .. } => {}
+    }
+}
+
+/// Have the switch worker apply a staged section.
+fn submit_staged(which: SwitchId) {
+    if !switch::submit(SwitchRequest::new(which, SwitchVerb::Staged)) {
+        log::error!(
+            "config: the switch worker is not running, so the staged {} section was not applied",
+            which.key()
+        );
     }
 }
 
