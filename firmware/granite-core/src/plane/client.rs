@@ -56,7 +56,7 @@ use crate::hal::PlaneLink;
 use super::command::{
     Command, DEFAULT_HOST_RUNNING_DW, FinishedJob, JobId, JobOutcome, NodeCommand, SlotLatch,
 };
-use super::config::DesiredConfig;
+use super::config::{DesiredConfig, PushAnswer};
 use super::event::ClientEvent;
 use super::intent::{INTENT_SETTLE_MS, IntendedOff, REAPPLY_SETTLE_MS};
 use super::job::{self, Admission, JobAction, JobEnd, JobEvent, JobSpec, JobState, SlotView};
@@ -251,8 +251,6 @@ struct PlaneState {
     in_flight: Vec<Pending>,
     queue: VecDeque<Queued>,
     config: Option<DesiredConfig>,
-    /// A CONFIG_W set has gone out and INFO has not been re-read.
-    config_written: bool,
     /// Per slot, the moment a SUMMARY has to be newer than before the
     /// intended-OFF re-apply may look at that slot again.
     ///
@@ -289,7 +287,6 @@ impl PlaneState {
             in_flight: Vec::new(),
             queue: VecDeque::new(),
             config: None,
-            config_written: false,
             reapplied_after: [0; SLOT_COUNT],
             pending_intent: Vec::new(),
             collision_reported: false,
@@ -529,7 +526,6 @@ impl PlaneClient {
                     state.next_detail_ms = now_ms;
                     state.next_info_ms = now_ms + INFO_PERIOD_MS;
                     state.info_due = false;
-                    state.config_written = false;
                     state.dirty_all();
                     let (firmware, boot_count) = (state.plane.firmware, state.plane.boot_count);
                     self.events.push_back(ClientEvent::PlaneFound {
@@ -546,13 +542,20 @@ impl PlaneClient {
 
     /// One plane's turn.
     fn service<L: PlaneLink>(&mut self, i: usize, now_ms: u64, link: &mut L, budget: &mut u32) {
-        if (self.planes[i].info_due || now_ms >= self.planes[i].next_info_ms)
+        // A push that the plane has not answered is settled by one more
+        // look at INFO once its time is up.
+        let push_due = self.planes[i]
+            .config
+            .as_ref()
+            .and_then(DesiredConfig::answer_due_ms)
+            .is_some_and(|due| now_ms >= due);
+        if (self.planes[i].info_due || push_due || now_ms >= self.planes[i].next_info_ms)
             && spend(budget)
             && self.read_info(i, now_ms, link)
         {
             // INFO told the client who the plane is now; the config
             // push hangs off its hash.
-            self.after_info(i);
+            self.after_info(i, now_ms);
         }
 
         if self.config_push_due(i) && spend(budget) {
@@ -634,28 +637,21 @@ impl PlaneClient {
         }
     }
 
-    /// What hangs off a fresh INFO: the config hash comparison.
-    fn after_info(&mut self, i: usize) {
+    /// What hangs off a fresh INFO: the answer to a config push.
+    fn after_info(&mut self, i: usize, now_ms: u64) {
         let hash = self.planes[i].plane.config_hash;
         let address = self.planes[i].plane.address;
-        if !self.planes[i].config_written {
-            return;
-        }
-        self.planes[i].config_written = false;
         let Some(config) = self.planes[i].config.as_mut() else {
             return;
         };
-        if config.needs_push(hash) {
-            // The set went out and the hash did not move: the plane did
-            // not take it. `needs_push` counts the tries.
-            if config.is_refused() {
-                self.events
-                    .push_back(ClientEvent::ConfigRefused { address });
-            }
-        } else {
-            config.note_stored(hash);
-            self.events
-                .push_back(ClientEvent::ConfigPushed { address, hash });
+        match config.note_info(hash, now_ms) {
+            PushAnswer::Nothing => {}
+            PushAnswer::Stored => self
+                .events
+                .push_back(ClientEvent::ConfigPushed { address, hash }),
+            PushAnswer::Refused => self
+                .events
+                .push_back(ClientEvent::ConfigRefused { address }),
         }
     }
 
@@ -869,6 +865,7 @@ impl PlaneClient {
         let mut dirty_slots: Vec<u8> = Vec::new();
         let mut dirty_units: Vec<u8> = Vec::new();
         let mut info_due = false;
+        let mut config_stored = false;
         let mut log_due = false;
         let mut retry_limits: Vec<u8> = Vec::new();
         for record in EventRecord::records(&self.buf[..n]).flatten() {
@@ -915,6 +912,7 @@ impl PlaneClient {
                             ) {
                                 info_due = true;
                             }
+                            config_stored |= event.kind == EventKind::ConfigStored;
                             queue.push(ClientEvent::Plane {
                                 address,
                                 kind: event.kind,
@@ -928,6 +926,9 @@ impl PlaneClient {
                     count: lost.count,
                 }),
             }
+        }
+        if config_stored && let Some(config) = self.planes[i].config.as_mut() {
+            config.note_stored_event();
         }
         for slot in dirty_slots {
             self.planes[i].dirty_slot(slot);
@@ -1071,6 +1072,9 @@ impl PlaneClient {
         // stays up until it answers again (ADR 0004, Modbus map v2).
         self.planes[i].plane.forget_states();
         self.planes[i].events_due = false;
+        if let Some(config) = self.planes[i].config.as_mut() {
+            config.note_plane_lost();
+        }
         self.events.push_back(ClientEvent::PlaneLost { address });
         self.plane_lost(address, now_ms);
     }
@@ -1786,7 +1790,6 @@ impl PlaneClient {
     pub fn set_plane_config(&mut self, address: u8, config: DesiredConfig) {
         if let Some(n) = granite_proto::plane_of_address(address) {
             self.planes[n as usize].config = Some(config);
-            self.planes[n as usize].config_written = false;
         }
     }
 
@@ -1799,7 +1802,9 @@ impl PlaneClient {
     /// True when a CONFIG_W write is due for this plane.
     fn config_push_due(&self, i: usize) -> bool {
         let state = &self.planes[i];
-        if state.config_written || state.plane.info_ms == 0 {
+        // Not before the plane's waiting events are in: a `config stored`
+        // from before the push would be taken for its answer.
+        if state.plane.info_ms == 0 || state.plane.status_ms == 0 || state.events_due {
             return false;
         }
         state
@@ -1815,11 +1820,14 @@ impl PlaneClient {
             return;
         };
         let set = config.write_set();
-        config.note_push();
         let mut buf = [0u8; MAX_PAYLOAD];
         let mut w = RecordWriter::new(&mut buf);
         for record in &set {
             if record.encode(&mut w).is_err() {
+                // Longer than a write can be: no plane will ever hold it.
+                config.refuse();
+                self.events
+                    .push_back(ClientEvent::ConfigRefused { address });
                 return;
             }
         }
@@ -1827,9 +1835,13 @@ impl PlaneClient {
         match self.tx.write(link, address, BLK_CONFIG_W, &payload) {
             Ok(()) => {
                 // The block has no sequence number and no result
-                // (ADR 0003): the hash in INFO is the answer.
-                self.planes[i].config_written = true;
-                self.planes[i].info_due = true;
+                // (ADR 0003): INFO and the event are the answer.
+                let state = &mut self.planes[i];
+                let before = state.plane.config_hash;
+                if let Some(config) = state.config.as_mut() {
+                    config.note_sent(before, now_ms);
+                }
+                state.info_due = true;
             }
             Err(_) => self.after_failure(i, now_ms),
         }

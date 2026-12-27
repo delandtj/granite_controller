@@ -107,14 +107,15 @@ pub enum ClientEvent {
         /// The worst result code a plane reported, if one did.
         code: Option<ResultCode>,
     },
-    /// A config set was written and stored: the plane's hash changed.
+    /// A config set was written and stored: the plane's hash changed, or
+    /// the plane said so of a set it already held.
     ConfigPushed {
         /// The plane's address.
         address: u8,
         /// The hash the plane reports now.
         hash: u32,
     },
-    /// A config set was written and the plane's hash did not change,
+    /// A config set was written and the plane did not store it,
     /// [`super::config::PUSH_TRIES`] times over: the plane refused it.
     ConfigRefused {
         /// The plane's address.

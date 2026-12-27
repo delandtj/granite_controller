@@ -12,11 +12,13 @@ use granite_core::jobs::{JobLog, SubmittedJob};
 use granite_core::msg::{CommandKind, Reply};
 use granite_core::observed::Observed;
 use granite_core::plane::{
-    ClientEvent, FinishedJob, JobId, JobOutcome, NodeCommand, NodeOptions, PlaneClient, PowerState,
-    SlotLatch,
+    ClientEvent, DesiredConfig, FinishedJob, JobId, JobOutcome, NodeCommand, NodeOptions,
+    PlaneClient, PowerState, SlotLatch,
 };
 use granite_core::{NodeId, Target};
-use granite_proto::{BLK_CTRL, ResultCode, SlotStatus};
+use granite_proto::{
+    BLK_CONFIG_W, BLK_CTRL, Config as ConfigRecord, PowerLimit, ResultCode, SlotStatus,
+};
 use granite_sim::Scenario;
 use granite_sim::planes::{FakePlaneLink, PLANE_TICK_MS};
 use granite_sim::scenario::{PlaneScenario, PlaneSlotScenario};
@@ -34,6 +36,8 @@ struct Tap {
     /// The first record's tag after the sequence number, per CTRL write
     /// the link carried.
     ctrl: Vec<u8>,
+    /// CONFIG_W writes the link carried.
+    config_writes: u32,
     /// The next rail write NAKs and nothing answers after it.
     die_on_enable: bool,
     dead: bool,
@@ -62,6 +66,7 @@ impl PlaneLink for Tap {
         }
         self.planes.write(addr, frame)?;
         self.ctrl.extend(tag);
+        self.config_writes += u32::from(frame[0] == BLK_CONFIG_W);
         Ok(())
     }
 
@@ -113,6 +118,7 @@ impl Rig {
             link: Tap {
                 planes: FakePlaneLink::from_scenario(&scenario),
                 ctrl: Vec::new(),
+                config_writes: 0,
                 die_on_enable: false,
                 dead: false,
             },
@@ -474,4 +480,56 @@ fn a_verb_right_after_a_plane_returns_is_not_refused() {
     assert!(plane.info_ms != 0);
     rig.done(NodeCommand::PowerOff { node: 9 }, 5_000);
     assert!(!rig.rail(9));
+}
+
+// --- config sets (audit C5) --------------------------------------------
+
+fn limit(slot: u8, watts: u16) -> DesiredConfig {
+    DesiredConfig::new(
+        vec![ConfigRecord::PowerLimit(PowerLimit { slot, watts })],
+        None,
+    )
+}
+
+#[test]
+fn a_config_set_the_plane_will_not_take_is_refused() {
+    let mut rig = Rig::new();
+    let hash = rig.client.plane(0x30).expect("0x30").config_hash;
+    // Slot 9 does not exist: the plane drops the whole set.
+    rig.client.set_plane_config(0x30, limit(9, 7_500));
+    rig.run(15_000);
+    assert_eq!(rig.client.plane(0x30).expect("0x30").config_hash, hash);
+    let refused = |e: &&ClientEvent| matches!(e, ClientEvent::ConfigRefused { address: 0x30 });
+    assert_eq!(rig.events.iter().filter(refused).count(), 1);
+    assert!(
+        !rig.events
+            .iter()
+            .any(|e| matches!(e, ClientEvent::ConfigPushed { .. })),
+        "a refused set was reported as stored"
+    );
+    let config = rig.client.plane_config(0x30).expect("the set");
+    assert!(config.is_refused());
+    assert_eq!(config.stored_hash(), None);
+}
+
+/// The hash of a set is not known before it was stored once, so the
+/// first push has to be recognised by the hash moving - and a plane that
+/// already holds the set stores it again without the hash moving.
+#[test]
+fn a_config_set_is_written_once() {
+    let mut rig = Rig::new();
+    rig.client.set_plane_config(0x30, limit(0, 7_500));
+    rig.run(5_000);
+    assert_eq!(rig.link.config_writes, 1);
+
+    rig.client = PlaneClient::new(SEED ^ 0x55);
+    rig.client.set_plane_config(0x30, limit(0, 7_500));
+    rig.events.clear();
+    rig.run(10_000);
+    assert_eq!(rig.link.config_writes, 2, "one push of the new client");
+    assert!(
+        rig.events
+            .iter()
+            .any(|e| matches!(e, ClientEvent::ConfigPushed { address: 0x30, .. }))
+    );
 }
