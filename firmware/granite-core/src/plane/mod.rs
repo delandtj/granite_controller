@@ -51,6 +51,7 @@ pub mod command;
 pub mod config;
 pub mod event;
 pub mod intent;
+pub mod job;
 pub mod link;
 pub mod log;
 pub mod model;

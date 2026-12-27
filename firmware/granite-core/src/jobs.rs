@@ -414,8 +414,7 @@ impl JobLog {
         // without a front panel"; ADR 0009 component 2). A group keeps
         // its count as its text and carries no code at all; the flag
         // still records what happened.
-        // A verb that found the rail already off took nothing away.
-        let hard_cut = finished.command.hard_cut() && !finished.already_off;
+        let hard_cut = finished.took_power();
         // What the ack, the event and the job record report. A group is
         // the worst outcome of its jobs with the counts beside it and no
         // code (ADR 0009 component 5); a single job is its own end, with
