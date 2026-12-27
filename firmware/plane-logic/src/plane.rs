@@ -627,7 +627,7 @@ impl Plane {
         self.run_pending_writes(dev);
         self.run_sequences(dev);
         self.drive_press_trigger(dev);
-        self.update.tick(now_ms, dev.update_store(), &mut self.reset_request);
+        self.update.tick(now_ms, &mut self.reset_request);
 
         // ADR 0002: the watchdog is fed only after a full cycle in which
         // the sequencer also ran.

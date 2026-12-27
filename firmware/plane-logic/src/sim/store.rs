@@ -259,6 +259,14 @@ impl UpdateStore for FakeUpdateStore {
         Ok(())
     }
 
+    fn unmark_swap(&mut self) -> DevResult<()> {
+        if self.broken {
+            return Err(DeviceError::Storage);
+        }
+        self.swap_marked = false;
+        Ok(())
+    }
+
     fn mark_booted(&mut self) -> DevResult<()> {
         if self.broken {
             return Err(DeviceError::Storage);

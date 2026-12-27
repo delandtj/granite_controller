@@ -27,7 +27,7 @@ use crate::device::Devices;
 use crate::drivers::expander::{self, In, Inputs, Out};
 use crate::drivers::ina::DIAG_POL;
 use crate::log::level;
-use crate::model::RetryOutcome;
+use crate::model::RetryWindow;
 use crate::plane::Plane;
 use crate::unit_link::LinkEvent;
 
@@ -175,9 +175,10 @@ impl Plane {
         // counts.
         if was.contains(SlotStatus::PGD) && !pgd && enabled && !lq {
             let policy = self.config.retry[slot];
-            let outcome = self.slots[slot].count_retry(self.now_ms, &policy);
+            let retry = self.slots[slot].retry.drop_seen(self.now_ms, &policy);
+            self.slots[slot].retry = retry;
             self.raise(EventTarget::Slot(slot as u8), EventKind::PgdLost);
-            if outcome == RetryOutcome::LimitReached {
+            if matches!(retry, RetryWindow::Tripped { .. }) {
                 self.note(level::ERROR, "retry limit, slot off", Some(slot as u32));
                 self.raise(EventTarget::Slot(slot as u8), EventKind::RetryLimitReached);
                 self.set_slot_off(dev, slot as u8, true);
@@ -233,7 +234,7 @@ impl Plane {
         // have been set a few lines up, by this very cycle's DIAG_ALRT,
         // and PRESENT and ID_FAULT come from the ID ADC on its own 1 Hz
         // schedule (ADR 0002 decisions 5 and 7e).
-        let retrying = self.slots[slot].retry_count > 0 && !pgd && enabled;
+        let retrying = self.slots[slot].retry.count() > 0 && !pgd && enabled;
         let keep = self.slots[slot].status.bits()
             & (SlotStatus::PRESENT | SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::ID_FAULT).bits();
         self.slots[slot].status = SlotStatus::from_bits(keep)

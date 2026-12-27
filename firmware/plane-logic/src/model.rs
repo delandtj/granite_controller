@@ -131,12 +131,10 @@ pub struct SlotModel {
     pub cross: CrossCheck,
     /// What the sequencer is doing with this slot.
     pub seq_state: SequenceState,
-    /// PGD drops counted in the retry window.
-    pub retry_count: u16,
+    /// PGD drops against the retry policy.
+    pub retry: RetryWindow,
     /// The power limit in force \[0.1 W\].
     pub power_limit: u16,
-    /// When the retry window started \[ms since boot\].
-    pub retry_window_ms: u64,
     /// When the slot was last sampled, for the energy integral.
     last_sample_ms: u64,
 }
@@ -157,9 +155,8 @@ impl Default for SlotModel {
             led: Led::default(),
             cross: CrossCheck::NONE,
             seq_state: SequenceState::Idle,
-            retry_count: 0,
+            retry: RetryWindow::Clean,
             power_limit: 0,
-            retry_window_ms: 0,
             last_sample_ms: 0,
         }
     }
@@ -303,37 +300,65 @@ impl UnitModel {
     }
 }
 
-/// The retry policy of a slot as the poll cycle applies it (ADR 0002
-/// decision 7).
+/// The PGD drops of a slot against its retry policy (ADR 0002 decision
+/// 7).
 ///
-/// A PGD drop while the slot is enabled counts; past the maximum inside
-/// the window the slot is set OFF and an event is raised. The window
+/// A drop while the slot is enabled counts; past the maximum inside the
+/// window the slot is set OFF and an event is raised. The window
 /// restarts whenever it has run out, so a slot that drops once a day
 /// never reaches a limit of three in a minute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetryOutcome {
-    /// Nothing to do.
-    Nothing,
-    /// The drop was counted and the slot is still allowed to retry.
-    Counted,
-    /// The count passed the maximum: the caller sets the slot OFF and
-    /// raises the event.
-    LimitReached,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RetryWindow {
+    /// No drops.
+    #[default]
+    Clean,
+    /// `n` drops since `since_ms`.
+    Counting {
+        /// The first of them \[ms since boot\].
+        since_ms: u64,
+        /// How many.
+        n: u16,
+    },
+    /// Past the maximum: the slot is off until somebody switches it on,
+    /// and then starts clean.
+    Tripped {
+        /// How many it took.
+        n: u16,
+    },
 }
 
-impl SlotModel {
-    /// Count a PGD drop against the policy.
-    pub fn count_retry(&mut self, now_ms: u64, policy: &Retry) -> RetryOutcome {
+impl RetryWindow {
+    /// One more drop.
+    pub const fn drop_seen(self, now_ms: u64, policy: &Retry) -> Self {
         let window_ms = policy.window_s as u64 * 1000;
-        if self.retry_window_ms == 0 || now_ms.saturating_sub(self.retry_window_ms) > window_ms {
-            self.retry_window_ms = now_ms;
-            self.retry_count = 0;
-        }
-        self.retry_count = self.retry_count.saturating_add(1);
-        if policy.max > 0 && self.retry_count > policy.max as u16 {
-            RetryOutcome::LimitReached
+        let (since_ms, n) = match self {
+            RetryWindow::Counting { since_ms, n }
+                if now_ms.saturating_sub(since_ms) <= window_ms =>
+            {
+                (since_ms, n.saturating_add(1))
+            }
+            _ => (now_ms, 1),
+        };
+        if policy.max > 0 && n > policy.max as u16 {
+            RetryWindow::Tripped { n }
         } else {
-            RetryOutcome::Counted
+            RetryWindow::Counting { since_ms, n }
+        }
+    }
+
+    /// The slot was switched on.
+    pub const fn switched_on(self) -> Self {
+        match self {
+            RetryWindow::Tripped { .. } => RetryWindow::Clean,
+            other => other,
+        }
+    }
+
+    /// The drops counted, which SLOT 0x21 reports.
+    pub const fn count(self) -> u16 {
+        match self {
+            RetryWindow::Clean => 0,
+            RetryWindow::Counting { n, .. } | RetryWindow::Tripped { n } => n,
         }
     }
 }
@@ -436,19 +461,37 @@ mod tests {
         assert_eq!((slot.reported_min(), slot.watts_max), (0, 0));
     }
 
-    #[test]
-    fn the_retry_window_restarts() {
-        let mut slot = SlotModel::default();
-        let policy = Retry {
-            max: 2,
+    const fn policy(max: u8) -> Retry {
+        Retry {
+            max,
             window_s: 10,
             action: 0,
-        };
-        assert_eq!(slot.count_retry(1_000, &policy), RetryOutcome::Counted);
-        assert_eq!(slot.count_retry(2_000, &policy), RetryOutcome::Counted);
-        assert_eq!(slot.count_retry(3_000, &policy), RetryOutcome::LimitReached);
+        }
+    }
+
+    #[test]
+    fn the_retry_window_restarts() {
+        let two = policy(2);
+        let w = RetryWindow::Clean.drop_seen(1_000, &two);
+        assert_eq!(w, RetryWindow::Counting { since_ms: 1_000, n: 1 });
+        let w = w.drop_seen(2_000, &two);
+        assert_eq!(w.drop_seen(3_000, &two), RetryWindow::Tripped { n: 3 });
         // Past the window the count starts again.
-        assert_eq!(slot.count_retry(30_000, &policy), RetryOutcome::Counted);
-        assert_eq!(slot.retry_count, 1);
+        assert_eq!(w.drop_seen(30_000, &two).count(), 1);
+    }
+
+    #[test]
+    fn a_window_that_started_at_zero_is_a_window() {
+        let w = RetryWindow::Clean.drop_seen(0, &policy(1));
+        assert_eq!(w.drop_seen(5, &policy(1)), RetryWindow::Tripped { n: 2 });
+    }
+
+    #[test]
+    fn only_a_trip_is_forgotten_by_switching_on() {
+        let w = RetryWindow::Counting { since_ms: 0, n: 2 };
+        assert_eq!(w.switched_on(), w);
+        assert_eq!(RetryWindow::Tripped { n: 3 }.switched_on(), RetryWindow::Clean);
+        // No maximum, no trip.
+        assert_eq!(w.drop_seen(5, &policy(0)).count(), 3);
     }
 }

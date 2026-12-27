@@ -380,6 +380,8 @@ impl Plane {
             self.switch_on_blank[slot as usize] = blank;
             return false;
         }
+        let model = &mut self.slots[slot as usize];
+        model.retry = model.retry.switched_on();
         self.save_intended(dev);
         true
     }

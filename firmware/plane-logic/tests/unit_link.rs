@@ -53,7 +53,7 @@ fn a_repair_on_one_slot_counts_nothing_against_its_neighbour() {
         sim.advance(1_300);
         assert!(off_driven(&mut sim, 0), "round {round}: repaired");
         assert_eq!(
-            sim.plane.slot(1).unwrap().retry_count,
+            sim.plane.slot(1).unwrap().retry.count(),
             0,
             "round {round}: the healthy slot lost nothing"
         );
@@ -122,7 +122,7 @@ fn a_part_that_keeps_relapsing_is_retried_without_filling_the_ring() {
             .status
             .contains(UnitStatus::EXPANDER_OK)
     );
-    assert_eq!(sim.plane.slot(1).unwrap().retry_count, 0);
+    assert_eq!(sim.plane.slot(1).unwrap().retry.count(), 0);
 }
 
 #[test]

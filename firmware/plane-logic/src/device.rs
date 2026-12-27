@@ -140,6 +140,9 @@ pub trait UpdateStore {
     /// Mark the swap: the next boot runs the DFU image unconfirmed.
     fn mark_swap(&mut self) -> DevResult<()>;
 
+    /// Take a marked swap back: the next boot runs the current image.
+    fn unmark_swap(&mut self) -> DevResult<()>;
+
     /// Mark the running image booted: its probation ends.
     fn mark_booted(&mut self) -> DevResult<()>;
 
