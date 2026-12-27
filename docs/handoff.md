@@ -68,7 +68,12 @@ pad. Core with its 10 nF, U2 on, 48 V:
 |---|---|---|
 | 17:40:44 to 18:14 | unit 2 had its own cap across R30, XT60s out | 0 resets |
 | 18:15:17 to 18:50 | **no unit with its own cap**, XT60s out, about 1 min of touching at 18:49 | 0 resets |
-| from 18:52:16 | same, XT60s in, modules off, controller USB out | 0 resets at 19:03 |
+| 18:52:16 to 19:08 | same, XT60s in, modules off, controller USB out, touched at 19:04 | 0 resets |
+| 19:08 to 20:17, still running | **same, all 8 modules on** (switched on one by one, no load), touched by the user in that hour | **0 resets** |
+
+**So cap on the core + plug passes the touch test, on one core.** Open: the
+user has not confirmed that the ST-LINK's wires were off the core for the
+runs from 18:52, and the exact spots touched in the last run are not noted.
 
 **The touching at 18:49 does not count as a pass**: the ST-LINK on the core
 and the controller's USB were both in the PC, which ties GND to LINK_GND
@@ -97,10 +102,8 @@ the left): it may be an assembly fault to raise with JLC.
 
 ### Next, in this order
 
-1. Touch test with **nothing on the PC** (no ST-LINK, no controller USB):
-   ten touches each on the core's two coils and the chain cables. First with
-   the modules off, then with all 8 nodes on. Zero = pass. Not on the units
-   while the XT60s are in.
+1. Done 2026-12-27, see the table: touch test with the modules off and on.
+   Repeat it only if the ST-LINK turns out to have been on the core.
 2. Same with the plug out, once, to know what the plug does.
 3. If 1 fails: 10 ohm (4.7-22) in series with C13 on the core's back.
 4. Cap on the first core (UID 00420047-..., 0x37), same test: two cores, not
