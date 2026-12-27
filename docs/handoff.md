@@ -23,6 +23,13 @@ production prints are with the contact.**
 
 Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
 
+**Firmware audit for implicit state machines (2026-12-27)?** Read
+firmware/docs/state-machine-audit.md: findings only, nothing of it is built.
+P1 there matters for the unit resets below: a reset can count a retry against
+the healthy neighbour slot. Branch fw-slots-and-node-menu has the new node
+menu and the Firmware tab with both slots; tried in the simulator, **not
+flashed on a controller yet**.
+
 ## 2026-12-27: units reset by the core's Fly-Buck - START HERE
 
 **Problem.** The units' TCA6424A expanders (U5) reset or go silent on the
@@ -35,8 +42,8 @@ panel press is let go early.
 for 42 min, 930 of 930 SWD reads good. With U2 on, no cap: units flap or
 stay away, SWD reads fail. Not the units, not 3V3 level (3.31 V, no dips).
 
-**Fix under test.** 10 nF (1206, on short wires) from GND to LINK_GND on
-the core: lower end of C31 to lower end of C29. Noise on 3V3 at the last
+**Fix.** 10 nF (100 V film capacitor with wire leads, marked 10nK100, cut
+short) from GND to LINK_GND on the core: lower end of C31 to lower end of C29. Noise on 3V3 at the last
 socket, 20 MHz filter, 10x probe:
 
 | | Peak to peak | Units |
@@ -62,7 +69,7 @@ to survive touching.
 
 A plug in the open chain socket of the last unit: 10 nF pin 1 to pin 7
 (EXP_RSTN) and 10 nF pin 13 to pin 7 (3V3), all in the row with the square
-pad. Core with its 10 nF, U2 on, 48 V:
+pad, the same film capacitors. Core with its 10 nF, U2 on, 48 V:
 
 | Run | Setup | Result |
 |---|---|---|
@@ -115,8 +122,10 @@ the left): it may be an assembly fault to raise with JLC.
    nothing designed.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
-(C31 lower end to C29 lower end) and one plug. Three 1206, 50 V or more, per
-block, 18 per pod of 6 blocks. The user is buying 30 more.
+(C31 lower end to C29 lower end) and one plug. Three per block, 18 per
+pod of 6 blocks, of the same 10nK100 film capacitors as in the test (core and
+plug; only the one unit with its own cap had a 1206). The user is buying 30.
+Not known: how they take the immersion fluid.
 
 ### How many boards, and the next unit revision
 
