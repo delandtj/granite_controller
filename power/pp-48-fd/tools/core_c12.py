@@ -170,8 +170,8 @@ for ref in ('C36', 'C37', 'C38', 'C12', 'C11'):
             p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
 for ref, x, y in (('J4', 56.9, 102.4), ('J7', 74.3, 146.3), ('C2', 80.4, 137.4), ('JP2', 87.7, 120.9), ('U2', 86.8, 122.2)):
     b.FindFootprintByReference(ref).Reference().SetPosition(V(x, y))
-for txt, x, y, layer in (('RST', 76.5, 147.3, F), ('CLK', 79.04, 147.3, F), ('DIO', 81.58, 147.3, F), ('GND', 84.12, 147.3, F),
-                         ('3V3', 86.4, 147.3, F), ('+12V', 62.5, 104.6, F), ('-', 59.7, 104.6, F), ('U2 OFF', 87.7, 124.2, B)):
+for txt, x, y, layer in (('RST', 76.5, 147.3, F), ('CLK', 79.04, 147.3, F), ('DIO', 81.58, 147.3, F), ('GND', 84.05, 147.3, F),
+                         ('3V3', 86.6, 147.3, F), ('+12V', 62.5, 104.6, F), ('-', 59.7, 104.6, F), ('U2 OFF', 87.7, 124.2, B)):
     t = pcbnew.PCB_TEXT(b)
     t.SetText(txt); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS if layer == F else pcbnew.B_SilkS)
     t.SetTextSize(V(0.8, 0.8)); t.SetTextThickness(pcbnew.FromMM(0.15)); t.SetMirrored(layer == B)
