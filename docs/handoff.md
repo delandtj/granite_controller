@@ -71,9 +71,9 @@ pad. Core with its 10 nF, U2 on, 48 V:
 | 18:52:16 to 19:08 | same, XT60s in, modules off, controller USB out, touched at 19:04 | 0 resets |
 | 19:08 to 20:17, still running | **same, all 8 modules on** (switched on one by one, no load), touched by the user in that hour | **0 resets** |
 
-**So cap on the core + plug passes the touch test, on one core.** Open: the
-user has not confirmed that the ST-LINK's wires were off the core for the
-runs from 18:52, and the exact spots touched in the last run are not noted.
+**So cap on the core + plug passes the touch test, on one core.** The user
+confirmed that the ST-LINK was off the core for the last run. The exact spots
+touched in it are not noted.
 
 **The touching at 18:49 does not count as a pass**: the ST-LINK on the core
 and the controller's USB were both in the PC, which ties GND to LINK_GND
@@ -88,7 +88,6 @@ not been run either, so the plug is the likely, not the proven, difference.
 - Four units without own caps, plug and both JP301 jumpers on the last one,
   **XT60s in (48.2 V on all four)**, 8 modules present, all off. A cold start
   can bring every slot up ON.
-- Not confirmed: that the ST-LINK's wires are off the core.
 
 ### Two units with a bad U5
 
@@ -103,19 +102,21 @@ the left): it may be an assembly fault to raise with JLC.
 ### Next, in this order
 
 1. Done 2026-12-27, see the table: touch test with the modules off and on.
-   Repeat it only if the ST-LINK turns out to have been on the core.
 2. Same with the plug out, once, to know what the plug does.
 3. If 1 fails: 10 ohm (4.7-22) in series with C13 on the core's back.
 4. Cap on the first core (UID 00420047-..., 0x37), same test: two cores, not
    one lucky one.
 5. All units tested four at a time on the stick's 3.3 V before they go into a
-   pod. Pull the 3.3 V wire before each swap. The script is not written.
+   pod: `tools/bench/testunits.py`, about 20 s per round after the 3.3 V
+   comes on, numbers the boards, writes tools/bench/unit-results.csv. Pull
+   the 3.3 V wire before each swap. Tried on simulated boards only so far:
+   put a known bad board in the first round. It does not test the 48 V side.
 6. Firmware: repair a reset expander faster than once a second. An idea,
    nothing designed.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
 (C31 lower end to C29 lower end) and one plug. Three 1206, 50 V or more, per
-block, 18 per pod of 6 blocks.
+block, 18 per pod of 6 blocks. The user is buying 30 more.
 
 ### How many boards, and the next unit revision
 
