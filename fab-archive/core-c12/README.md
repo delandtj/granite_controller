@@ -20,9 +20,11 @@ Board settings: as the batch 2 core order (4 layers, parts on both sides).
 
 ## Before paying
 
-- [ ] Layout looked over by the user.
-- [ ] Bench: plug + cap run with all 8 modules on, with the touch test.
-- [ ] Bench: 10 ohm in series with C13 on an old core (R27 is new here).
+- [x] Layout looked over and approved by the user, 2026-12-27.
+- [x] Bench: plug + cap run with all 8 modules on, with the touch test: over
+      an hour, 0 resets (batch 2 core, 2026-12-27).
+- [ ] Optional, not worth holding the order for: 10 ohm in series with C13 on
+      an old core (R27 is new here; bridge it if it causes trouble).
 - [ ] JLC preview: D2 (moved and turned: cathode bar towards the bottom
       edge), pin 1 of U1, U2, U3, U5 and U6, C1's polarity.
 

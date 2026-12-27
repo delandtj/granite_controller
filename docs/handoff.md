@@ -161,14 +161,14 @@ checks before paying: fab-archive/core-c12/README.md.
 - Layout: SW2 had a 25 mm ring on B around U2 to reach R13, gone now; C12
   at U2's supply pins. How much this helps is not measured.
 - ERC 0, DRC the known 6, parity 0, isolation 0, 64 BOM lines in stock for
-  12 on 2026-12-27. The user has not reviewed the layout. The fab
-  set is in fab-archive/core-c12/.
+  12 on 2026-12-27. The user approved the layout on 2026-12-27.
+  The fab set is in fab-archive/core-c12/.
 - Copper: power/pp-48-fd/tools/core_c12.py on the batch 2 board after
   fdsync.py. gensch.py core also rewrites firmware/plane-core-fd-pins.toml
   with an old ADR0 comment: revert that file.
 - **J7 (SWD on 2.54 mm) fits, but barely** (user, 2026-12-27, looking at the
   layout). Leave it as it is for this order. Give it more room in the next
-  core revision, and try a header in it before fitting one for good.
+  core revision (and tidy the 3V3 hump at C18 / C20 on the back), and try a header in it before fitting one for good.
 - The worktree ../granite-core-rev-c12 (branch core-rev-c12) can go once the
   user has closed it in KiCad.
 
