@@ -221,10 +221,14 @@ impl SimCore {
         if now_ms.is_multiple_of(1_000) {
             let fired = self.rules.tick(now_ms, &self.observed);
             for f in fired {
-                self.events.push(event_from_rule(&f, now_ms).kind);
+                if !f.retry {
+                    self.events.push(event_from_rule(&f, now_ms).kind);
+                }
                 if let Some(cmd) = f.command() {
                     let reply = self.dispatch(&cmd);
-                    if !reply.ok {
+                    self.rules.acted(f.rule_id, reply.ok, now_ms);
+                    // Said once, however often it is asked again.
+                    if !reply.ok && !f.retry {
                         // The typed end is the submit's own: the text
                         // is the refusal's sentence, so the event says
                         // `refused` with its code rather than a

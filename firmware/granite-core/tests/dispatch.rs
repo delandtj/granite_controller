@@ -497,6 +497,7 @@ fn the_safety_force_off_keeps_its_cut_stage() {
         target: Target::Node(1),
         value: Some(1),
         rearm: Rearm::Auto,
+        retry: false,
     };
     let command = fired.command().expect("an acting rule has a command");
     assert!(command.args.force, "the safety action carries force");

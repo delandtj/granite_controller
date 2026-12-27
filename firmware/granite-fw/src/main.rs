@@ -989,16 +989,19 @@ fn dispatcher<L: PlaneLink>(
                 .map(|o| o.clone())
                 .unwrap_or_else(|_| Observed::new());
             for fired in rules.tick(now, &snapshot) {
-                log::warn!(
-                    "rule {} ({}) fired on {} with value {}",
-                    fired.rule_id,
-                    fired.name,
-                    fired.target,
-                    fired
-                        .value
-                        .map_or_else(|| String::from("missing"), |v| v.to_string())
-                );
-                platform.publish(event_from_rule(&fired, now));
+                // A retry is the same firing: it was reported already.
+                if !fired.retry {
+                    log::warn!(
+                        "rule {} ({}) fired on {} with value {}",
+                        fired.rule_id,
+                        fired.name,
+                        fired.target,
+                        fired
+                            .value
+                            .map_or_else(|| String::from("missing"), |v| v.to_string())
+                    );
+                    platform.publish(event_from_rule(&fired, now));
+                }
                 // A force_off from a rule carries `force` (Fired::command).
                 if let Some(cmd) = fired.command() {
                     let device_id = platform.identity.device_id.clone();
@@ -1016,11 +1019,20 @@ fn dispatcher<L: PlaneLink>(
                         verify_sig: None,
                     };
                     let out = dispatch(&cmd, &mut ctx);
-                    if !out.reply.ok {
+                    rules.acted(fired.rule_id, out.reply.ok, now);
+                    if out.reply.ok && fired.retry {
+                        log::warn!("rule {}: {} accepted after all", fired.rule_id, cmd.action);
+                    }
+                    if !out.reply.ok && !fired.retry {
                         log::warn!(
-                            "rule {} could not act: {}",
+                            "rule {} could not act: {}{}",
                             fired.rule_id,
-                            out.reply.error.clone().unwrap_or_default()
+                            out.reply.error.clone().unwrap_or_default(),
+                            if fired.action.takes_power() {
+                                "; trying again every 5 s while its condition holds"
+                            } else {
+                                ""
+                            }
                         );
                         events.push(Event::new(
                             now,

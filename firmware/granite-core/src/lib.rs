@@ -24,6 +24,8 @@
 //! - [`observed`]: the single sensor snapshot every reader works from.
 //! - [`jobs`]: the plane jobs a command produced, so the ack that
 //!   follows the plane's result can find the command id again.
+//! - [`rule_stage`]: where one of those rules is: armed, holding, fired,
+//!   or asking again.
 //! - [`rules`]: up to 16 standalone rules evaluated against the snapshot.
 //! - [`config`]: one `Config`, serialised per section, secrets separate.
 //! - [`crash`]: the crash record of ADR 0007: why the last unplanned
@@ -69,6 +71,7 @@ pub mod msg;
 pub mod node;
 pub mod observed;
 pub mod plane;
+pub mod rule_stage;
 pub mod rules;
 pub mod switch;
 

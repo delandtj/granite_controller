@@ -579,6 +579,7 @@ fn fired_rules_become_published_events() {
         target: Target::All,
         value: Some(1),
         rearm: Rearm::Manual,
+        retry: false,
     };
     let ev = event_from_rule(&fired, 2_000);
     assert_eq!(

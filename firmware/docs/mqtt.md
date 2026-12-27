@@ -722,7 +722,7 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 | `enabled` | `false` | |
 | `name` | `""` | Label, copied into `rule_fired`. |
 | `source` + its index | `probe_max` | What to read (table below). |
-| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one; `hold_s` and `hysteresis` do not apply). |
+| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one there was; `hold_s` and `hysteresis` do not apply). |
 | `threshold` | `0` | In the source's unit. |
 | `hysteresis` | `0` | How far back past the threshold the value must come before an `auto` rule re-arms. |
 | `hold_s` | `0` | The condition must hold this long. |
@@ -734,7 +734,9 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 A rule's `force_off` carries `force`, which (section 5) changes
 nothing today: an absent node is still refused. A rule's command id is
 `rule-<id>`; when it cannot act, an `action_failed` event with that id
-says why.
+says why. For `off`, `force_off`, `power_off` and `force_power_off` the
+controller then asks again every 5 s for as long as the condition holds,
+without further events; any other verb is asked for once.
 
 Sources (thresholds in the unit shown):
 

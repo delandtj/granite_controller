@@ -451,6 +451,7 @@ fn a_firing_rule_builds_the_command_it_asks_for() {
         target: granite_core::Target::Node(9),
         value: Some(1),
         rearm: granite_core::rules::Rearm::Manual,
+        retry: false,
     };
     let cmd = fired.command().expect("an acting rule");
     assert_eq!(cmd.id, "rule-4");
@@ -474,4 +475,85 @@ fn a_firing_rule_builds_the_command_it_asks_for() {
         ..fired
     };
     assert!(event_only.command().is_none());
+}
+
+/// A probe that misses one reading must not hide that the value moved
+/// (audit C4).
+#[test]
+fn changed_survives_a_missing_value() {
+    let mut e = RuleEngine::with_rules(vec![Rule {
+        op: Op::Changed,
+        ..over_temp_rule()
+    }]);
+    assert!(e.tick(1_000, &probe_obs(Some(2_000), 1_000)).is_empty());
+    assert!(e.tick(2_000, &probe_obs(None, 2_000)).is_empty());
+    assert_eq!(e.tick(3_000, &probe_obs(Some(2_500), 3_000)).len(), 1);
+    assert!(e.tick(4_000, &probe_obs(None, 4_000)).is_empty());
+    assert!(
+        e.tick(5_000, &probe_obs(Some(2_500), 5_000)).is_empty(),
+        "back with the same value"
+    );
+}
+
+fn leak_rule(kind: CommandKind) -> Rule {
+    Rule {
+        id: 2,
+        enabled: true,
+        source: Source::DryIn { n: 1 },
+        op: Op::Eq,
+        threshold: 1,
+        action: RuleAction::Act { kind },
+        ..Rule::default()
+    }
+}
+
+fn leak(closed: bool) -> Observed {
+    let mut o = Observed::new();
+    o.dry_in = Stamped::new(Some(u8::from(closed)), 1);
+    o
+}
+
+/// Audit C4: a refused safety verb was logged and forgotten.
+#[test]
+fn a_refused_off_verb_is_asked_for_again_while_the_condition_holds() {
+    for kind in [
+        CommandKind::Off,
+        CommandKind::ForceOff,
+        CommandKind::PowerOff,
+        CommandKind::ForcePowerOff,
+    ] {
+        let mut e = RuleEngine::with_rules(vec![leak_rule(kind)]);
+        let fired = e.tick(1_000, &leak(true));
+        assert!(!fired[0].retry);
+        e.acted(2, false, 1_000);
+        assert_eq!(e.is_armed(2), Some(false));
+        assert!(e.tick(5_000, &leak(true)).is_empty());
+        let again = e.tick(6_000, &leak(true));
+        assert!(again[0].retry, "{kind:?} after 5 s");
+        e.acted(2, false, 6_000);
+        assert_eq!(e.tick(11_000, &leak(true)).len(), 1);
+        e.acted(2, true, 11_000);
+        assert!(e.tick(60_000, &leak(true)).is_empty(), "accepted: done");
+        assert_eq!(e.is_armed(2), Some(false));
+    }
+}
+
+#[test]
+fn a_retry_ends_with_the_condition() {
+    let mut e = RuleEngine::with_rules(vec![leak_rule(CommandKind::ForceOff)]);
+    e.tick(1_000, &leak(true));
+    e.acted(2, false, 1_000);
+    assert!(e.tick(7_000, &leak(false)).is_empty());
+    assert_eq!(e.is_armed(2), Some(true));
+    assert!(!e.tick(8_000, &leak(true))[0].retry, "a new firing");
+}
+
+#[test]
+fn every_other_verb_fires_once() {
+    for kind in [CommandKind::On, CommandKind::Reset, CommandKind::ForceButtonOff] {
+        let mut e = RuleEngine::with_rules(vec![leak_rule(kind)]);
+        assert_eq!(e.tick(1_000, &leak(true)).len(), 1);
+        e.acted(2, false, 1_000);
+        assert!(e.tick(60_000, &leak(true)).is_empty(), "{kind:?}");
+    }
 }
