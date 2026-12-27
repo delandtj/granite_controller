@@ -117,8 +117,11 @@ the left): it may be an assembly fault to raise with JLC.
 1. Done 2026-12-27, see the table: touch test with the modules off and on.
 2. Same with the plug out, once, to know what the plug does.
 3. If 1 fails: 10 ohm (4.7-22) in series with C13 on the core's back.
-4. Cap on the first core (UID 00420047-..., 0x37), same test: two cores, not
-   one lucky one.
+4. Done 2026-12-27 about 21:44: first core (UID 00420047-..., now 0x30) with
+   its 10 nF and the plug, new plane-fd, 48 V, ST-LINK wires and controller USB
+   off, nodes 2 4 6 8 on and 1 3 5 7 off, no load. The user touched everything
+   within about a minute: 0 resets, no unit lost, no slot changed. So two
+   cores pass. Short run; the exact spots are not noted.
 5. All units tested four at a time on the stick's 3.3 V before they go into a
    pod: `tools/bench/testunits.py`, about 20 s per round after the 3.3 V
    comes on, numbers the boards, writes tools/bench/unit-results.csv. Pull
@@ -126,6 +129,10 @@ the left): it may be an assembly fault to raise with JLC.
    put a known bad board in the first round. It does not test the 48 V side.
 6. Firmware: repair a reset expander faster than once a second. An idea,
    nothing designed.
+7. Controller memory, not looked into: with MQTT over TLS on and a script
+   opening a new https connection per request, free heap fell to 3844 bytes
+   (ba7087d, 2026-12-27); about 100 KB free at rest. Older firmware was not
+   measured the same way.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
 (C31 lower end to C29 lower end) and one plug. Three per block, 18 per
