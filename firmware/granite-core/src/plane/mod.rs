@@ -51,6 +51,7 @@ pub mod command;
 pub mod config;
 pub mod event;
 pub mod intent;
+pub mod job;
 pub mod link;
 pub mod log;
 pub mod model;
@@ -70,7 +71,7 @@ pub use event::ClientEvent;
 pub use intent::IntendedOff;
 pub use link::{PlaneErrors, PlaneLinkError, Transactions};
 pub use log::{PlaneLogLine, PlaneLogState};
-pub use model::{HostState, Node, NodeTelemetry, Plane, PowerState, Unit};
+pub use model::{HostState, Node, NodeTelemetry, Plane, PowerState, SlotReading, Unit};
 pub use update::{BufferedImage, ImageSource, UpdateFailure, UpdateRefused, UpdateStage};
 
 use crate::NodeId;

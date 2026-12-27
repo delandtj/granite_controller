@@ -1,7 +1,8 @@
 # ADR 0008: Plane jobs and commands as explicit state machines
 
-Status: proposed, 2026-12-02. Not scheduled; replaces the stopgaps of
-the same date (below) when it is built.
+Status: built, 2026-12-27 (proposed 2026-12-02). It replaced the
+stopgaps of 2026-12-02 (below). Where the code differs from the text is
+in "As built".
 
 ## Context
 
@@ -167,6 +168,49 @@ The HTTP, MQTT and Modbus payloads stay as they are after the
   re-apply).
 - The `granite-sim` scenarios (`two-planes`, `hot-and-hung`,
   `crashed`) run to the end with the same acks and events as before.
+
+## As built
+
+The job is `granite-core/src/plane/job.rs` (`JobState`, `step`), the
+command table is `JobLog` in `granite-core/src/jobs.rs`. Differences
+from the components above:
+
+- `step` returns at most one action, not a list: no transition needs
+  two, and nothing is allocated.
+- What is checked before anything is sent is not an event. `begin`
+  takes an `Admission` (`Go`, `Absent`, `AlreadyOff`, `Conflict`) and
+  gives the first state; `NodeAbsent` is gone.
+- More events: `WriteSent` (`rail_cut` is set when the link took the
+  cut, not when it was decided), `WriteLost` (the plane rebooted, or
+  never answered for the write: `link_lost`, and it is not sent again)
+  and `Slot` (the SLOT block next to SUMMARY).
+- `CheckingLatch` also follows a rail-on verb that failed. It waits up
+  to 3 s for a newer reading and gives the reason: the latch, or
+  `no_host_light` (ADR 0009).
+- An off verb is turned down with `conflict` here when another job
+  holds back a stage that brings the rail up: the hold of a cycle, or
+  the slots behind a stagger. The plane does not know of such a stage
+  and would take the off, and the stage would undo it. In every other
+  case the plane answers. A later write for a slot waits until the
+  plane has the earlier one, so a resend cannot swap them.
+- A stagger that a controller started before it restarted is seen only
+  as "the plane is busy and no slot is". An off then goes to the plane
+  instead of being answered "already"; whether the plane turns it down
+  is the plane's to fix.
+- `origin` is on the command, not in `JobSpec`: a job does not act on
+  it.
+- The ids of the boot policy and of the rules stay `boot-<node>` and
+  `rule-<id>`. A re-apply is `reapply-<boot id>-<n>`.
+- `JobLog::finish` builds a reply for every command, whoever asked. The
+  transports take their acks from the event, by the ids they wait for,
+  so none goes out for the controller's own.
+- `last_job` of a node is kept when its command is dropped from the
+  table; otherwise it would vanish after sixteen commands on other
+  nodes.
+- 64 commands can run at once. The next one is refused as `busy`, and
+  that goes for a rule's `force_off` too.
+- A job that no command holds (only when the table was full at a
+  re-apply) ends under `job-<n>`, as before.
 
 ## Out of scope
 

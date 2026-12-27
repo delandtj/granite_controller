@@ -38,13 +38,15 @@ use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use granite_core::boot::BootPolicyWatch;
 use granite_core::config::Section;
-use granite_core::dispatch::{DispatchCtx, SideEffect, SwitchRequest, SwitchVerb, dispatch};
+use granite_core::dispatch::{
+    DispatchCtx, SideEffect, SwitchRequest, SwitchVerb, dispatch, dispatch_as,
+};
 use granite_core::hal::{
     BoardTemp, BusVoltage, DryInputs, LedPattern, PlaneLink, Probes, StatusLed,
 };
 use granite_core::jobs::JobLog;
 use granite_core::modbus_map::{PLANE_FAULT_MASK, fault_bits, plane_faults};
-use granite_core::msg::{Command, Event, EventKind, event_from_client, event_from_rule};
+use granite_core::msg::{Command, Event, EventKind, Origin, event_from_client, event_from_rule};
 use granite_core::node::BootPolicy;
 use granite_core::observed::{Observed, ProbeObs, Stamped};
 use granite_core::plane::{ClientEvent, PlaneClient};
@@ -637,7 +639,7 @@ fn dispatcher<L: PlaneLink>(
     // `link` is the hardware layer's plane link when it came up, and
     // platform::NoPlaneLink (which NAKs every address) when it did not.
     let mut plane = PlaneClient::new(platform::random_u32());
-    let mut jobs = JobLog::new();
+    let mut jobs = JobLog::with_boot(&platform.boot_id);
     let mut rules = RuleEngine::new();
     // The rules and the plane client live here: a hang must not go
     // unnoticed. Every wait in this loop is bounded (DISPATCH_TICK,
@@ -818,6 +820,7 @@ fn dispatcher<L: PlaneLink>(
         // command's own id, plus the event the waiting transports watch
         // for. A command that fanned out over `all` reports once, when
         // the last of its jobs is in.
+        jobs.adopt_reapplied(&plane.take_reapplied(), now);
         for finished in plane.drain_jobs() {
             let done = jobs.finish(&finished, now);
             if !finished.outcome.is_ok() {
@@ -950,7 +953,7 @@ fn dispatcher<L: PlaneLink>(
                     staged: &[],
                     verify_sig: None,
                 };
-                let out = dispatch(&cmd, &mut ctx);
+                let out = dispatch_as(&cmd, &mut ctx, Origin::BootPolicy);
                 match out.job() {
                     Some(job) => log::info!("boot policy {policy} on node {node}: job {job}"),
                     None => log::warn!(
@@ -996,7 +999,7 @@ fn dispatcher<L: PlaneLink>(
                         staged: &[],
                         verify_sig: None,
                     };
-                    let out = dispatch(&cmd, &mut ctx);
+                    let out = dispatch_as(&cmd, &mut ctx, Origin::Rule);
                     if !out.reply.ok {
                         log::warn!(
                             "rule {} could not act: {}",

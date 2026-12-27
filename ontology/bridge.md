@@ -91,7 +91,7 @@ outlet state. After a graceful power off the truthful reading is
 | `accepted` | (not a result) | Keep the command id and poll. |
 | `done` | done | For power off the host is dark. Flags `hard_cut` / `rail_cut` say power was pulled without a shutdown. |
 | `failed: conflict` | busy | Wait until the node is not `busy`, then submit once more if still wanted. |
-| `failed` with `cross_check` in the node's faults, after `on` | done, flagged | The rail is up and the machine may be booting; no power LED was seen. On, not off. |
+| `failed: no_host_light` after `on` (before 2026-12-27: `failed` with `cross_check` in the node's faults) | done, flagged | The rail is up and the machine may be booting; no power LED was seen. On, not off. |
 | `slot latched: <latch>` | failed, needs a person | Report. Do not retry. An operator clears it. |
 | `absent`, `link_lost`, `timed_out` | unknown | Read the node's `power` and `host` and take those. |
 | 404 on `GET /api/v1/jobs/<id>`, or `uptime_s` went down | unknown | The controller forgot or rebooted. Read the node and take that. |

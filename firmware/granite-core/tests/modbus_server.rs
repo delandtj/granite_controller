@@ -6,11 +6,12 @@
 //! already deployed.
 
 use granite_core::Target;
+use granite_core::dispatch::Refusal;
 use granite_core::modbus_map::{FwVersion, MAP_VERSION, ResultCode, cmd_word, fault_bits};
 use granite_core::modbus_server::{
     AllowList, Cidr, MBAP_HEADER, RegisterImage, handle_frame, mbap_payload_len,
 };
-use granite_core::msg::{Command, CommandKind, Reply};
+use granite_core::msg::{Code, Command, CommandKind, End, Reply};
 use granite_core::observed::{NodeObs, Observed, PlaneObs, ProbeObs, Stamped};
 use granite_core::plane::Plane;
 use granite_core::plane::model::{HostState, PowerState};
@@ -508,13 +509,17 @@ fn the_result_register_reflects_the_ack() {
     for (reply, code) in [
         (Reply::ok("x", "ok"), ResultCode::Ok),
         (Reply::accepted("x"), ResultCode::Accepted),
-        (Reply::err("x", "node 3 is not present"), ResultCode::Absent),
+        (
+            Reply::refused("x", &Refusal::not_present(3)),
+            ResultCode::Absent,
+        ),
         (
             Reply::err("x", "press needs a single node target"),
             ResultCode::Refused,
         ),
         (
-            Reply::err("x", "failed: sequence failed"),
+            Reply::err("x", "failed: failed")
+                .with_end(End::coded(granite_core::msg::Outcome::Failed, Code::Failed)),
             ResultCode::Failed,
         ),
     ] {

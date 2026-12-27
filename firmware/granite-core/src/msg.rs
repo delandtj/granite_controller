@@ -615,6 +615,10 @@ pub enum Code {
     /// `failed`: a rail-on verb ended with the slot latched; see
     /// [`Latch`].
     Latched,
+    /// `failed`: the rail came up and PWR was pressed, and the host's
+    /// power LED never lit ([`crate::plane::FinishedJob::no_host_light`]).
+    /// No board, no front-panel cable, or a host that does not start.
+    NoHostLight,
 }
 
 impl Code {
@@ -639,6 +643,7 @@ impl Code {
             Code::Ok => "ok",
             Code::Accepted => "accepted",
             Code::Latched => "latched",
+            Code::NoHostLight => "no_host_light",
         }
     }
 }
@@ -723,6 +728,29 @@ impl From<Latch> for SlotLatch {
             Latch::PowerLimit => SlotLatch::PowerLimitTripped,
             Latch::UnitLatchedOff => SlotLatch::UnitLatchedOff,
         }
+    }
+}
+
+/// Who asked for a command (ADR 0008 component 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// A client: MQTT, the API or Modbus.
+    #[default]
+    Client,
+    /// The controller, putting an OFF back on a node that is meant to be
+    /// off after its plane lost its state.
+    Reapply,
+    /// The node's boot policy.
+    BootPolicy,
+    /// A rule.
+    Rule,
+}
+
+impl Origin {
+    /// True for a client, which is what a payload leaves out.
+    pub const fn is_client(&self) -> bool {
+        matches!(self, Origin::Client)
     }
 }
 

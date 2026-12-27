@@ -194,6 +194,9 @@ pub fn default_name(node: NodeId) -> String {
 pub struct LastJob {
     /// Command id that asked for it.
     pub id: String,
+    /// Who asked for it. Left out for a client.
+    #[serde(default, skip_serializing_if = "crate::msg::Origin::is_client")]
+    pub origin: crate::msg::Origin,
     /// The plane job id, so an ack can be matched to it.
     pub job: u32,
     /// The verb ("on", "force_off", "unit_reset", ...).

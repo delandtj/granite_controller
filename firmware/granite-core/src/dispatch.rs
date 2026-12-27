@@ -29,7 +29,7 @@ use serde_json::Value;
 use crate::config::{Config, Section, SwitchId};
 use crate::jobs::{JobLog, SubmittedJob};
 use crate::msg::{
-    Args, Code, Command, CommandKind, End, Outcome, PROTOCOL_VERSION, Reply, TargetKind,
+    Args, Code, Command, CommandKind, End, Origin, Outcome, PROTOCOL_VERSION, Reply, TargetKind,
 };
 use crate::observed::Observed;
 use crate::plane::model::{HostState, PowerState};
@@ -97,6 +97,11 @@ impl Refusal {
     /// A group target with no present node.
     pub fn none_present() -> Self {
         Refusal::new(Code::NonePresent, "no node is present")
+    }
+
+    /// The command table is full of running commands.
+    pub fn busy() -> Self {
+        Refusal::new(Code::Busy, "too many commands are running")
     }
 
     /// The target is not one this verb takes.
@@ -272,8 +277,13 @@ pub struct DispatchCtx<'a> {
     pub verify_sig: Option<&'a dyn Fn(&Command) -> bool>,
 }
 
-/// Route one command.
+/// Route one command of a client.
 pub fn dispatch(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
+    dispatch_as(cmd, ctx, Origin::Client)
+}
+
+/// Route one command, whoever asked for it.
+pub fn dispatch_as(cmd: &Command, ctx: &mut DispatchCtx<'_>, origin: Origin) -> Dispatched {
     let mut effects = Vec::new();
 
     if cmd.v != PROTOCOL_VERSION {
@@ -292,7 +302,7 @@ pub fn dispatch(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
     }
 
     if cmd.action.is_plane_verb() {
-        return submit(cmd, ctx);
+        return submit(cmd, ctx, origin);
     }
 
     let reply = match cmd.action {
@@ -589,7 +599,7 @@ fn done(reply: Reply, effects: Vec<SideEffect>) -> Dispatched {
 }
 
 /// Check the target, submit the plane jobs, answer `accepted`.
-fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
+fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>, origin: Origin) -> Dispatched {
     if let Some(reply) = clear_absent_intent(cmd, ctx) {
         return done(reply, Vec::new());
     }
@@ -604,6 +614,11 @@ fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
         // knows per node (`FinishedJob::already_off`).
         return done(Reply::of_end(&cmd.id, End::of(Outcome::Done)), Vec::new());
     }
+    // Before anything is written: a command the log has no room for
+    // would run and never be answered.
+    if ctx.jobs.is_full() {
+        return done(Reply::refused(&cmd.id, &Refusal::busy()), Vec::new());
+    }
     let mut submitted: Vec<SubmittedJob> = Vec::new();
     for job in plane_jobs {
         let nodes = job.nodes();
@@ -611,7 +626,7 @@ fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>) -> Dispatched {
         submitted.push(SubmittedJob::new(id, nodes));
     }
     ctx.jobs
-        .note(&cmd.id, cmd.action, cmd.target, &submitted, ctx.now_ms);
+        .note_as(origin, &cmd.id, cmd.action, cmd.target, &submitted, ctx.now_ms);
     let jobs: Vec<JobId> = submitted.iter().map(|s| s.job).collect();
     let first = jobs.first().copied().unwrap_or_default();
     Dispatched {

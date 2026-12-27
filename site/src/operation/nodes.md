@@ -112,10 +112,10 @@ the ID before a switch-on.
 
 `on` on a slot with nothing cabled behind it, or on a node that
 powers itself on from the BIOS, waits for an LED that never lights,
-presses PWR, waits again and ends `failed` after about 30 s with a
-sticky `cross_check`. The rail is up all the same. For such a slot use
-`power_on`, or set the node's `front_panel` to false so that `on` is
-the rail.
+presses PWR, waits again and ends `failed: no_host_light` after about
+30 s with a sticky `cross_check`. The rail is up all the same. For such
+a slot use `power_on`, or set the node's `front_panel` to false so that
+`on` is the rail.
 
 `off` and `power_off` are different on purpose. `off` means "shut the
 host down" and leaves the standby rail up when the host obeyed; only
@@ -240,8 +240,15 @@ The `<code>` is the plane's result code: `busy`, `bad_argument`,
 `conflict` (a sequence is already running on that slot, for example an
 `off` still waiting for the host), `not_present`, `refused` or `failed`.
 A verb sent to a node with a sequence running is not queued behind it;
-it fails with `failed: conflict`. Wait for `busy` to clear, or for the
-running job's outcome.
+it fails with `failed: conflict`. That goes for an `off` during a
+`cycle` or an `on_all` too, while the rail is down: the sequence is
+about to bring it back. Wait for `busy` to clear, or for the running
+job's outcome.
+
+One code is the controller's own. `failed: no_host_light` ends an `on`
+or a `cycle` whose rail came up and whose PWR was pressed, and whose
+host never lit its power LED. No board in the slot, no front-panel
+cable, or a host that does not start.
 
 ### Refused at once
 
