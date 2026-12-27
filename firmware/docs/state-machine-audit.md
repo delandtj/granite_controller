@@ -5,8 +5,8 @@ if-chains. Three read-only passes over granite-core, granite-fw, granite-sim,
 plane-logic, plane-fd and web/app.js.
 
 **Built on 2026-12-27**: every item below, on branch sm-integration. The item
-texts describe the code *before* that. Host tests only: nothing ran on a
-board yet.
+texts describe the code *before* that. First bench run the
+same day, see below.
 
 | Item | Now lives in |
 |---|---|
@@ -23,7 +23,20 @@ board yet.
 | F4, F5 | granite-core `acks.rs`, `deadman.rs` |
 | F6 | granite-core `probation.rs`, `servers.rs`, `session.rs` |
 
-## To try on the bench
+## Bench, 2026-12-27
+
+Controller granite-b52b8f and core 00420047, 4 units, 8 modules, no load:
+
+- on, cycle and force_off on all 8 nodes: done. off during a cycle:
+  `failed: conflict` on all 8, and the cycle still ends on. force_off during
+  a cycle (nodes 1, 4, 6): stays off. Plain off (node 3): done.
+- No unit reset and no core restart in those minutes.
+- Update over the network: an image confirms itself after a login. Before
+  ba7087d it never did with MQTT off, and was rolled back after 10 minutes.
+- The controller dropped 3 of the test's https connections. Not explained;
+  likely its limit of 2 open sockets (not new) with a browser open as well.
+
+## Still to try on the bench
 
 - Unit reset with the first slot off and the second on: no `pgd_lost`, no
   retry on the second.
