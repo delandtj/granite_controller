@@ -480,7 +480,7 @@ broker**: it comes back on DHCP with the setup page in first-setup mode.
 |---|---|---|
 | `config_get` | `section` (optional) | `data` = that section as it runs now (a staged change included), or without `section` the whole exportable configuration (no secrets). |
 | `config_set` | `section` + `config`, or `config` alone | Section 7. Ack `saved` or `staged`, or `ok:false` with every validation problem joined by `; `. Nothing changes on a refusal. |
-| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is. |
+| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is; an error naming the section when the flash write failed: it is still staged then, and the window still runs. |
 | `config_revert` | - | Put every staged section back now. Ack `reverted`, `data` = the sections. With `net` among them the controller reboots into its stored network configuration. |
 
 Section names: `net`, `mqtt`, `switch`, `switch2`, `nodes`, `rules`,
@@ -581,7 +581,7 @@ Lists whose absence deletes:
 | Section | On `config_set` | Undo |
 |---|---|---|
 | `nodes`, `rules`, `sys` | saved to flash at once, ack `saved`, event `config` `set` | none: send the old section back |
-| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged`, event `config` `staged` | automatic unless confirmed |
+| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged` (an error when it could not be staged: it is not applied then), event `config` `staged` | automatic unless confirmed |
 
 The staged cycle:
 

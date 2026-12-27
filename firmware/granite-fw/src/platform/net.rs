@@ -250,12 +250,9 @@ pub fn time_synced() -> bool {
 
 /// Commands the network thread accepts.
 enum NetCmd {
-    /// Apply a net config live and start the commit-confirm timer.
-    Apply { cfg: Box<NetCfg>, confirm_s: u32 },
-    /// The client reached us through the new config.
-    Confirm,
-    /// Drop the staged config and go back to the stored one without a
-    /// reboot (used when a confirm window is cancelled explicitly).
+    /// Apply a net config live.
+    Apply { cfg: Box<NetCfg> },
+    /// The change was given up: restart into the stored configuration.
     Revert,
 }
 
@@ -279,24 +276,19 @@ impl Net {
         Arc::clone(&self.status)
     }
 
-    /// Apply a staged net config live and start `t_confirm`.
+    /// Apply a staged net config live.
     ///
-    /// The caller must already have written the new section to the staging
-    /// slot (`Store::stage_section`) and left the old one in `cfg`, so a
-    /// reboot reverts. On timeout this module reboots.
-    pub fn apply(&self, cfg: &NetCfg, confirm_s: u32) {
+    /// The caller must already have staged the new section
+    /// (`api_impl::stage`) and left the old one in `cfg`, so a reboot
+    /// reverts. The deadline is the one of the staged section.
+    pub fn apply(&self, cfg: &NetCfg) {
         let _ = self.tx.send(NetCmd::Apply {
             cfg: Box::new(cfg.clone()),
-            confirm_s,
         });
     }
 
-    /// Confirm the applied change. The caller promotes the staging slot.
-    pub fn confirm(&self) {
-        let _ = self.tx.send(NetCmd::Confirm);
-    }
-
-    /// Cancel a pending confirm window without rebooting.
+    /// The change was given up, or its window ran out: restart into the
+    /// stored configuration.
     pub fn revert(&self) {
         let _ = self.tx.send(NetCmd::Revert);
     }
@@ -347,10 +339,6 @@ pub fn hostname_of(cfg: &NetCfg, device_id: &str) -> String {
 // ---------------------------------------------------------------------------
 // The thread
 // ---------------------------------------------------------------------------
-
-struct Confirm {
-    deadline_ms: u64,
-}
 
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -418,7 +406,6 @@ fn run(
 
     let mut ip6_done = false;
     let mut mdns = None;
-    let mut confirm: Option<Confirm> = None;
     let mut deadman = DeadMan::new();
     let mut last_kick_ms: Option<u64> = None;
     #[cfg(feature = "wifi-dev")]
@@ -427,10 +414,7 @@ fn run(
     loop {
         // -- commands ----------------------------------------------------
         match rx.recv_timeout(TICK) {
-            Ok(NetCmd::Apply {
-                cfg: new_cfg,
-                confirm_s,
-            }) => {
+            Ok(NetCmd::Apply { cfg: new_cfg }) => {
                 cfg = *new_cfg;
                 let hostname = hostname_of(&cfg, &device_id);
                 if !netif_handle.is_null()
@@ -438,13 +422,9 @@ fn run(
                 {
                     log::error!("applying the staged net config failed: {e}");
                 }
-                let window = if confirm_s == 0 { 300 } else { confirm_s };
-                confirm = Some(Confirm {
-                    deadline_ms: super::now_ms() + u64::from(window) * 1000,
-                });
                 log::warn!(
-                    "net config applied, {window} s to confirm through the new address or this \
-                     board reboots into the previous one"
+                    "net config applied; confirm it through the new address or this board \
+                     restarts with the previous one"
                 );
                 // The hostname and the mDNS name may have changed.
                 mdns = None;
@@ -452,18 +432,9 @@ fn run(
                 // A fired dead-man belongs to the old address.
                 deadman = deadman::step(deadman, DeadManEvent::Config, super::now_ms()).0;
             }
-            Ok(NetCmd::Confirm) => {
-                if confirm.take().is_some() {
-                    log::warn!("net config confirmed");
-                } else {
-                    log::info!("net confirm with nothing pending, ignored");
-                }
-            }
             Ok(NetCmd::Revert) => {
-                if confirm.take().is_some() {
-                    log::warn!("net config confirm window cancelled; rebooting into the stored config");
-                    super::planned_reboot("net_revert");
-                }
+                log::warn!("net config given up; restarting with the stored one");
+                super::planned_reboot("net_revert");
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -592,26 +563,17 @@ fn run(
             } else {
                 ip6_linklocal(netif_handle)
             };
-            match confirm.as_ref() {
-                Some(c) => {
-                    s.confirm_pending = true;
-                    s.confirm_left_s =
-                        (c.deadline_ms.saturating_sub(super::now_ms()) / 1000) as u32;
-                }
-                None => {
-                    s.confirm_pending = false;
-                    s.confirm_left_s = 0;
-                }
-            }
+            let left_s = super::api_impl::net_confirm_left_s();
+            s.confirm_pending = left_s.is_some();
+            s.confirm_left_s = left_s.unwrap_or(0);
         }
 
         // -- commit-confirm deadline -------------------------------------
-        if let Some(c) = confirm.as_ref()
-            && super::now_ms() >= c.deadline_ms
-        {
-            log::error!(
-                "net config was not confirmed in time; rebooting into the stored configuration"
-            );
+        // The config-watch thread enforces it and sends `Revert`. This is
+        // for when that did not happen: a board that cut itself off has
+        // to come back whatever else is stuck.
+        if super::api_impl::net_overdue() {
+            log::error!("net config was not confirmed in time; restarting with the stored one");
             super::planned_reboot("net_confirm_timeout");
         }
 

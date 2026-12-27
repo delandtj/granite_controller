@@ -28,6 +28,7 @@
 //!   or asking again.
 //! - [`rules`]: up to 16 standalone rules evaluated against the snapshot.
 //! - [`config`]: one `Config`, serialised per section, secrets separate.
+//! - [`confirm`]: commit-confirm of a configuration change, one deadline.
 //! - [`crash`]: the crash record of ADR 0007: why the last unplanned
 //!   restart happened, what was running, when, and whether anybody has
 //!   acknowledged it.
@@ -57,6 +58,7 @@ pub mod acks;
 pub mod api;
 pub mod boot;
 pub mod config;
+pub mod confirm;
 pub mod crash;
 pub mod deadman;
 pub mod dispatch;

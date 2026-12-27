@@ -71,8 +71,8 @@
 //! not, which is what gives a staged broker a real connection attempt
 //! inside its confirm window. Two consequences worth knowing:
 //!
-//! - With `mqtt.auto_confirm_on_connect` set, a session that comes up
-//!   while the section is staged confirms it through
+//! - With `mqtt.auto_confirm_on_connect` set, a session that was
+//!   built from the staged section confirms it through
 //!   [`MqttCtx::confirm_staged`] - the same promote the API's `confirm`
 //!   does, for the `mqtt` section only (ADR component 6).
 //! - Without it, the config-watch thread puts the stored section back when
@@ -123,12 +123,14 @@
 //!     device_id: platform.device_id().to_string(),
 //!     fw_version: platform::FW_VERSION.to_string(),
 //!     on_connect: Some(Box::new(platform::ota::mark_broker)),
-//!     confirm_staged: Some(Box::new({
+//!     staged_generation: Box::new({
 //!         let p = Arc::clone(&platform);
-//!         move || {
-//!             platform::api_impl::auto_confirm_mqtt(&p);
-//!         }
-//!     })),
+//!         move |cfg| platform::api_impl::mqtt_generation(&p, cfg)
+//!     }),
+//!     confirm_staged: Box::new({
+//!         let p = Arc::clone(&platform);
+//!         move |generation| platform::api_impl::auto_confirm_mqtt(&p, generation)
+//!     }),
 //! })?;
 //! ```
 //!
@@ -305,6 +307,13 @@ pub type CommandFn = Box<dyn FnMut(Command, Sender<Reply>) -> bool + Send>;
 /// `platform::ota::mark_broker` (probation step 2a); it is idempotent.
 pub type ConnectHook = Box<dyn Fn() + Send>;
 
+/// Which staging of the `mqtt` section a configuration is, when it is the
+/// staged one.
+pub type GenerationFn = Box<dyn Fn(&Config) -> Option<u32> + Send>;
+
+/// Confirms that staging.
+pub type ConfirmFn = Box<dyn Fn(u32) + Send>;
+
 /// What the `status` payload needs and the MQTT worker cannot see itself.
 #[derive(Debug, Clone)]
 pub struct HostStatus {
@@ -358,12 +367,14 @@ pub struct MqttCtx {
     pub fw_version: String,
     /// Called on every successful connect.
     pub on_connect: Option<ConnectHook>,
-    /// Called when the session comes up while
+    /// Which staging of the `mqtt` section a configuration is; `None` when
+    /// it is not the staged one.
+    pub staged_generation: GenerationFn,
+    /// Called with that number when a session built from it comes up while
     /// `mqtt.auto_confirm_on_connect` is set: the platform promotes the
     /// staged `mqtt` section, which is the confirm the API would have done
-    /// (ADR component 6). It does nothing when nothing is staged, so the
-    /// worker does not have to know what commit-confirm is.
-    pub confirm_staged: Option<ConnectHook>,
+    /// (ADR component 6). A session of the broker before it does not count.
+    pub confirm_staged: ConfirmFn,
 }
 
 /// The running worker. Dropping it stops the thread, so `main` keeps it.
@@ -600,6 +611,7 @@ type Pending = AckBook<Receiver<Reply>>;
 #[allow(clippy::too_many_lines)]
 fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     let mut cfg = (ctx.config)();
+    let mut generation = (ctx.staged_generation)(&cfg);
     let secrets = (ctx.secrets)();
     let device_id = ctx.device_id.clone();
     let client_id = if cfg.mqtt.client_id.trim().is_empty() {
@@ -728,9 +740,9 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
                             // confirmation the ADR asks for, when the
                             // operator ticked the box.
                             if cfg.mqtt.auto_confirm_on_connect
-                                && let Some(confirm) = ctx.confirm_staged.as_ref()
+                                && let Some(generation) = generation
                             {
-                                confirm();
+                                (ctx.confirm_staged)(generation);
                             }
                             // What happened while there was no session
                             // (boot events included), oldest first.
@@ -972,6 +984,8 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
             log_level = next.sys.log_level;
             t_state = Duration::from_secs(u64::from(next.mqtt.t_state_s.max(1)));
             cfg = next;
+            // Staged without a new client: this one is it, then.
+            generation = (ctx.staged_generation)(&cfg);
         }
     }
 
