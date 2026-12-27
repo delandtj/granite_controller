@@ -29,6 +29,8 @@
 //! - [`crash`]: the crash record of ADR 0007: why the last unplanned
 //!   restart happened, what was running, when, and whether anybody has
 //!   acknowledged it.
+//! - [`deadman`]: when a static address nobody can reach gives way to
+//!   DHCP.
 //! - [`msg`]: the command/reply/event vocabulary shared by MQTT, HTTP and
 //!   Modbus.
 //! - [`modbus_map`]: the register table as data, both mapping directions
@@ -54,6 +56,7 @@ pub mod api;
 pub mod boot;
 pub mod config;
 pub mod crash;
+pub mod deadman;
 pub mod dispatch;
 pub mod hal;
 pub mod heap;
