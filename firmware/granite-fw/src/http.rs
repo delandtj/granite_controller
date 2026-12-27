@@ -58,6 +58,7 @@ use granite_core::msg::{Command, Event, Reply};
 use granite_core::observed::Observed;
 use granite_core::servers::{self, Servers, ServersAction, ServersEvent};
 
+use crate::platform::ota;
 use crate::platform::EventBus;
 
 /// Bytes read from the socket at a time while streaming an image.
@@ -716,7 +717,14 @@ fn serve(ctx: &HttpCtx, mut request: Request<&mut EspHttpConnection>) -> Result<
         }
     }
 
+    // An image on probation is proved by an authenticated request it
+    // answered (ADR 0001 component 11): the only proof there is on a site
+    // without a broker. Asked before `handle`, which a logout goes through.
+    let proves = ota::ota_state() == ota::OtaState::Pending && authenticated(ctx, &api_request, now);
     let response = handle(ctx, api_request, now);
+    if proves && response.status < 500 {
+        ota::mark_https();
+    }
     write_response(request, response)
 }
 
