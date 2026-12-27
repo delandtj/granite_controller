@@ -42,7 +42,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::hal::TEMP_MISSING;
-use crate::msg::{Args, Command, CommandKind, Reply};
+use crate::msg::{Args, Code, Command, CommandKind, End, Outcome, Reply};
 use crate::observed::Observed;
 use crate::plane::model::PowerState;
 use crate::rules::{host_code, power_code};
@@ -301,16 +301,26 @@ impl ResultCode {
     /// `accepted` is the honest answer for a verb that was queued, and
     /// a reader that wants the outcome reads the node's state.
     pub fn of_reply(reply: &Reply) -> Self {
-        if reply.ok {
-            return match reply.result.as_deref() {
-                Some("accepted") => ResultCode::Accepted,
-                _ => ResultCode::Ok,
-            };
-        }
-        match reply.error.as_deref() {
-            Some(e) if e.starts_with("failed") => ResultCode::Failed,
-            Some(e) if e.contains("not present") || e.contains("absent") => ResultCode::Absent,
-            _ => ResultCode::Refused,
+        ResultCode::of_end(End {
+            outcome: reply.outcome,
+            code: reply.code,
+            latch: reply.latch,
+        })
+    }
+
+    /// Map how a command ended onto a code, whichever carrier said so.
+    /// Never from its text: that is worded for people.
+    pub const fn of_end(end: End) -> Self {
+        match (end.outcome, end.code) {
+            (Outcome::Accepted, _) => ResultCode::Accepted,
+            (Outcome::Done, _) => ResultCode::Ok,
+            (Outcome::Absent, _)
+            | (
+                Outcome::Refused,
+                Some(Code::NotPresent | Code::PlaneNotPresent | Code::UnitNotPresent),
+            ) => ResultCode::Absent,
+            (Outcome::Refused, _) => ResultCode::Refused,
+            (Outcome::Failed | Outcome::LinkLost | Outcome::TimedOut, _) => ResultCode::Failed,
         }
     }
 }
