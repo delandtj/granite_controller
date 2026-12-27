@@ -194,6 +194,12 @@ impl SlotModel {
         self.last_sample_ms = now_ms;
     }
 
+    /// True when the slot was sampled at or after `since_ms`, so its
+    /// status bits say what the lines did then and not some time ago.
+    pub const fn sampled_since(&self, since_ms: u64) -> bool {
+        self.last_sample_ms != 0 && self.last_sample_ms >= since_ms
+    }
+
     /// Energy in whole joules, the unit SLOT 0x29 carries.
     pub const fn energy_joules(&self) -> u64 {
         self.energy_uj / 1_000_000

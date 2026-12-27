@@ -29,7 +29,7 @@
 //! intended latch back. Nothing here writes a pin of its own, so the
 //! ordering rules of ADR 0002 decision 6 (never RUNOFF without DISARM,
 //! LCLR with OFF) stay in the one place that knows them,
-//! [`crate::plane::Plane::intended_latch`].
+//! [`crate::plane::Plane::wanted_latch`].
 
 use granite_proto::{EventKind, EventTarget, ResultCode, UnitStatus};
 
@@ -114,7 +114,7 @@ impl Plane {
         for half in 0..2usize {
             let slot = (2 * ch + half) as u8;
             if self.sequences[slot as usize].running() {
-                self.finish(dev, slot, ResultCode::Failed);
+                self.finish(slot, ResultCode::Failed);
             }
         }
 

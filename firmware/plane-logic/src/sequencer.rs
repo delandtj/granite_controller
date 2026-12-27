@@ -24,6 +24,7 @@ use granite_proto::{
 use crate::device::{CorePins, Devices, SegmentBus};
 use crate::drivers::expander::{self, Out};
 use crate::log::level;
+use crate::model::POLL_PERIOD_MS;
 use crate::plane::Plane;
 use crate::power_up_clear;
 use crate::unit_link::LinkEvent;
@@ -63,6 +64,16 @@ pub const UNIT_RELEASE_MS: u32 = 1_000;
 /// node off.
 pub const CUT_SETTLE_MS: u32 = 1_000;
 
+/// How much longer it waits for a rail that has not gone down by then
+/// before it calls the cut failed.
+pub const CUT_GIVE_UP_MS: u32 = 2_000;
+
+/// How long a power-cycle keeps trying to switch its rail back on when
+/// the expander does not take the write. Longer than the re-scan
+/// ([`crate::discovery::RESCAN_MS`]), so a unit that dropped off the
+/// chain for a moment does not leave its node off.
+pub const RAIL_ON_GIVE_UP_MS: u32 = 3_000;
+
 /// Which button a press holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -73,15 +84,12 @@ pub enum Button {
 }
 
 impl Button {
-    /// The expander output line of this button on half `b`.
-    const fn line(self, b: bool) -> u8 {
-        expander::out_line(
-            b,
-            match self {
-                Button::Pwr => Out::Pwrd,
-                Button::Rst => Out::Rstd,
-            },
-        )
+    /// The expander output of this button.
+    pub(crate) const fn out(self) -> Out {
+        match self {
+            Button::Pwr => Out::Pwrd,
+            Button::Rst => Out::Rstd,
+        }
     }
 }
 
@@ -257,54 +265,9 @@ impl Plane {
         ((slot / 2) as usize, slot % 2 == 1)
     }
 
-    /// Write one expander output line and push the latch out.
-    ///
-    /// A write that fails leaves the latch as it was in RAM too, so the
-    /// next cycle's `flush` tries again rather than believing a line it
-    /// never set.
-    pub(crate) fn drive<D: Devices>(&mut self, dev: &mut D, slot: u8, line: u8, on: bool) -> bool {
-        let (unit, _) = Self::split(slot);
-        self.drive_unit_line(dev, unit, line, on)
-    }
-
-    /// Write one expander output line of a unit.
-    pub(crate) fn drive_unit_line<D: Devices>(
-        &mut self,
-        dev: &mut D,
-        unit: usize,
-        line: u8,
-        on: bool,
-    ) -> bool {
-        if !self.channels[unit].link.writable() {
-            return false;
-        }
-        if let Err(e) = self.mux.select(dev.bus(), unit as u8) {
-            self.segment_error(dev, unit, e);
-            return false;
-        }
-        let before = self.expanders[unit];
-        let mut expander = before;
-        expander.set_output(line, on);
-        match expander.flush(dev.bus()) {
-            Ok(()) => {
-                self.expanders[unit] = expander;
-                true
-            }
-            Err(e) => {
-                // The part never took the byte, so the shadow goes back
-                // to what it last accepted: the next flush then tries
-                // the change again instead of believing a line it never
-                // set.
-                self.expanders[unit] = before;
-                self.segment_error(dev, unit, e);
-                false
-            }
-        }
-    }
-
     /// Read the expander's output registers back and check that `line`
     /// holds `on`. The caller has the unit's channel selected (every
-    /// caller comes through [`Plane::drive_unit_line`] first).
+    /// caller comes through [`Plane::apply_outputs`] first).
     ///
     /// This is how the plane refuses to assert RUNOFF without DISARM
     /// (ADR 0002 decision 6: "ordering enforced, never RUNOFF without
@@ -333,22 +296,45 @@ impl Plane {
         (out[(line >> 3) as usize] & (1 << (line & 7)) != 0) == on
     }
 
-    /// Set or clear a slot's OFF, in the model, on the expander and in
-    /// the backup registers.
+    /// Switch a slot's rail off or on: in the intended state, on the
+    /// expander and in the backup registers. False is a write the part
+    /// has not taken, or a switch-on that was refused.
     ///
     /// Every switch-on the plane does comes through here - `enable`,
     /// `node on`, the power-cycle's rail-on step, the stagger - so this
     /// is also where the switch-on blanking of
-    /// [`crate::switch_on_blank`] asserts LCLR, before the OFF line is
-    /// released (ADR 0002 decision 7c). Every *cut* comes through here
-    /// too, which is why this is also where the hold of decision 7d
-    /// asserts LCLR, before the OFF line is raised: a switched-off
-    /// slot's module sits at about 1.2 V, its comparator runs
-    /// under-supplied, and OV_KILL can go low at any moment while the
-    /// slot is off and not only at the edge.
+    /// [`crate::switch_on_blank`] opens its window (ADR 0002 decision
+    /// 7c). Every *cut* comes through here too. That LCLR is up before
+    /// OFF moves, either way, is [`crate::outputs::next_latch`]'s work.
+    ///
+    /// The two directions fail differently on purpose:
+    ///
+    /// - A **cut** the part did not take stays intended, and
+    ///   [`Plane::reconcile_outputs`] writes it on every tick until it
+    ///   is taken.
+    /// - A **switch-on** the part did not take has not happened: the
+    ///   slot goes back to what it was, and only a new call switches it
+    ///   on. A rail that comes up seconds after its command said
+    ///   "failed" is one nobody is expecting.
     pub(crate) fn set_slot_off<D: Devices>(&mut self, dev: &mut D, slot: u8, off: bool) -> bool {
         let (unit, b) = Self::split(slot);
-        if !off && !self.slot_id[slot as usize].may_switch_on() {
+        let line = expander::out_line(b, Out::Off);
+        if off {
+            self.intended.set_off(slot, true);
+            self.save_intended(dev);
+            // A cut is written even when the part should be holding it
+            // already: a second `off` is what an operator tries when
+            // the first one does not seem to have worked.
+            let held = self.expanders[unit].get_output(line);
+            self.expanders[unit].doubt();
+            self.apply_outputs(dev, unit);
+            // A line that moved was taken, whatever became of a write
+            // after it; one that was up already needs this one.
+            return self.line_is(unit, line, true)
+                && (!held || !self.expanders[unit].in_doubt());
+        }
+
+        if !self.slot_id[slot as usize].may_switch_on() {
             // ADR 0002 decision 7e: a slot whose module ID is open,
             // shorted or out of the ID table is never switched on. The
             // commands check this themselves so they can answer
@@ -359,30 +345,45 @@ impl Plane {
             self.note(level::WARN, "id fault, on refused", Some(slot as u32));
             return false;
         }
-        if off {
-            // Before OFF goes up, so there is no gap in which the
-            // latch could set (ADR 0002 decision 7d). A write that
-            // fails is retried by [`Plane::step_lclr_holds`] on every
-            // tick for as long as the slot is off.
-            self.drive(dev, slot, expander::out_line(b, Out::Lclr), true);
-        } else {
-            self.start_switch_on_blank(dev, slot);
+        let was_off = self.intended.off(slot);
+        let blank = self.switch_on_blank[slot as usize];
+        // The window is for a rail that is about to come up, and not
+        // for a slot whose latch is set: that one stays latched, and is
+        // cleared by `clear_latch`, by the power-up clear or by a cut
+        // (ADR 0002 decision 7). It is not a sequence and claims no
+        // [`Phase`], so whatever the switch-on is part of runs on.
+        if self.expanders[unit].get_output(line)
+            && !self.slots[slot as usize]
+                .status
+                .contains(SlotStatus::TRIPPED)
+        {
+            self.switch_on_blank[slot as usize].start(self.now_ms);
         }
-        self.intended.set_off(slot, off);
+        self.intended.set_off(slot, false);
+        self.apply_outputs(dev, unit);
+        if !self.line_is(unit, line, false) {
+            self.intended.set_off(slot, was_off);
+            self.switch_on_blank[slot as usize] = blank;
+            return false;
+        }
         self.save_intended(dev);
-        let ok = self.drive(dev, slot, expander::out_line(b, Out::Off), off);
-        let _ = unit;
-        if ok {
-            // The rail has just changed, so the LED tracking starts over
-            // rather than carrying a blink across the switch.
-            let lit = self.slots[slot as usize].led.lit;
-            self.slots[slot as usize].led.restart(self.now_ms, lit && !off);
-        }
-        ok
+        true
+    }
+
+    /// Whether a slot that was cut really carries nothing: the part took
+    /// the OFF line, and a fresh sample reads the rail down.
+    fn rail_is_off(&self, slot: u8) -> bool {
+        let (unit, b) = Self::split(slot);
+        let model = &self.slots[slot as usize];
+        self.line_is(unit, expander::out_line(b, Out::Off), true)
+            && !self.expanders[unit].in_doubt()
+            && model.sampled_since(self.now_ms.saturating_sub(2 * POLL_PERIOD_MS as u64))
+            && !model.status.contains(SlotStatus::PGD)
     }
 
     /// Start a press on a slot, toggling PC6 at once so PRESS_EN is up
-    /// before the photoMOS LED has current.
+    /// before the photoMOS LED has current. False is a press the part
+    /// did not take, which then does not happen.
     pub(crate) fn start_press<D: Devices>(
         &mut self,
         dev: &mut D,
@@ -390,26 +391,41 @@ impl Plane {
         button: Button,
         ms: u32,
     ) -> bool {
-        let (_, b) = Self::split(slot);
-        if !self.drive(dev, slot, button.line(b), true) {
+        let (unit, b) = Self::split(slot);
+        self.sequences[slot as usize].press = Some(button);
+        self.apply_outputs(dev, unit);
+        if !self.line_is(unit, expander::out_line(b, button.out()), true) {
+            self.release_press(slot);
             return false;
         }
         dev.pins().toggle_press_trigger();
         self.press_trig_ms = self.now_ms;
-        let seq = &mut self.sequences[slot as usize];
-        seq.press = Some(button);
-        seq.deadline_ms = self.now_ms + ms as u64;
+        self.sequences[slot as usize].deadline_ms = self.now_ms + ms as u64;
         true
     }
 
-    /// Release whatever button a slot holds.
-    pub(crate) fn release_press<D: Devices>(&mut self, dev: &mut D, slot: u8) {
-        let Some(button) = self.sequences[slot as usize].press else {
-            return;
-        };
-        let (_, b) = Self::split(slot);
-        self.drive(dev, slot, button.line(b), false);
+    /// Release whatever button a slot holds. The line follows at the
+    /// end of the tick ([`Plane::reconcile_outputs`]).
+    pub(crate) fn release_press(&mut self, slot: u8) {
         self.sequences[slot as usize].press = None;
+    }
+
+    /// End the sequences on a unit that went away.
+    ///
+    /// What they were waiting for was a sample: a unit that comes back
+    /// starts with its LEDs unknown, and "dark" then says nothing about
+    /// the host. Two do not depend on one and run on: a power-cycle in
+    /// its off phase has only a time to wait for, and a cut looks at the
+    /// rail itself ([`Phase::CutRail`]).
+    pub(crate) fn fail_watchers(&mut self, unit: usize) {
+        for slot in [2 * unit, 2 * unit + 1] {
+            if !matches!(
+                self.sequences[slot].phase,
+                Phase::Idle | Phase::CycleOff | Phase::CutRail
+            ) {
+                self.finish(slot as u8, ResultCode::Failed);
+            }
+        }
     }
 
     /// End a slot's sequence with a result.
@@ -417,8 +433,11 @@ impl Plane {
     /// A `quiet` sequence (the power-up clear) belongs to no command, so
     /// it leaves the result memory, the event ring and the reported
     /// sequence state exactly as the last real command left them.
-    pub(crate) fn finish<D: Devices>(&mut self, dev: &mut D, slot: u8, code: ResultCode) {
-        self.release_press(dev, slot);
+    pub(crate) fn finish(&mut self, slot: u8, code: ResultCode) {
+        if !self.sequences[slot as usize].running() {
+            return;
+        }
+        self.release_press(slot);
         let seq = &mut self.sequences[slot as usize];
         let cmd = seq.cmd_seq;
         let quiet = core::mem::take(&mut seq.quiet);
@@ -459,103 +478,16 @@ impl Plane {
         hold_ms: u32,
         quiet: bool,
     ) -> bool {
-        let (_, b) = Self::split(slot);
-        if !self.drive(dev, slot, expander::out_line(b, Out::Lclr), true) {
-            return false;
-        }
+        let (unit, b) = Self::split(slot);
+        let before = self.sequences[slot as usize];
         self.begin(slot, cmd_seq, Phase::ClearLatch, self.now_ms + hold_ms as u64);
         self.sequences[slot as usize].quiet = quiet;
+        self.apply_outputs(dev, unit);
+        if !self.line_is(unit, expander::out_line(b, Out::Lclr), true) {
+            self.sequences[slot as usize] = before;
+            return false;
+        }
         true
-    }
-
-    /// Assert LCLR for a switch-on that is about to release OFF
-    /// ([`crate::switch_on_blank`], ADR 0002 decision 7c).
-    ///
-    /// Two cases do nothing at all:
-    ///
-    /// - The OFF line is already released, so this write switches no
-    ///   rail on and the module is not about to start.
-    /// - The slot's latch is set (LQ, as this cycle's poll read it). The
-    ///   slot then stays latched and the caller's action reports as it
-    ///   always did: a latch is cleared by `clear_latch` and by the
-    ///   power-up clear, by nothing else (ADR 0002 decision 7).
-    ///
-    /// It is not a sequence and claims no [`Phase`], so whatever the
-    /// switch-on is part of runs on while the line is held.
-    fn start_switch_on_blank<D: Devices>(&mut self, dev: &mut D, slot: u8) {
-        let (unit, b) = Self::split(slot);
-        if !self.expanders[unit].get_output(expander::out_line(b, Out::Off)) {
-            return;
-        }
-        if self.slots[slot as usize]
-            .status
-            .contains(SlotStatus::TRIPPED)
-        {
-            return;
-        }
-        if self.drive(dev, slot, expander::out_line(b, Out::Lclr), true) {
-            self.switch_on_blank[slot as usize].start(self.now_ms);
-        } else {
-            // The switch-on itself goes ahead: a slot that cannot be
-            // blanked is better on and possibly latched than refused.
-            self.note(level::WARN, "blank not armed", Some(slot as u32));
-        }
-    }
-
-    /// True while any holder wants a slot's LCLR line up.
-    ///
-    /// Three of them share the one line: the clear pulse of
-    /// [`Phase::ClearLatch`] (the commanded clear of CTRL 0x41 and the
-    /// power-up clear of [`crate::power_up_clear`]), the switch-on
-    /// blanking of [`crate::switch_on_blank`] (decision 7c) and the
-    /// hold while the slot is off (decision 7d). The line is released
-    /// only when none of them wants it, so the effective hold is the
-    /// longest and no holder ever cuts another short.
-    pub(crate) fn lclr_wanted(&self, slot: u8) -> bool {
-        let (unit, b) = Self::split(slot);
-        self.switch_on_blank[slot as usize].active()
-            || matches!(self.sequences[slot as usize].phase, Phase::ClearLatch)
-            || self.expanders[unit].get_output(expander::out_line(b, Out::Off))
-    }
-
-    /// Drive a slot's LCLR low, unless another holder still wants it.
-    fn release_lclr<D: Devices>(&mut self, dev: &mut D, slot: u8) {
-        if self.lclr_wanted(slot) {
-            return;
-        }
-        let (_, b) = Self::split(slot);
-        self.drive(dev, slot, expander::out_line(b, Out::Lclr), false);
-    }
-
-    /// Put every slot's LCLR line where its holders want it
-    /// (ADR 0002 decision 7d).
-    ///
-    /// The holds themselves are asserted and released where they begin
-    /// and end; this is the one place that makes the line agree with
-    /// them again after something else moved it or a write was lost:
-    ///
-    /// - a cut whose LCLR write NAKed, which would leave an off slot
-    ///   with no hold at all,
-    /// - a release whose write NAKed, which would leave a running slot
-    ///   with its OV latch blanked,
-    /// - the expander reset of CTRL 0x4D and a unit that came back at
-    ///   its hardware defaults: [`Plane::intended_latch`] already asks
-    ///   for the hold on every off slot, so this only has to agree.
-    ///
-    /// It writes nothing while the line is where it belongs, which is
-    /// every cycle but the ones above.
-    fn step_lclr_holds<D: Devices>(&mut self, dev: &mut D) {
-        for slot in 0..SLOT_COUNT as u8 {
-            let (unit, b) = Self::split(slot);
-            if !self.channels[unit].link.writable() {
-                continue;
-            }
-            let line = expander::out_line(b, Out::Lclr);
-            let wanted = self.lclr_wanted(slot);
-            if self.expanders[unit].get_output(line) != wanted {
-                self.drive(dev, slot, line, wanted);
-            }
-        }
     }
 
     /// Begin a sequence on a slot, with the phase and deadline its first
@@ -581,9 +513,9 @@ impl Plane {
         self.step_stagger(dev);
         self.step_unit_releases(dev);
         self.step_power_up_clears(dev);
-        self.step_switch_on_blanks(dev);
+        self.step_switch_on_blanks();
         self.step_id_faults(dev);
-        self.step_lclr_holds(dev);
+        self.reconcile_outputs(dev);
     }
 
     /// End the switch-on blanking windows whose time is up
@@ -594,13 +526,12 @@ impl Plane {
     /// than [`crate::switch_on_blank::SWITCH_ON_BLANK_MS`]. Either way
     /// the slot stays latched and is reported exactly as before; the log
     /// line is the only trace the blanking leaves.
-    fn step_switch_on_blanks<D: Devices>(&mut self, dev: &mut D) {
+    fn step_switch_on_blanks(&mut self) {
         for slot in 0..SLOT_COUNT as u8 {
             if !self.switch_on_blank[slot as usize].over(self.now_ms) {
                 continue;
             }
             self.switch_on_blank[slot as usize].end();
-            self.release_lclr(dev, slot);
             if self.slots[slot as usize]
                 .status
                 .contains(SlotStatus::TRIPPED)
@@ -662,7 +593,7 @@ impl Plane {
             Phase::Idle => {}
             Phase::RawPress => {
                 if due {
-                    self.finish(dev, slot, ResultCode::Ok);
+                    self.finish(slot, ResultCode::Ok);
                 }
             }
             Phase::ClearLatch => {
@@ -673,19 +604,25 @@ impl Plane {
                     self.slots[slot as usize].status = self.slots[slot as usize]
                         .status
                         .without(SlotStatus::POWER_LIMIT_TRIPPED);
-                    // `finish` first, so the phase is Idle and the line
-                    // comes down unless a switch-on blanking still holds
-                    // it (ADR 0002 decision 7c).
-                    self.finish(dev, slot, ResultCode::Ok);
-                    self.release_lclr(dev, slot);
+                    // The line comes down with the phase, unless a
+                    // switch-on blanking still holds it (ADR 0002
+                    // decision 7c).
+                    self.finish(slot, ResultCode::Ok);
                 }
             }
             Phase::CycleOff => {
                 if due {
-                    self.set_slot_off(dev, slot, false);
-                    self.sequences[slot as usize].phase = Phase::WaitLight;
-                    self.sequences[slot as usize].deadline_ms =
-                        self.now_ms + seq.led_timeout_ms as u64;
+                    let writable = self.channels[Self::split(slot).0].link.writable();
+                    if writable && self.set_slot_off(dev, slot, false) {
+                        self.sequences[slot as usize].phase = Phase::WaitLight;
+                        self.sequences[slot as usize].deadline_ms =
+                            self.now_ms + seq.led_timeout_ms as u64;
+                    } else if (writable && !self.slot_id[slot as usize].may_switch_on())
+                        || self.now_ms >= seq.deadline_ms + RAIL_ON_GIVE_UP_MS as u64
+                    {
+                        self.note(level::ERROR, "cycle left slot off", Some(slot as u32));
+                        self.finish(slot, ResultCode::Failed);
+                    }
                 }
             }
             Phase::WaitLight => {
@@ -693,27 +630,27 @@ impl Plane {
                     self.slots[slot as usize].cross = self.slots[slot as usize]
                         .cross
                         .without(granite_proto::CrossCheck::NO_LED_AFTER_CYCLE);
-                    self.finish(dev, slot, ResultCode::Ok);
+                    self.finish(slot, ResultCode::Ok);
                 } else if due {
                     if seq.press_if_dark && !seq.pressed_once {
                         self.sequences[slot as usize].pressed_once = true;
                         if self.start_press(dev, slot, Button::Pwr, SHORT_PRESS_MS) {
                             self.sequences[slot as usize].phase = Phase::PressOn;
                         } else {
-                            self.finish(dev, slot, ResultCode::Failed);
+                            self.finish(slot, ResultCode::Failed);
                         }
                     } else {
                         // The rail is on and the host never lit up.
                         self.slots[slot as usize].cross |=
                             granite_proto::CrossCheck::NO_LED_AFTER_CYCLE;
                         self.note(level::WARN, "no led after cycle", Some(slot as u32));
-                        self.finish(dev, slot, ResultCode::Failed);
+                        self.finish(slot, ResultCode::Failed);
                     }
                 }
             }
             Phase::PressOn => {
                 if due {
-                    self.release_press(dev, slot);
+                    self.release_press(slot);
                     self.sequences[slot as usize].phase = Phase::WaitLight;
                     self.sequences[slot as usize].deadline_ms =
                         self.now_ms + seq.led_timeout_ms as u64;
@@ -721,7 +658,7 @@ impl Plane {
             }
             Phase::PressOff => {
                 if due {
-                    self.release_press(dev, slot);
+                    self.release_press(slot);
                     self.sequences[slot as usize].phase = Phase::WaitDark;
                     self.sequences[slot as usize].deadline_ms =
                         self.now_ms + seq.led_timeout_ms as u64;
@@ -729,7 +666,7 @@ impl Plane {
             }
             Phase::WaitDark => {
                 if !lit {
-                    self.finish(dev, slot, ResultCode::Ok);
+                    self.finish(slot, ResultCode::Ok);
                 } else if due {
                     self.escalate_off(dev, slot);
                 }
@@ -739,7 +676,7 @@ impl Plane {
                     // The button comes out and the LED gets the blink
                     // window to settle: a host that died at second four
                     // of the hold still reads as lit for a while.
-                    self.release_press(dev, slot);
+                    self.release_press(slot);
                     self.sequences[slot as usize].phase = Phase::ConfirmDark;
                     self.sequences[slot as usize].deadline_ms =
                         self.now_ms + self.led_settle_ms() as u64;
@@ -747,47 +684,53 @@ impl Plane {
             }
             Phase::ConfirmDark => {
                 if !lit {
-                    self.finish(dev, slot, ResultCode::Ok);
+                    self.finish(slot, ResultCode::Ok);
                 } else if due {
                     if matches!(seq.escalate, Escalate::HoldPwrThenCutRail) {
                         // The host took the button for five seconds and
                         // stayed up: cut the rail (ADR 0003 0x51
                         // escalate 3, controller ADR 0004 force_off).
                         self.note(level::WARN, "force off, cutting rail", Some(slot as u32));
-                        self.set_slot_off(dev, slot, true);
-                        self.sequences[slot as usize].phase = Phase::CutRail;
-                        self.sequences[slot as usize].deadline_ms =
-                            self.now_ms + CUT_SETTLE_MS as u64;
+                        self.cut_rail(dev, slot);
                     } else {
-                        self.finish(dev, slot, ResultCode::Failed);
+                        self.finish(slot, ResultCode::Failed);
                     }
                 }
             }
             Phase::CutRail => {
-                if due {
-                    self.finish(dev, slot, ResultCode::Ok);
+                if due && self.rail_is_off(slot) {
+                    self.finish(slot, ResultCode::Ok);
+                } else if self.now_ms >= seq.deadline_ms + CUT_GIVE_UP_MS as u64 {
+                    // The slot stays intended off, so the line is still
+                    // written if that is what is missing.
+                    self.note(level::ERROR, "cut, rail not down", Some(slot as u32));
+                    self.finish(slot, ResultCode::Failed);
                 }
             }
         }
+    }
+
+    /// Cut a slot's rail as the last step of a sequence. Whether that
+    /// worked is for [`Phase::CutRail`] to find out.
+    fn cut_rail<D: Devices>(&mut self, dev: &mut D, slot: u8) {
+        self.set_slot_off(dev, slot, true);
+        self.sequences[slot as usize].phase = Phase::CutRail;
+        self.sequences[slot as usize].deadline_ms = self.now_ms + CUT_SETTLE_MS as u64;
     }
 
     /// `node off` ran out of patience (CTRL 0x51).
     fn escalate_off<D: Devices>(&mut self, dev: &mut D, slot: u8) {
         let seq = self.sequences[slot as usize];
         match seq.escalate {
-            Escalate::None => self.finish(dev, slot, ResultCode::Failed),
+            Escalate::None => self.finish(slot, ResultCode::Failed),
             Escalate::HoldPwr | Escalate::HoldPwrThenCutRail => {
                 if self.start_press(dev, slot, Button::Pwr, HOLD_PRESS_MS) {
                     self.sequences[slot as usize].phase = Phase::HoldOff;
                 } else {
-                    self.finish(dev, slot, ResultCode::Failed);
+                    self.finish(slot, ResultCode::Failed);
                 }
             }
-            Escalate::CutRail => {
-                self.set_slot_off(dev, slot, true);
-                self.sequences[slot as usize].phase = Phase::CutRail;
-                self.sequences[slot as usize].deadline_ms = self.now_ms + CUT_SETTLE_MS as u64;
-            }
+            Escalate::CutRail => self.cut_rail(dev, slot),
         }
     }
 
@@ -920,7 +863,7 @@ impl Plane {
             self.note(level::ERROR, "id fault, slot off", Some(slot as u32));
             self.raise(EventTarget::Slot(slot), EventKind::SlotIdFault);
             if self.sequences[slot as usize].running() {
-                self.finish(dev, slot, ResultCode::Failed);
+                self.finish(slot, ResultCode::Failed);
             }
             self.set_slot_off(dev, slot, true);
         }
@@ -1029,7 +972,13 @@ impl Plane {
             return code;
         }
         let off_delay_ms = off_delay_s as u32 * 1000;
+        let was_off = self.intended.off(slot);
         if !self.set_slot_off(dev, slot, true) {
+            // A cycle that fails before it began leaves the slot as it
+            // was. Without this the cut would still land later, with
+            // nothing left to bring the rail back.
+            self.intended.set_off(slot, was_off);
+            self.save_intended(dev);
             return ResultCode::Failed;
         }
         self.begin(
@@ -1047,14 +996,14 @@ impl Plane {
     }
 
     /// CTRL 0x48 abort.
-    pub(crate) fn cmd_abort<D: Devices>(&mut self, dev: &mut D, slot: u8) -> ResultCode {
+    pub(crate) fn cmd_abort(&mut self, slot: u8) -> ResultCode {
         if (slot as usize) >= SLOT_COUNT {
             return ResultCode::BadArgument;
         }
         if !self.sequences[slot as usize].running() {
             return ResultCode::Ok;
         }
-        self.finish(dev, slot, ResultCode::Failed);
+        self.finish(slot, ResultCode::Failed);
         ResultCode::Ok
     }
 
@@ -1076,37 +1025,48 @@ impl Plane {
         let (unit, b) = Self::split(slot);
         let disarm = expander::out_line(b, Out::Disarm);
         let runoff = expander::out_line(b, Out::Runoff);
+        // One line at a time, each accepted by the part before the next
+        // one is asked for; a line that is not is taken back.
+        let before = self.intended;
         if on {
-            if !self.drive(dev, slot, runoff, false) {
-                return ResultCode::Failed;
-            }
             self.intended.set_runoff(slot, false);
-            if !self.drive(dev, slot, disarm, false) {
-                self.save_intended(dev);
+            self.apply_outputs(dev, unit);
+            if !self.line_is(unit, runoff, false) {
+                self.intended = before;
                 return ResultCode::Failed;
             }
+            let halfway = self.intended;
             self.intended.set_disarm(slot, false);
+            self.apply_outputs(dev, unit);
+            let ok = self.line_is(unit, disarm, false);
+            if !ok {
+                self.intended = halfway;
+            }
             self.save_intended(dev);
-            ResultCode::Ok
+            if ok { ResultCode::Ok } else { ResultCode::Failed }
         } else {
-            if !self.drive(dev, slot, disarm, true) {
+            self.intended.set_disarm(slot, true);
+            self.apply_outputs(dev, unit);
+            if !self.line_is(unit, disarm, true) {
+                self.intended = before;
                 return ResultCode::Failed;
             }
             if !self.verify_output(dev, unit, disarm, true) {
                 // Never RUNOFF without DISARM: the PGOOD-loss trip would
                 // fire the moment the module stops.
-                self.drive(dev, slot, disarm, false);
+                self.intended = before;
                 self.note(level::ERROR, "disarm did not hold", Some(slot as u32));
                 return ResultCode::Refused;
             }
-            self.intended.set_disarm(slot, true);
-            if !self.drive(dev, slot, runoff, true) {
-                self.save_intended(dev);
-                return ResultCode::Failed;
-            }
+            let halfway = self.intended;
             self.intended.set_runoff(slot, true);
+            self.apply_outputs(dev, unit);
+            let ok = self.line_is(unit, runoff, true);
+            if !ok {
+                self.intended = halfway;
+            }
             self.save_intended(dev);
-            ResultCode::Ok
+            if ok { ResultCode::Ok } else { ResultCode::Failed }
         }
     }
 
@@ -1137,17 +1097,17 @@ impl Plane {
         let was_held = self.unit_latch[u].held();
         self.unit_latch[u].release();
         self.intended.set_u_off(unit, false);
-        self.save_intended(dev);
-        if !self.drive_unit_line(dev, u, expander::LINE_U_OFF, false) {
+        self.apply_outputs(dev, u);
+        if !self.line_is(u, expander::LINE_U_OFF, false) {
             // The line never moved: take the hold back rather than
             // claim a unit is on when its U_OFF is still out.
             if was_held {
                 self.unit_latch[u].hold();
                 self.intended.set_u_off(unit, true);
-                self.save_intended(dev);
             }
             return ResultCode::Failed;
         }
+        self.save_intended(dev);
         self.units[u].status = self
             .units[u]
             .status
@@ -1228,7 +1188,7 @@ impl Plane {
         // its outputs and the photoMOS would be left to PRESS_EN alone.
         for slot in 0..SLOT_COUNT as u8 {
             if self.sequences[slot as usize].running() {
-                self.finish(dev, slot, ResultCode::Failed);
+                self.finish(slot, ResultCode::Failed);
             }
         }
         dev.pins().pulse_expander_reset();
@@ -1236,7 +1196,6 @@ impl Plane {
             if !self.unit_present(unit) {
                 continue;
             }
-            self.expanders[unit].release_all();
             self.units[unit].status |= UnitStatus::RESET_SEEN;
             self.raise(EventTarget::Unit(unit as u8), EventKind::UnitResetSeen);
             self.link_event(unit, LinkEvent::ConfigLost);

@@ -201,7 +201,7 @@ impl Plane {
                 press_if_dark,
                 led_timeout_s,
             } => self.cmd_power_cycle(dev, slot, off_delay_s, press_if_dark, led_timeout_s, cmd_seq),
-            Command::AbortSequence { slot } => self.cmd_abort(dev, slot),
+            Command::AbortSequence { slot } => self.cmd_abort(slot),
             Command::ModuleRun { slot, on } => self.cmd_module_run(dev, slot, on),
             Command::UnitHotSwapReset { unit } => self.cmd_unit_reset(dev, unit, cmd_seq),
             Command::StaggerOn { slots, delay_ms } => {

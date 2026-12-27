@@ -165,8 +165,10 @@ impl Plane {
         self.raise(EventTarget::Unit(ch as u8), EventKind::UnitLost);
     }
 
-    /// Stop claiming anything about a unit and its slots.
+    /// Stop claiming anything about a unit and its slots, and end the
+    /// sequences that were watching it.
     fn forget_unit(&mut self, ch: usize) {
+        self.fail_watchers(ch);
         self.units[ch].mark_absent();
         for half in 0..2usize {
             self.slots[2 * ch + half].mark_absent();
@@ -181,7 +183,7 @@ impl Plane {
     /// the unit's channel.
     fn configure_expander<D: Devices>(&mut self, dev: &mut D, ch: usize) -> DevResult<bool> {
         self.mux.select(dev.bus(), ch as u8)?;
-        let latch = self.intended_latch(ch);
+        let latch = self.wanted_latch(ch);
         let mut expander = Expander::new();
         let at_defaults = expander.configure(dev.bus(), latch)?;
         self.expanders[ch] = expander;
@@ -399,37 +401,5 @@ impl Plane {
     /// something that should answer did not.
     pub(crate) fn count_segment_error(&mut self, ch: usize, _e: DeviceError) {
         self.units[ch].segment_errors = self.units[ch].segment_errors.saturating_add(1);
-    }
-
-    /// The expander output latch the intended state asks for on unit
-    /// `ch`.
-    ///
-    /// An off slot carries LCLR with its OFF line: that is the hold of
-    /// ADR 0002 decision 7d, and it belongs here so that boot, the
-    /// intended-state re-application of decision 3 and the expander
-    /// reset of CTRL 0x4D all come back holding it. The write is
-    /// glitch-free for the same reason the OFF bit is
-    /// ([`Expander::configure`]).
-    pub(crate) fn intended_latch(&self, ch: usize) -> [u8; 3] {
-        let mut latch = [0u8; 3];
-        let mut set = |line: u8| latch[(line >> 3) as usize] |= 1 << (line & 7);
-        for half in 0..2u8 {
-            let slot = (2 * ch) as u8 + half;
-            let b = half == 1;
-            if self.intended.off(slot) {
-                set(expander::out_line(b, expander::Out::Off));
-                set(expander::out_line(b, expander::Out::Lclr));
-            }
-            if self.intended.runoff(slot) {
-                set(expander::out_line(b, expander::Out::Runoff));
-            }
-            if self.intended.disarm(slot) {
-                set(expander::out_line(b, expander::Out::Disarm));
-            }
-        }
-        if self.intended.u_off(ch as u8) {
-            set(expander::LINE_U_OFF);
-        }
-        latch
     }
 }

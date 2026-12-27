@@ -91,6 +91,7 @@ pub mod id_guard;
 pub mod link;
 pub mod log;
 pub mod model;
+pub mod outputs;
 pub mod plane;
 pub mod poll;
 pub mod power_up_clear;

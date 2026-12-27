@@ -189,6 +189,14 @@ Two things in the hardware shape the firmware more than the ADRs say:
    running sequence on the same slot, and recorded as an event when it
    ends.
 
+   Note of 2026-12-27 (`plane-logic/src/outputs.rs`): no action writes a
+   line. It changes the plane's state, one function says what the lines
+   are for that state, and every tick writes what the expander has not
+   accepted yet. A cut that was refused therefore still lands; a
+   switch-on that was refused does not: its command fails and the slot
+   stays as it was. A forced cut answers ok only once the rail reads
+   down, and fails 3 s after the cut if it does not.
+
 7. **Retry and latch policy, plane side.** Slot hot-swaps (LM5069-2)
    retry by themselves; the firmware counts PGD drops per slot in a
    window and, past the configured maximum, sets the slot OFF and
