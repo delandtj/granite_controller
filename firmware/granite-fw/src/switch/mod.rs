@@ -78,6 +78,9 @@ use granite_core::switch::model::{PortStats, SwitchDesired, SwitchState, same_ma
 use granite_core::switch::obs::SwitchObs;
 use granite_core::switch::plan::{self, Protected};
 use granite_core::switch::profile::{self, Layout, Profile};
+use granite_core::switch::reach::{
+    self, Link, Page, Reach, ReachAction, ReachEvent, WriteBlock,
+};
 use granite_core::switch::{counters, plan::Op};
 
 use client::{ClientError, PageBuf, SwitchClient};
@@ -86,16 +89,14 @@ use client::{ClientError, PageBuf, SwitchClient};
 /// picked up quickly, long enough to be invisible next to a 400 ms page.
 const TICK: Duration = Duration::from_millis(200);
 
-/// Failed polls in a row before the switch counts as unreachable.
-const UNREACHABLE_AFTER: u32 = 3;
+/// A page that did not parse is read again this soon \[ms\]: until it
+/// does, nothing may be written.
+const BAD_PAGE_RETRY_MS: u64 = 60_000;
 
 /// How often the node-to-port map is judged \[ms\] (ADR 0006
 /// component 22). Independent of the polls: a power action's window
 /// closes on time even when no page was read.
 const BIND_CHECK_MS: u64 = 1_000;
-
-/// Longest a reconnect attempt waits after a failure \[s\], doubling.
-const BACKOFF_MAX_S: u64 = 60;
 
 /// MAC table pages the walk reads at most: 30 rows each, so this is
 /// 300 entries, well past the 8 nodes plus the uplink of a block.
@@ -106,13 +107,6 @@ const MAC_PAGES: u32 = 10;
 /// walk on 2026-11-17; 16 KB leaves room for the deepest path.
 const THREAD: &core::ffi::CStr = c"switch";
 const STACK: usize = 16_384;
-
-/// True while a switch answers, per switch, for anything that only
-/// wants the bit.
-static REACHABLE: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
-
-/// True while a switch is configured at all, per switch.
-static CONFIGURED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 /// What each switch would set in the Modbus fault word on its own. The
 /// word itself gets the union, so a shared fault bit is raised while
@@ -158,18 +152,6 @@ static BOUND: [Mutex<Vec<granite_core::NodeId>>; 2] =
 /// components 21 and 26, `.../switch/counters` and
 /// `.../switch2/counters`).
 static COUNTERS: [Mutex<Option<String>>; 2] = [Mutex::new(None), Mutex::new(None)];
-
-/// True while this switch is reachable (false when it is not
-/// configured).
-pub fn reachable(which: SwitchId) -> bool {
-    let i = which.index();
-    CONFIGURED[i].load(Ordering::Relaxed) && REACHABLE[i].load(Ordering::Relaxed)
-}
-
-/// True while this switch is configured and polled.
-pub fn configured(which: SwitchId) -> bool {
-    CONFIGURED[which.index()].load(Ordering::Relaxed)
-}
 
 /// Hand a request to the worker. False when no worker is running, which
 /// is what a caller reports as "the switch worker is not there".
@@ -383,9 +365,9 @@ struct Unit {
     last_stats: Option<(Vec<PortStats>, u64)>,
     /// The uptime of the last `info.cgi`, to spot a reboot.
     last_uptime_s: u32,
-    /// Consecutive failed polls.
-    fails: u32,
-    reachable: bool,
+    /// Whether it answers and whether it may be written to. The fault
+    /// bits and the published flags are read off this.
+    reach: Reach,
     /// Which port the controller's own MAC is on, when it was seen.
     own_port: Option<u8>,
     /// What differs from the desired state.
@@ -403,8 +385,6 @@ struct Unit {
     /// The desired document that was applied without being saved.
     applied: Option<SwitchDesired>,
     last_reconcile_ms: u64,
-    mismatch: bool,
-    fw_unknown: bool,
     /// The profile row the switch resolved to, `None` while `info.cgi`
     /// has not been read or the unit has no row (ADR 0006 component
     /// 24).
@@ -421,9 +401,6 @@ struct Unit {
     next_mac_ms: u64,
     next_drift_ms: u64,
     next_counters_ms: u64,
-    /// Set after a failure: nothing is attempted before this.
-    retry_at_ms: u64,
-    backoff_s: u64,
 }
 
 impl Unit {
@@ -437,8 +414,7 @@ impl Unit {
             state: SwitchState::default(),
             last_stats: None,
             last_uptime_s: 0,
-            fails: 0,
-            reachable: false,
+            reach: Reach::off(),
             own_port: None,
             drift: Vec::new(),
             mgmt_exposed: Vec::new(),
@@ -446,8 +422,6 @@ impl Unit {
             snapshot: None,
             applied: None,
             last_reconcile_ms: 0,
-            mismatch: false,
-            fw_unknown: false,
             profile: None,
             layout: Layout::widest(),
             uplink_warned: None,
@@ -457,8 +431,6 @@ impl Unit {
             next_mac_ms: 0,
             next_drift_ms: 0,
             next_counters_ms: 0,
-            retry_at_ms: 0,
-            backoff_s: 1,
         }
     }
 
@@ -475,15 +447,14 @@ impl Unit {
         let password = (self.ctx.password)(self.which);
         let changed = next != self.cfg;
         self.cfg = next;
-        CONFIGURED[self.which.index()].store(self.cfg.should_poll(), Ordering::Relaxed);
         let tag = self.tag();
         if !self.cfg.should_poll() {
-            if self.client.is_some() {
+            if self.reach.link != Link::Off {
                 log::info!("{tag}: the section is off; dropping the client");
                 self.client = None;
                 self.state = SwitchState::default();
                 self.forget_bindings();
-                self.set_reachable(false);
+                self.reached(ReachEvent::Disabled, None);
                 self.publish_obs(None);
             }
             return;
@@ -510,7 +481,7 @@ impl Unit {
             self.profile = None;
             self.layout = Layout::widest();
             self.uplink_warned = None;
-            self.fails = 0;
+            self.reached(ReachEvent::Fresh, None);
             self.next_stats_ms = 0;
             self.next_info_ms = 0;
             self.next_mac_ms = 0;
@@ -536,30 +507,30 @@ impl Unit {
 
     fn poll(&mut self, page: &mut PageBuf) {
         let now = crate::platform::now_ms();
-        if now < self.retry_at_ms {
+        if !self.reach.may_try(now) {
             return;
         }
         // info.cgi first on a fresh client: the pairing and firmware
         // checks gate everything else (ADR 0006 components 16 and 22).
         if self.state.info.is_none() || now >= self.next_info_ms {
             self.next_info_ms = now + secs(self.cfg.poll.info_s);
-            if !self.step(page, |w, p| w.read_health(p)) {
+            if !self.step(Page::Info, page, |w, p| w.read_health(p)) {
                 return;
             }
         }
-        if self.mismatch {
+        if self.reach.wrong_unit {
             // Nothing beyond info.cgi while this is the wrong switch.
             return;
         }
         if now >= self.next_stats_ms {
             self.next_stats_ms = now + secs(self.cfg.poll.stats_s);
-            if !self.step(page, |w, p| w.read_stats(p)) {
+            if !self.step(Page::Stats, page, |w, p| w.read_stats(p)) {
                 return;
             }
         }
         if now >= self.next_mac_ms {
             self.next_mac_ms = now + secs(self.cfg.poll.mac_s);
-            if !self.step(page, |w, p| w.read_macs(p)) {
+            if !self.step(Page::Macs, page, |w, p| w.read_macs(p)) {
                 return;
             }
             // The walk is where the controller's own port comes from,
@@ -568,7 +539,7 @@ impl Unit {
         }
         if now >= self.next_drift_ms {
             self.next_drift_ms = now + secs(self.cfg.poll.drift_s);
-            if !self.step(page, |w, p| w.read_config_pages(p)) {
+            if !self.step(Page::Config, page, |w, p| w.read_config_pages(p)) {
                 return;
             }
             self.check_drift(page);
@@ -593,12 +564,13 @@ impl Unit {
     /// the step failed, so the caller stops this pass.
     fn step(
         &mut self,
+        what: Page,
         page: &mut PageBuf,
         step: impl FnOnce(&mut Self, &mut PageBuf) -> Result<(), ClientError>,
     ) -> bool {
         match step(self, page) {
             Ok(()) => {
-                self.note_success();
+                self.reached(ReachEvent::Read(what), None);
                 true
             }
             // The memory gate said no, so the request never left the
@@ -610,78 +582,81 @@ impl Unit {
                 false
             }
             Err(e) => {
-                self.note_failure(&e);
+                self.note_failure(what, &e);
                 false
             }
         }
     }
 
-    fn note_success(&mut self) {
-        self.fails = 0;
-        self.backoff_s = 1;
-        self.retry_at_ms = 0;
-        if !self.reachable {
-            self.set_reachable(true);
-            self.event("switch_reachable", None, None);
-            log::info!("{}: answering again", self.tag());
-        }
-    }
-
-    fn note_failure(&mut self, error: &ClientError) {
-        self.fails += 1;
+    fn note_failure(&mut self, page: Page, error: &ClientError) {
+        let now = crate::platform::now_ms();
+        self.reached(ReachEvent::Failed(page, error.failure()), Some(error));
         log::warn!(
             "{}: poll failed ({error}), {} in a row",
             self.tag(),
-            self.fails
+            self.reach.fails()
         );
-        if error.is_unreachable() || matches!(error, ClientError::Auth) {
-            self.backoff_s = (self.backoff_s * 2).min(BACKOFF_MAX_S);
-            self.retry_at_ms = crate::platform::now_ms() + self.backoff_s * 1000;
+        if self.reach.bad_page == Some(page) {
+            let soon = now + BAD_PAGE_RETRY_MS;
+            match page {
+                Page::Config => self.next_drift_ms = self.next_drift_ms.min(soon),
+                Page::Macs => self.next_mac_ms = self.next_mac_ms.min(soon),
+                // Read at least this often anyway.
+                Page::Info | Page::Stats => {}
+            }
         }
-        if self.fails >= UNREACHABLE_AFTER && self.reachable {
-            self.set_reachable(false);
-            self.event("switch_unreachable", None, Some(format!("{error}")));
-            self.publish_obs(None);
-        }
-        if matches!(error, ClientError::Page(_)) {
-            // A page that does not parse means the firmware is not one
-            // this image knows, which is a write-blocking fault.
-            self.fw_unknown = true;
-            self.raise(fault_bits::SWITCH_UNSUPPORTED);
+        if error.is_unreachable() && !self.reach.is_up() {
+            self.try_other_address();
         }
     }
 
-    fn set_reachable(&mut self, up: bool) {
-        self.reachable = up;
-        REACHABLE[self.which.index()].store(up, Ordering::Relaxed);
-        if !up {
+    /// A planned address change can have moved the switch while the
+    /// section still names the old `host`, or a reboot can have moved it
+    /// back: the next attempt goes to the other of the two.
+    fn try_other_address(&mut self) {
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        let other =
+            reach::other_address(client.host(), &self.cfg.host, self.cfg.desired.ip.as_ref());
+        if let Some(other) = other {
+            log::info!(
+                "{}: no answer on {}, trying {other}",
+                self.which.key(),
+                client.host()
+            );
+            client.set_host(&other);
+        }
+    }
+
+    /// One step of the reachability state, and what it has to announce.
+    /// `error` is what the last poll failed with, for the event.
+    fn reached(&mut self, event: ReachEvent, error: Option<&ClientError>) {
+        let (next, action) = reach::step(self.reach, event, crate::platform::now_ms());
+        self.reach = next;
+        FAULT_SHADOW[self.which.index()].store(next.fault_bits(), Ordering::Relaxed);
+        self.publish_faults();
+        if !next.is_up() {
             // The edges a switch that stopped answering did not report
             // are nobody's fault: the open windows go, the map stays
             // (ADR 0006 component 22).
             self.binder.forget_pending();
         }
-        if up {
-            self.lower(fault_bits::SWITCH_UNREACHABLE);
-        } else {
-            self.raise(fault_bits::SWITCH_UNREACHABLE);
+        match action {
+            Some(ReachAction::Reachable) => {
+                self.event("switch_reachable", None, None);
+                log::info!("{}: answering", self.tag());
+            }
+            Some(ReachAction::Unreachable) => {
+                self.event("switch_unreachable", None, error.map(|e| format!("{e}")));
+                self.publish_obs(None);
+            }
+            None => {}
         }
     }
 
-    /// Note that this switch has a fault condition, and put the union
-    /// of the two switches into the Modbus word (ADR 0006 component
-    /// 26: raised while either has it).
-    fn raise(&self, bit: u16) {
-        FAULT_SHADOW[self.which.index()].fetch_or(bit, Ordering::Relaxed);
-        self.publish_faults();
-    }
-
-    /// Note that this switch no longer has the condition. The bit goes
-    /// out only when the other switch has not got it either.
-    fn lower(&self, bit: u16) {
-        FAULT_SHADOW[self.which.index()].fetch_and(!bit, Ordering::Relaxed);
-        self.publish_faults();
-    }
-
+    /// Put the union of the two switches into the Modbus word (ADR 0006
+    /// component 26: raised while either has the condition).
     fn publish_faults(&self) {
         let union = FAULT_SHADOW[0].load(Ordering::Relaxed) | FAULT_SHADOW[1].load(Ordering::Relaxed);
         self.ctx
@@ -698,7 +673,7 @@ impl Unit {
     /// Writes need a `verified` row. No row at all and a `read_only`
     /// row both keep `switch_fw_unknown` and the `switch_unsupported`
     /// fault bit; the log line says which of the two it is.
-    fn resolve_profile(&mut self, model: &str, firmware: &str) {
+    fn resolve_profile(&mut self, model: &str, firmware: &str, wrong_unit: bool) {
         let tag = self.tag();
         let found = profile::lookup(model, firmware);
         let layout: &'static Layout = found.map_or_else(Layout::widest, |p| &p.layout);
@@ -712,13 +687,20 @@ impl Unit {
             client.set_layout(layout);
         }
 
-        let unknown = !found.is_some_and(Profile::may_write);
-        if unknown == self.fw_unknown {
+        let verified = found.is_some_and(Profile::may_write);
+        let was = self.reach.support;
+        self.reached(
+            ReachEvent::Identified {
+                wrong_unit,
+                verified,
+            },
+            None,
+        );
+        if self.reach.support == was {
             self.check_uplink();
             return;
         }
-        self.fw_unknown = unknown;
-        if unknown {
+        if !verified {
             match found {
                 Some(row) => log::warn!(
                     "{tag}: {model} {firmware} is a {} profile in this image; monitoring \
@@ -735,12 +717,8 @@ impl Unit {
                 None,
                 Some(format!("{model} {firmware}")),
             );
-            self.raise(fault_bits::SWITCH_UNSUPPORTED);
         } else {
             log::info!("{tag}: {model} {firmware} is a verified profile; writes are allowed");
-            if !self.mismatch {
-                self.lower(fault_bits::SWITCH_UNSUPPORTED);
-            }
         }
         self.check_uplink();
     }
@@ -781,30 +759,24 @@ impl Unit {
         // a switch whose MAC is not the configured one is not ours.
         let want = self.cfg.mac.trim();
         let wrong = !want.is_empty() && !same_mac(&info.mac, want);
-        if wrong != self.mismatch {
-            self.mismatch = wrong;
-            if wrong {
-                log::error!(
-                    "{tag}: {} answers with MAC {} but {tag}.mac says {want}; talking to \
-                     nothing but info.cgi",
-                    self.cfg.host,
-                    info.mac
-                );
-                self.event(
-                    "switch_mismatch",
-                    None,
-                    Some(format!("MAC {} is not {want}", info.mac)),
-                );
-                self.raise(fault_bits::SWITCH_UNSUPPORTED);
-            } else {
-                self.lower(fault_bits::SWITCH_UNSUPPORTED);
-            }
+        if wrong && !self.reach.wrong_unit {
+            log::error!(
+                "{tag}: {} answers with MAC {} but {tag}.mac says {want}; talking to nothing \
+                 but info.cgi",
+                self.cfg.host,
+                info.mac
+            );
+            self.event(
+                "switch_mismatch",
+                None,
+                Some(format!("MAC {} is not {want}", info.mac)),
+            );
         }
 
         // The profile (ADR 0006 component 24): the (model, firmware)
         // pair decides the layout the pages are read with and whether
         // anything may be written at all.
-        self.resolve_profile(&info.model, &info.firmware);
+        self.resolve_profile(&info.model, &info.firmware, wrong);
 
         // An uptime that went down is a reboot, and a reboot drops
         // everything that was applied but not saved.
@@ -819,9 +791,6 @@ impl Unit {
                 None,
                 Some(format!("uptime {} s", info.uptime_s)),
             );
-            if let Some(client) = self.client.as_mut() {
-                client.forget_session();
-            }
             self.last_stats = None;
             // Unsaved changes are gone: the switch is back on what its
             // flash holds, which is the last confirmed state.
@@ -999,7 +968,7 @@ impl Unit {
     /// A node power change the controller made: open its window, if
     /// this switch is being polled at all.
     fn note_action(&mut self, action: Action) {
-        if !self.cfg.should_poll() || !self.reachable {
+        if !self.reach.is_up() {
             // No link state to compare with, so the action is no
             // evidence and must not expire into a miss.
             return;
@@ -1110,7 +1079,7 @@ impl Unit {
             );
             return;
         }
-        if !matches!(verb, SwitchVerb::Revert) && !self.writes_allowed() {
+        if !matches!(verb, SwitchVerb::Revert) && !self.writes_allowed(page) {
             return;
         }
         match verb {
@@ -1143,7 +1112,7 @@ impl Unit {
 
     /// True when the worker may write. Everything that stops a write is
     /// reported once, as a `switch_refused` event.
-    fn writes_allowed(&mut self) -> bool {
+    fn writes_allowed(&mut self, page: &mut PageBuf) -> bool {
         if !self.cfg.manage {
             self.refuse(format!(
                 "{}.manage is false, so nothing is written to the switch",
@@ -1151,26 +1120,39 @@ impl Unit {
             ));
             return false;
         }
-        if self.mismatch {
-            self.refuse(format!(
-                "the switch's MAC is not the one {}.mac names",
-                self.tag()
-            ));
-            return false;
+        // A switch that was only just configured: find out what it is
+        // before anything is written to it.
+        if self.reach.write_block() == Some(WriteBlock::NotRead) {
+            self.step(Page::Info, page, |w, p| w.read_health(p));
         }
-        if self.fw_unknown {
-            let what = match self.profile {
-                Some(row) => format!("is a {} profile in this image", row.tier.as_str()),
-                None => String::from("is not a switch this image was tested against"),
-            };
-            self.refuse(format!(
-                "{} {} {what}, so nothing is written to it",
+        let why = match self.reach.write_block() {
+            None => return true,
+            Some(WriteBlock::Off) => String::from("no switch is configured"),
+            Some(WriteBlock::NotRead) => {
+                String::from("the switch could not be read, so nothing was applied")
+            }
+            Some(WriteBlock::WrongUnit) => {
+                format!("the switch's MAC is not the one {}.mac names", self.tag())
+            }
+            Some(WriteBlock::BadPage(_)) => format!(
+                "{} {} sent a page this image cannot read, so nothing is written to it",
                 self.state.model(),
                 self.state.firmware()
-            ));
-            return false;
-        }
-        true
+            ),
+            Some(WriteBlock::ReadOnly) => {
+                let what = match self.profile {
+                    Some(row) => format!("is a {} profile in this image", row.tier.as_str()),
+                    None => String::from("is not a switch this image was tested against"),
+                };
+                format!(
+                    "{} {} {what}, so nothing is written to it",
+                    self.state.model(),
+                    self.state.firmware()
+                )
+            }
+        };
+        self.refuse(why);
+        false
     }
 
     fn refuse(&self, reason: String) {
@@ -1189,7 +1171,7 @@ impl Unit {
     fn port_command(&mut self, port: u8, enabled: bool, force: bool, page: &mut PageBuf) {
         // The port page has to be current: the form resends the speed,
         // duplex and flow control the port already has.
-        if self.step(page, |w, p| w.read_port_page(p)) {
+        if self.step(Page::Config, page, |w, p| w.read_port_page(p)) {
             let protected = self.protected(force);
             match plan::port_enable_op(self.layout, &self.state, port, enabled, &protected) {
                 Ok(op) => self.apply_ops(&[op], "switch_port", page),
@@ -1229,7 +1211,7 @@ impl Unit {
             ));
             return;
         }
-        if !self.step(page, |w, p| w.read_config_pages(p)) {
+        if !self.step(Page::Config, page, |w, p| w.read_config_pages(p)) {
             self.refuse(String::from(
                 "the switch could not be read, so nothing was applied",
             ));
@@ -1290,10 +1272,10 @@ impl Unit {
             };
             // An address change moves the switch: follow it before the
             // read-back, which is the one op whose verify needs the new
-            // address (ADR 0006 component 18).
-            let follow = (op.kind == plan::OpKind::Ip)
-                .then(|| self.cfg.desired.ip.as_ref().map(|ip| ip.addr.clone()))
-                .flatten();
+            // address (ADR 0006 component 18). The address is the op's:
+            // an undo moves it back, and by then the section may say
+            // something else.
+            let follow = op.new_address().map(String::from);
             match client.apply(op, page) {
                 Ok(()) => done.push(op.detail.clone()),
                 Err(e) => {
@@ -1301,12 +1283,11 @@ impl Unit {
                     break;
                 }
             }
-            if let Some(addr) = follow
-                && let Some(host) = addr.split('/').next()
+            if let Some(host) = follow
                 && let Some(client) = self.client.as_mut()
             {
                 log::warn!("{tag}: following it to its new address {host}");
-                client.set_host(host);
+                client.set_host(&host);
             }
         }
         if done.is_empty() {
@@ -1315,7 +1296,7 @@ impl Unit {
         self.last_reconcile_ms = crate::platform::now_ms();
         // Read back: what the switch says now is what the next plan and
         // the next drift check work from.
-        if self.step(page, |w, p| w.read_config_pages(p)) {
+        if self.step(Page::Config, page, |w, p| w.read_config_pages(p)) {
             self.drift = if self.cfg.desired.is_empty() {
                 Vec::new()
             } else {
@@ -1368,7 +1349,7 @@ impl Unit {
             return;
         };
         let applied = self.applied.clone().unwrap_or_default();
-        if self.reachable && self.step(page, |w, p| w.read_config_pages(p)) {
+        if self.reach.is_up() && self.step(Page::Config, page, |w, p| w.read_config_pages(p)) {
             let back = plan::undo(self.layout, &self.state, &snapshot, &applied);
             if !back.ops.is_empty() {
                 log::warn!("{tag}: undoing {} op(s)", back.ops.len());
@@ -1463,7 +1444,7 @@ impl Unit {
             *slot = None;
             return;
         }
-        let mut obs = if self.reachable {
+        let mut obs = if self.reach.is_up() {
             SwitchObs::of_state(self.layout, &self.state, &self.cfg.desired)
         } else {
             SwitchObs::unreachable(slot.as_ref())
@@ -1475,8 +1456,8 @@ impl Unit {
         // is away too: the map is the controller's, not the switch's.
         self.binder.apply(&mut obs);
         obs.last_reconcile = self.last_reconcile_ms;
-        obs.mismatch = self.mismatch;
-        obs.fw_unknown = self.fw_unknown;
+        obs.mismatch = self.reach.wrong_unit;
+        obs.fw_unknown = self.reach.fw_unknown();
         obs.managed = self.cfg.manage;
         *slot = Some(obs);
     }

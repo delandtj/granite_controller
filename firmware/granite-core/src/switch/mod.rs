@@ -38,6 +38,7 @@ pub mod obs;
 pub mod parse;
 pub mod plan;
 pub mod profile;
+pub mod reach;
 pub mod scan;
 
 pub use bind::{Action, ActionKind, BindEvent, Binder, Binding, BoundBy};

@@ -128,7 +128,9 @@ infra `docs/sodola.md`: confirm with traffic).
 
 `ip`: `{"mode":"static","addr":"192.168.64.241/24","gw":"192.168.64.254"}`
 or `{"mode":"dhcp"}`. The controller follows the switch to the new
-address for its verify step. Get this wrong and confirm it, and only a
+address for its verify step, and back when the change is undone. While
+`host` still names the old address, a switch that stops answering is
+tried on both. Get this wrong and confirm it, and only a
 console on the switch or a factory reset brings it back: let the
 confirm window run out instead if the switch stops answering.
 
@@ -387,7 +389,7 @@ Events (`.../event`, `kind:"switch"`, the name in `what`):
 | `what` | When |
 |---|---|
 | `switch_port` | A port's link went up or down, or its speed changed. |
-| `switch_reachable` / `switch_unreachable` | First good poll / three failed polls in a row. |
+| `switch_reachable` / `switch_unreachable` | First good poll / three failed polls in a row, also for a switch that never answered since the controller started. |
 | `switch_reboot` | The switch rebooted (asked for, or seen from its uptime). |
 | `switch_factory_reset` | A `switch_factory_reset` went through; the controller drops everything it knew about the unit. |
 | `switch_reconciled` | A change was applied; `detail` lists the ops. |
