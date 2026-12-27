@@ -119,6 +119,10 @@ pub enum Phase {
     HoldOff,
     /// The rail is cut, settling (CTRL 0x51 escalate 2 and 3).
     CutRail,
+    /// Rail off, waiting for its turn in the plane's stagger (CTRL 0x4B).
+    /// [`Stagger`] owns the timing; the phase is what makes the slot
+    /// busy for every other command.
+    WaitStagger,
 }
 
 /// One slot's sequence: a phase, a deadline and the parameters of the
@@ -147,7 +151,8 @@ pub struct Sequence {
     /// it ends without a result under [`Sequence::cmd_seq`], without an
     /// event and without touching [`Sequence::last`].
     ///
-    /// Only the power-up clear of [`crate::power_up_clear`] sets this. A
+    /// The power-up clear of [`crate::power_up_clear`] sets this, and so
+    /// does a slot that waits in a stagger, whose outcome is the plane's. A
     /// result would claim command sequence number 0 and have the plane
     /// deduplicate the controller's next write with that number
     /// ([`crate::events::Results::is_duplicate`]).
@@ -179,6 +184,11 @@ impl Sequence {
         !matches!(self.phase, Phase::Idle)
     }
 
+    /// True while the slot waits its turn in a stagger.
+    pub const fn waits_in_stagger(&self) -> bool {
+        matches!(self.phase, Phase::WaitStagger)
+    }
+
     /// What SLOT 0x2D reports.
     pub const fn state(&self) -> SequenceState {
         match self.phase {
@@ -186,7 +196,11 @@ impl Sequence {
             Phase::RawPress | Phase::PressOn | Phase::PressOff | Phase::HoldOff => {
                 SequenceState::Pressing
             }
-            Phase::CycleOff | Phase::WaitDark | Phase::ConfirmDark | Phase::CutRail => {
+            Phase::CycleOff
+            | Phase::WaitDark
+            | Phase::ConfirmDark
+            | Phase::CutRail
+            | Phase::WaitStagger => {
                 SequenceState::OffWait
             }
             Phase::WaitLight => SequenceState::OnWait,
@@ -199,8 +213,8 @@ impl Sequence {
 /// released one by one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stagger {
-    /// Slots still to release, bit per slot.
-    pub remaining: u8,
+    /// A slot could not be switched on, so the command ends failed.
+    pub failed: bool,
     /// Delay between slots \[ms\].
     pub delay_ms: u16,
     /// When the next slot comes on.
@@ -421,7 +435,7 @@ impl Plane {
         for slot in [2 * unit, 2 * unit + 1] {
             if !matches!(
                 self.sequences[slot].phase,
-                Phase::Idle | Phase::CycleOff | Phase::CutRail
+                Phase::Idle | Phase::CycleOff | Phase::CutRail | Phase::WaitStagger
             ) {
                 self.finish(slot as u8, ResultCode::Failed);
             }
@@ -501,6 +515,16 @@ impl Plane {
             ..Sequence::idle()
         };
         self.slots[slot as usize].status |= SlotStatus::SEQUENCE_RUNNING;
+    }
+
+    /// Have a slot wait its turn in the stagger. It ends without a
+    /// result of its own and reports what it reported before.
+    fn wait_in_stagger(&mut self, slot: u8, cmd_seq: u8) {
+        let last = self.sequences[slot as usize].last;
+        self.begin(slot, cmd_seq, Phase::WaitStagger, 0);
+        let seq = &mut self.sequences[slot as usize];
+        seq.quiet = true;
+        seq.last = last;
     }
 
     // --- the tick -----------------------------------------------------
@@ -590,7 +614,8 @@ impl Plane {
         let lit = self.slots[slot as usize].led.shows_light();
 
         match seq.phase {
-            Phase::Idle => {}
+            // Nothing to do, or `step_stagger` does it.
+            Phase::Idle | Phase::WaitStagger => {}
             Phase::RawPress => {
                 if due {
                     self.finish(slot, ResultCode::Ok);
@@ -734,25 +759,50 @@ impl Plane {
         }
     }
 
+    /// Slots that wait their turn in the stagger.
+    fn first_waiting(&self) -> Option<u8> {
+        (0..SLOT_COUNT as u8).find(|s| self.sequences[*s as usize].waits_in_stagger())
+    }
+
     /// Release the next slot of a stagger.
+    ///
+    /// A release the part does not take, or whose unit is away for a
+    /// moment, is tried again on the next tick, for as long as a
+    /// power-cycle tries its own ([`RAIL_ON_GIVE_UP_MS`]). After that
+    /// the slot is left off, the others still get their turn and the
+    /// command ends failed.
     fn step_stagger<D: Devices>(&mut self, dev: &mut D) {
-        let Some(stagger) = self.stagger else { return };
+        let Some(mut stagger) = self.stagger else {
+            return;
+        };
         if self.now_ms < stagger.next_ms {
             return;
         }
-        let Some(slot) = (0..SLOT_COUNT as u8).find(|s| stagger.remaining & (1 << s) != 0) else {
-            self.results.finish(stagger.cmd_seq, ResultCode::Ok);
-            self.raise(EventTarget::Plane, EventKind::SequenceDone);
+        let Some(slot) = self.first_waiting() else {
             self.stagger = None;
+            let (code, kind) = if stagger.failed {
+                (ResultCode::Failed, EventKind::SequenceFailed)
+            } else {
+                (ResultCode::Ok, EventKind::SequenceDone)
+            };
+            self.results.finish(stagger.cmd_seq, code);
+            self.raise(EventTarget::Plane, kind);
             return;
         };
-        self.set_slot_off(dev, slot, false);
-        let next = Stagger {
-            remaining: stagger.remaining & !(1 << slot),
-            next_ms: self.now_ms + stagger.delay_ms as u64,
-            ..stagger
-        };
-        self.stagger = Some(next);
+        let writable = self.channels[Self::split(slot).0].link.writable();
+        if writable && self.set_slot_off(dev, slot, false) {
+            self.finish(slot, ResultCode::Ok);
+        } else if (writable && !self.slot_id[slot as usize].may_switch_on())
+            || self.now_ms >= stagger.next_ms + RAIL_ON_GIVE_UP_MS as u64
+        {
+            self.note(level::ERROR, "stagger left slot off", Some(slot as u32));
+            self.finish(slot, ResultCode::Failed);
+            stagger.failed = true;
+        } else {
+            return;
+        }
+        stagger.next_ms = self.now_ms + stagger.delay_ms as u64;
+        self.stagger = Some(stagger);
     }
 
     /// Answer a `unit_reset` once the unit has had its settling time.
@@ -995,7 +1045,8 @@ impl Plane {
         ResultCode::Accepted
     }
 
-    /// CTRL 0x48 abort.
+    /// CTRL 0x48 abort. A slot that waits in a stagger leaves it and stays
+    /// off; the stagger goes on without it.
     pub(crate) fn cmd_abort(&mut self, slot: u8) -> ResultCode {
         if (slot as usize) >= SLOT_COUNT {
             return ResultCode::BadArgument;
@@ -1139,7 +1190,7 @@ impl Plane {
         if self.stagger.is_some() {
             return ResultCode::Busy;
         }
-        let mut remaining = 0u8;
+        let mut any = false;
         for slot in 0..SLOT_COUNT as u8 {
             if !slots.has(slot) {
                 continue;
@@ -1156,13 +1207,14 @@ impl Plane {
             // Everything named goes off first, then comes back one at a
             // time (ADR 0002 decision 6).
             self.set_slot_off(dev, slot, true);
-            remaining |= 1 << slot;
+            self.wait_in_stagger(slot, cmd_seq);
+            any = true;
         }
-        if remaining == 0 {
+        if !any {
             return ResultCode::NotPresent;
         }
         self.stagger = Some(Stagger {
-            remaining,
+            failed: false,
             delay_ms,
             next_ms: self.now_ms + delay_ms as u64,
             cmd_seq,
@@ -1187,7 +1239,8 @@ impl Plane {
         // Any press is released first: the expander is about to forget
         // its outputs and the photoMOS would be left to PRESS_EN alone.
         for slot in 0..SLOT_COUNT as u8 {
-            if self.sequences[slot as usize].running() {
+            let seq = &self.sequences[slot as usize];
+            if seq.running() && !seq.waits_in_stagger() {
                 self.finish(slot, ResultCode::Failed);
             }
         }

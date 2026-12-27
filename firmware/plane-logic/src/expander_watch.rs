@@ -113,7 +113,8 @@ impl Plane {
         // goes on counting would hold a button nothing is pressing.
         for half in 0..2usize {
             let slot = (2 * ch + half) as u8;
-            if self.sequences[slot as usize].running() {
+            let seq = &self.sequences[slot as usize];
+            if seq.running() && !seq.waits_in_stagger() {
                 self.finish(slot, ResultCode::Failed);
             }
         }
