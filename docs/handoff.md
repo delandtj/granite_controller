@@ -155,6 +155,32 @@ checks before paying: fab-archive/core-c12/README.md on the branch.
 - The core was open in KiCad from this checkout: close it without saving
   before merging the branch.
 
+### Switch supply: cheaper than the DQD50 (user, 2026-12-27, nothing ordered)
+
+The user finds the CUI DQD50 (about 40 euro) too dear for every block: a full
+container is 6 pods x 6 blocks = 36, about 1440 euro.
+
+- The switch (budget 30 W, 2.5 A at 12 V) cannot run from the controller or
+  the core: U2 gives about 0.1 A, D10, the traces and the link about 1 A.
+  J4 on core C12 is for about 0.5 A in, 12.5 V max, no fuse.
+- Isolated 48 to 12 V modules at JLC, price at 40 and stock on 2026-12-27:
+
+| Module | LCSC | Power | Price | Stock |
+|---|---|---|---|---|
+| TDPOWER TURB4812LD-40WR3 | C5441805 | 40 W | about $12 | 50 |
+| YLPTEC VRB4812LD-50WR3 | C41355399 | 50 W | about $14.50 | 22 |
+| TDPOWER TVRB4812YMD-30WR3 | C5441763 | 30 W | about $9 | 62 |
+
+  Datasheets not read yet. The TDPOWER ones are listed up to 72 V in. They
+  need the small board of ADR 0008; guess $17-20 per block all in.
+- Keep it isolated: without, the switch's case and shields become bus GND.
+- Proposed, not decided: the DQD50s already ordered for the first blocks;
+  for the later pods our own 12 V, drawn with the new block layout (two
+  switches = two modules), perhaps with on/off and a current reading.
+  controller-fd has no free output for on/off (ADR 0008).
+- First: **measure a real switch** with all ports busy (30 W is an estimate),
+  and leave one or two modules in the immersion fluid for a while.
+
 ### Tools (tools/bench/)
 
 - `watch.py SECONDS LOGFILE`, `nodes.py`: unit states, plane log, modules
