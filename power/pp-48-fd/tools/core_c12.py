@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Core rev C12 (2026-12-27): the Fly-Buck's noise, on the routed board. Usage: core_c12.py <in> <out>
 
-In: the routed batch 2 core after tools/fdsync.py with the new netlist (adds R27, R28, C36-C38, JP2, J4, J7).
+In: the routed batch 2 core after tools/fdsync.py with the new netlist (adds R27, R28, R304, C36-C38, JP2,
+J4, J7).
 Bench: U2's switching edges, carried over L2's winding capacitance onto the chain, reset the units' expanders;
 U2 off or 10 nF GND - LINK_GND cured or nearly cured it. This script
 - closes that loop at L2: C36 (C37) 1206 across the isolation gap beside it,
@@ -9,6 +10,7 @@ U2 off or 10 nF GND - LINK_GND cured or nearly cured it. This script
   and the snubber R28 / C38,
 - puts C12 right under U2's VIN / RTN pins, C11 below it,
 - moves D2 (VCC bias) to the right of U2, R17 to the FB node's side, away from SW2,
+- adds R304, 1k EXP_RSTN pull-up on the trace to the chain connector,
 - adds JP2 (U2 off) + J4 (external 12 V) and J7 (SWD on 2.54 mm).
 """
 import sys
@@ -105,6 +107,7 @@ place('C36', 78.0, 110.0, F, (0, -1))        # LINK_GND up
 place('C37', 90.4, 110.0, F, (0, -1))
 place('J4', 60.97, 102.4, F, (1, 0))         # ISO_12V right
 place('J7', 81.58, 145.0, F, (-1, 0))        # NRST SWCLK SWDIO GND 3V3 from the left
+place('R304', 97.0, 143.4, F, (0, -1))       # EXP_RSTN up, on its trace; 3V3 down
 r31 = b.FindFootprintByReference('R31'); r31.Move(V(0, 0.35))
 
 # ---- switch node: U2 pin 8 - L2 pad 1 on F, one via to C13 / R13, the snubber pad beside the pin
@@ -158,6 +161,8 @@ trk('/MCU/SWCLK', F, 0.2, (77.3, 137.6), (76.75, 138.15), (76.75, 142.71), (79.0
 trk('/MCU/SWDIO', F, 0.2, (79.9, 136.96), (80.5, 137.5), (80.5, 143.92), (81.58, 145.0))
 trk('/MCU/NRST', B, 0.2, (74.75, 143.75), (75.25, 143.75), (76.5, 145.0))
 trk('+3V3', F, 0.4, (86.66, 145.0), (87.68, 146.02))
+trk('+3V3', F, 0.2, (97.0, 143.91), (94.6, 143.91), (93.5, 145.01), (93.5, 145.6))
+trk('/EXP_RSTN', F, 0.2, (97.0, 142.5), (97.0, 142.89))
 trk('/Mux/MUX_RSTN', F, 0.2, (89.2, 147.4), (89.04, 147.24), (88.4, 147.24))
 for ref in ('C36', 'C37', 'C38', 'C12', 'C11'):
     for p in b.FindFootprintByReference(ref).Pads():
