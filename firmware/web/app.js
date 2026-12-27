@@ -5,6 +5,9 @@
 
 const $ = (id) => document.getElementById(id);
 const show = (el, on) => { el.hidden = !on; };
+// The version is the crate version and stays the same for many builds, so
+// the commit goes with it.
+const fwName = (version, commit) => text(version) + (commit ? ' (' + commit + ')' : '');
 const text = (v) => (v === null || v === undefined ? '-' : String(v));
 
 let ident = {};         // last /id payload
@@ -34,7 +37,10 @@ async function api(method, path, body, opts) {
   return { ok: res.ok, status: res.status, data, raw };
 }
 
+let bannerTimer = null;
+
 function banner(message, kind, action) {
+  clearTimeout(bannerTimer);
   const el = $('banner');
   el.textContent = message;
   el.className = 'banner' + (kind ? ' ' + kind : '');
@@ -45,7 +51,7 @@ function banner(message, kind, action) {
     el.appendChild(b);
   }
   show(el, true);
-  if (kind === 'ok') { setTimeout(() => show(el, false), 4000); }
+  if (kind === 'ok') { bannerTimer = setTimeout(() => show(el, false), 4000); }
 }
 
 function clearBanner() { show($('banner'), false); }
@@ -58,7 +64,7 @@ async function boot() {
   ident = r.data;
   $('id-device').textContent = text(ident.device);
   $('id-mac').textContent = text(ident.mac);
-  $('id-fw').textContent = 'fw ' + text(ident.fw);
+  $('id-fw').textContent = 'fw ' + fwName(ident.fw, ident.fw_commit);
   document.title = 'Granite ' + text(ident.device);
   if (!ident.password_set) { toSetup(); return; }
   const s = await api('GET', '/api/v1/session', null, { quiet: true });
@@ -192,6 +198,7 @@ async function refreshStatus() {
   renderNet();
   renderMqtt();
   renderFwSummary();
+  renderFirmware(status.ota);
   renderCrash();
   renderStaged();
 }
@@ -244,25 +251,21 @@ $('crash-clear').onclick = () => {
   if (confirm('Zero the counter and drop the record of the last crash?')) { crashAck(true); }
 };
 
-// The node verbs of the API (the node half of CommandKind::PLANE_VERBS).
-// The four everyday ones are buttons in the row; the rest sit behind a
-// select, because eleven buttons per row is not a table any more. The
-// third field says the verb needs a front panel: the controller refuses
-// `reset`, `press` and `force_button_off` on a node without one.
-const NODE_BUTTONS = [
-  ['on', 'on', false],
-  ['off', 'off', false],
-  ['cycle', 'cycle', false],
-  ['reset', 'reset', true],
-];
-const NODE_VERBS = [
-  ['force_off', 'force off (hold PWR, then cut the rail)', false],
-  ['force_button_off', 'force button off (hold PWR, keep the rail)', true],
-  ['force_power_off', 'force power off (cut the rail now)', false],
-  ['press', 'press PWR (300 ms)', true],
-  ['power_on', 'power on (rail only)', false],
-  ['power_off', 'power off (rail only)', false],
-  ['clear_latch', 'clear latch', false],
+// The node verbs of the API. The everyday ones are buttons in the row, the
+// rest are in one menu. `panel` marks a verb that needs a front panel:
+// the controller refuses it on a node without one. `force_power_off` is
+// `power_off` under another name, so the menu has it once.
+const NODE_BUTTONS = [['on'], ['off'], ['cycle'], ['reset', true]];
+const NODE_MENU = [
+  { verb: 'press', label: 'Press PWR', hint: 'one 300 ms press', panel: true },
+  { verb: 'force_button_off', label: 'Hold PWR 5 s', hint: 'host off, slot power stays on',
+    panel: true, ask: 'The host stops without a shutdown.' },
+  { verb: 'power_on', label: 'Slot power on', hint: 'no button press' },
+  { verb: 'clear_latch', label: 'Clear trip latch', hint: 'after a short or overload' },
+  { verb: 'force_off', label: 'Force off', hint: 'hold PWR 5 s, then cut slot power',
+    danger: true, ask: 'The host stops without a shutdown.' },
+  { verb: 'power_off', label: 'Cut slot power now', hint: 'no button, no shutdown',
+    danger: true, ask: 'The host loses power at once.' },
 ];
 
 const POWER_CLASS = {
@@ -308,73 +311,123 @@ function badOutcome(result) {
   return /^(failed|absent|timed_out|link_lost|refused|slot latched)/.test(result);
 }
 
+// The rows stay in place and only their contents change: a poll that
+// rebuilt them would drop a click or the focus halfway.
+let nodeRows = null;    // Map node -> row, null before the first status
+
 function renderNodes() {
-  const table = $('node-table');
-  const body = table.querySelector('tbody');
-  body.textContent = '';
   const nodes = (status.state && status.state.nodes) || [];
-  if (!nodes.length) {
-    emptyRow(table, 9, 'No node is present: no plane answers, or no slot ' +
-      'holds a module. Settings for absent nodes are kept on the Nodes page.');
-    return;
+  if (!nodeRows || nodes.length !== nodeRows.size || nodes.some((n) => !nodeRows.has(n.node))) {
+    const table = $('node-table');
+    table.querySelector('tbody').textContent = '';
+    nodeRows = new Map(nodes.map((n) => [n.node, nodeRow(table, n.node)]));
+    if (!nodes.length) {
+      emptyRow(table, 9, 'No node is present: no plane answers, or no slot ' +
+        'holds a module. Settings for absent nodes are kept on the Nodes page.');
+    }
   }
-  for (const n of nodes) {
-    const tr = document.createElement('tr');
-    cell(tr, n.node);
-    cell(tr, n.name);
-    cell(tr, n.busy ? n.power + ' (busy)' : n.power,
-      n.busy ? 'state-busy' : POWER_CLASS[n.power] || '');
-    cell(tr, n.host, HOST_CLASS[n.host] || '');
-    cell(tr, n.w);
-    cell(tr, n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C');
-    const faults = (n.faults || []).slice();
-    if (n.id_fault) { faults.push('module_id'); }
-    cell(tr, faults.length ? faults.join(', ') : '-',
-      faults.length ? 'state-fault' : 'dim');
-    cell(tr, jobText(n.last_job), n.last_job && n.last_job.result
-      && badOutcome(n.last_job.result) ? 'state-fault' : '');
-    tr.appendChild(actionCell(n));
-    body.appendChild(tr);
+  for (const n of nodes) { fillNodeRow(nodeRows.get(n.node), n); }
+  fillNodeMenu();
+}
+
+function nodeRow(table, node) {
+  const tr = document.createElement('tr');
+  for (let i = 0; i < 8; i++) { cell(tr, ''); }
+  const acts = document.createElement('div');
+  acts.className = 'row';
+  for (const [verb] of NODE_BUTTONS) {
+    const b = document.createElement('button');
+    b.className = 'small';
+    b.textContent = verb;
+    b.onclick = () => nodeAction(node, verb);
+    acts.appendChild(b);
+  }
+  const more = document.createElement('button');
+  more.className = 'small more';
+  more.textContent = '...';
+  more.setAttribute('aria-label', `More actions for node ${node}`);
+  more.popoverTargetElement = $('node-menu');
+  more.onclick = () => placeNodeMenu(node, more);
+  acts.appendChild(more);
+  cell(tr, '').appendChild(acts);
+  table.querySelector('tbody').appendChild(tr);
+  return tr;
+}
+
+function fillNodeRow(tr, n) {
+  const faults = (n.faults || []).slice();
+  if (n.id_fault) { faults.push('module_id'); }
+  const bad = n.last_job && n.last_job.result && badOutcome(n.last_job.result);
+  [
+    [n.node], [n.name],
+    [n.busy ? n.power + ' (busy)' : n.power,
+      n.busy ? 'state-busy' : POWER_CLASS[n.power]],
+    [n.host, HOST_CLASS[n.host]],
+    [n.w],
+    [n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C'],
+    [faults.length ? faults.join(', ') : '-', faults.length ? 'state-fault' : 'dim'],
+    [jobText(n.last_job), bad ? 'state-fault' : ''],
+  ].forEach(([value, cls], i) => {
+    const td = tr.cells[i];
+    if (td.textContent !== text(value)) { td.textContent = text(value); }
+    td.className = cls || '';
+  });
+  const buttons = tr.cells[8].querySelectorAll('button');
+  buttons.forEach((b, i) => {
+    b.disabled = !!n.busy;
+    show(b, !(NODE_BUTTONS[i] && NODE_BUTTONS[i][1]) || n.front_panel);
+  });
+}
+
+// One menu for all rows, outside the table. The browser opens it, and
+// closes it on Escape or a click elsewhere (`popover`).
+let menuNode = null;
+
+function menuTarget() {
+  return ((status.state && status.state.nodes) || []).find((n) => n.node === menuNode);
+}
+
+function placeNodeMenu(node, opener) {
+  menuNode = node;
+  fillNodeMenu();
+  const at = opener.getBoundingClientRect();
+  const up = at.bottom > window.innerHeight / 2;
+  const s = $('node-menu').style;
+  s.right = Math.max(8, document.documentElement.clientWidth - at.right) + 'px';
+  s.top = up ? 'auto' : at.bottom + 4 + 'px';
+  s.bottom = up ? window.innerHeight - at.top + 4 + 'px' : 'auto';
+}
+
+function fillNodeMenu() {
+  const n = menuTarget();
+  if (menuNode !== null) {
+    $('node-menu-head').textContent = `Node ${menuNode}` +
+      (n ? ` - ${n.name}${n.busy ? ' (busy)' : ''}` : ' is gone');
+  }
+  for (const b of $('node-menu').querySelectorAll('button')) {
+    b.disabled = !n || !!n.busy;
+    show(b, !b.dataset.panel || !!(n && n.front_panel));
   }
 }
 
-function actionCell(n) {
-  const td = document.createElement('td');
-  const row = document.createElement('div');
-  row.className = 'row';
-  for (const [verb, label, panel] of NODE_BUTTONS) {
-    if (panel && !n.front_panel) { continue; }
-    const b = document.createElement('button');
-    b.className = 'small';
-    b.textContent = label;
-    b.disabled = !!n.busy;
-    b.onclick = () => nodeAction(n.node, verb);
-    row.appendChild(b);
-  }
-  const sel = document.createElement('select');
-  const head = document.createElement('option');
-  head.value = '';
-  head.textContent = 'more...';
-  sel.appendChild(head);
-  for (const [verb, label, panel] of NODE_VERBS) {
-    if (panel && !n.front_panel) { continue; }
-    const o = document.createElement('option');
-    o.value = verb;
-    o.textContent = label;
-    sel.appendChild(o);
-  }
-  sel.disabled = !!n.busy;
-  sel.onchange = () => {
-    const verb = sel.value;
-    sel.value = '';
-    if (!verb) { return; }
-    if (!window.confirm(`Run ${verb} on node ${n.node} (${n.name})?`)) { return; }
-    nodeAction(n.node, verb);
+for (const item of NODE_MENU) {
+  const b = document.createElement('button');
+  if (item.panel) { b.dataset.panel = '1'; }
+  if (item.danger) { b.className = 'danger-item'; }
+  const hint = document.createElement('small');
+  hint.textContent = item.hint;
+  b.append(item.label, hint);
+  b.onclick = () => {
+    const n = menuTarget();
+    $('node-menu').hidePopover();
+    if (!n) { return; }
+    if (item.ask && !window.confirm(
+      `${item.label} on node ${n.node} (${n.name})? ${item.ask}`)) { return; }
+    nodeAction(n.node, item.verb);
   };
-  row.appendChild(sel);
-  td.appendChild(row);
-  return td;
+  $('node-menu').appendChild(b);
 }
+window.addEventListener('scroll', () => $('node-menu').hidePopover(), { passive: true });
 
 // A node verb becomes a plane job, so the reply is `accepted` with the
 // job id and the outcome lands in state.nodes[i].last_job once the plane
@@ -629,8 +682,8 @@ function renderFwSummary() {
   if (o.validate_left_s !== null && o.validate_left_s !== undefined) {
     row(t, 'validate in', o.validate_left_s + ' s');
   }
-  row(t, 'version', ident.fw);
-  row(t, 'key id', o.key_id);
+  row(t, 'version', fwName(status.fw, status.fw_commit));
+  row(t, 'built', status.fw_built);
   row(t, 'cert sha256', ident.cert_sha256);
 }
 
@@ -1457,29 +1510,40 @@ $('modbus-form').onsubmit = async (e) => {
 
 // --- firmware ---------------------------------------------------------
 
+const SLOT_TEXT = {
+  running: 'running', valid: 'previous, can roll back', new: 'boots at next restart',
+  pending_verify: 'not confirmed', invalid: 'failed, rolled back',
+  aborted: 'failed, reset before confirmed', unknown: 'never booted by OTA', empty: 'empty',
+};
+
 async function loadFirmware() {
   const r = await api('GET', '/api/v1/firmware');
-  if (!r.ok) { return; }
-  const fw = r.data;
+  if (r.ok) { renderFirmware(r.data); }
+  loadCrash();
+}
+
+// Also from every status poll, so the countdown runs.
+function renderFirmware(fw) {
   const body = $('slot-table').querySelector('tbody');
   body.textContent = '';
   for (const s of fw.slots) {
     const tr = document.createElement('tr');
-    for (const v of [s.label, s.state, s.version, (s.size / 1024).toFixed(0) + ' KiB']) {
-      const td = document.createElement('td'); td.textContent = text(v); tr.appendChild(td);
-    }
+    const running = s.state === 'running';
+    cell(tr, s.label);
+    cell(tr, (SLOT_TEXT[s.state] || s.state) + (running ? `, ${fw.state}` : ''),
+      running ? 'state-on' : '');
+    cell(tr, s.version || '-');
+    cell(tr, s.commit, 'mono');
+    cell(tr, s.built ? s.built.replace('T', ' ').replace('Z', ' UTC') : '-');
+    cell(tr, s.image || '-', 'mono');
     body.appendChild(tr);
   }
-  $('fw-running').textContent = text(fw.running);
-  $('fw-state').textContent = text(fw.state);
-  $('fw-key').textContent = text(fw.key_id);
   $('fw-validate').textContent =
     fw.validate_left_s === null || fw.validate_left_s === undefined
       ? '' : ` for another ${fw.validate_left_s} s`;
   show($('fw-pending'), !!fw.pending_verify);
   $('fw-rollback').disabled = !fw.rollback_available;
   $('fw-mark-valid').disabled = !fw.pending_verify;
-  loadCrash();
 }
 
 // The crash record on the Firmware page: the whole record and the

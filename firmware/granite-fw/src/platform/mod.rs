@@ -51,6 +51,7 @@ use esp_idf_svc::sys::{
 use granite_core::api::MqttStatus;
 use granite_core::config::{Config, LogLevel, Section, Secrets};
 use granite_core::hal::{BootReason, Clock, HalResult, LinkError, PlaneLink, Reboot};
+use granite_core::image::{BUILD_TAG_LEN, build_tag};
 use granite_core::msg::Event;
 use granite_core::observed::Observed;
 
@@ -67,6 +68,14 @@ pub const FW_COMMIT: &str = env!("GRANITE_GIT_COMMIT");
 
 /// When the image was built, ISO 8601 UTC (`build.rs`).
 pub const FW_BUILT: &str = env!("GRANITE_BUILD_ISO");
+
+/// Commit and build time at a fixed offset in the image, so whichever
+/// image runs can say what the other OTA slot holds
+/// (`granite_core::image`). The linker script puts this section right
+/// behind the app descriptor.
+#[used]
+#[unsafe(link_section = ".rodata_custom_desc")]
+static BUILD_TAG: [u8; BUILD_TAG_LEN] = build_tag(FW_COMMIT, FW_BUILT);
 
 /// PBKDF2 iterations for the admin password (ADR component 8).
 pub const PBKDF2_ITERS: u32 = 20_000;

@@ -11,6 +11,7 @@ use granite_core::api::{
 };
 use granite_core::config::{Config, Secrets, Section};
 use granite_core::dispatch::{DispatchCtx, SideEffect, dispatch};
+use granite_core::image::SlotState;
 use granite_core::hal::BootReason;
 use granite_core::jobs::JobLog;
 use granite_core::msg::{Command, CommandKind, EventKind, Reply};
@@ -116,9 +117,11 @@ impl Platform for FakePlatform {
             validate_left_s: None,
             slots: vec![SlotInfo {
                 label: String::from("ota_0"),
-                state: String::from("running"),
+                state: SlotState::Running,
                 version: String::from("0.1.0-test"),
+                commit: Some(String::from("a867b9c")),
                 size: 3_997_696,
+                ..SlotInfo::default()
             }],
             key_id: String::from("deadbeef"),
             rollback_available: true,
@@ -1304,6 +1307,11 @@ fn a_firmware_upload_streams_into_the_sink() {
         .go(ApiRequest::new(Method::Get, "/api/v1/firmware")
             .with_auth(Auth::Session(session.clone())));
     assert_eq!(body_json(&r)["key_id"], "deadbeef");
+    let slot = &body_json(&r)["slots"][0];
+    assert_eq!(slot["state"], "running");
+    assert_eq!(slot["version"], "0.1.0-test");
+    assert_eq!(slot["commit"], "a867b9c");
+    assert!(slot["built"].is_null());
 
     let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/firmware/rollback")
         .with_auth(Auth::Session(session.clone())));

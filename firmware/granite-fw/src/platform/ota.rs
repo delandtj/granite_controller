@@ -37,7 +37,7 @@
 //! replacement: a controller whose planes are unplugged still has to be
 //! able to take a firmware update.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -45,17 +45,22 @@ use std::time::Duration;
 
 use esp_idf_svc::http::client::{Configuration as HttpConfiguration, EspHttpConnection};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
-use esp_idf_svc::ota::{EspOta, Slot, SlotState};
+use esp_idf_svc::ota::{EspOta, Slot, SlotState as IdfSlotState};
 use esp_idf_svc::sys::{
     EspError, esp, esp_ota_abort, esp_ota_begin, esp_ota_end, esp_ota_get_next_update_partition,
     esp_ota_get_running_partition, esp_ota_get_state_partition, esp_ota_handle_t,
-    esp_ota_img_states_t, esp_ota_img_states_t_ESP_OTA_IMG_NEW,
-    esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY, esp_ota_set_boot_partition, esp_ota_write,
-    esp_partition_t, mbedtls_sha256_context, mbedtls_sha256_finish, mbedtls_sha256_free,
+    esp_ota_img_states_t, esp_ota_img_states_t_ESP_OTA_IMG_ABORTED,
+    esp_ota_img_states_t_ESP_OTA_IMG_INVALID, esp_ota_img_states_t_ESP_OTA_IMG_NEW,
+    esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY, esp_ota_img_states_t_ESP_OTA_IMG_VALID,
+    esp_ota_set_boot_partition, esp_ota_write, esp_partition_find_first, esp_partition_read,
+    esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0,
+    esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_1, esp_partition_t,
+    esp_partition_type_t_ESP_PARTITION_TYPE_APP, mbedtls_sha256_context, mbedtls_sha256_finish, mbedtls_sha256_free,
     mbedtls_sha256_init, mbedtls_sha256_starts, mbedtls_sha256_update,
 };
 use esp_idf_svc::tls::X509;
-use granite_core::api::{OtaFinish, OtaSink as ApiOtaSink};
+use granite_core::api::{OtaFinish, OtaSink as ApiOtaSink, SlotInfo};
+use granite_core::image::{HEADER_LEN, SlotState, parse_header};
 use granite_core::link_kind::{TagError, TagScan};
 use granite_core::msg::{Event, EventKind};
 
@@ -133,6 +138,19 @@ static STATE: AtomicU8 = AtomicU8::new(4); // Unknown
 /// The OTA state of the running image, for `status`, `/id` and the LED.
 pub fn ota_state() -> OtaState {
     OtaState::from_code(STATE.load(Ordering::Relaxed))
+}
+
+/// Uptime in seconds at which the probation window closes.
+static PROBATION_END_S: AtomicU32 = AtomicU32::new(0);
+
+/// Seconds left to confirm the running image, `None` when it is not on
+/// probation.
+pub fn validate_left_s() -> Option<u32> {
+    (ota_state() == OtaState::Pending).then(|| {
+        PROBATION_END_S
+            .load(Ordering::Relaxed)
+            .saturating_sub((super::now_ms() / 1000) as u32)
+    })
 }
 
 /// Readiness flags of the probation ladder.
@@ -244,16 +262,16 @@ fn slot_label(slot: &Slot) -> String {
     slot.label.as_str().to_string()
 }
 
-fn state_name(state: SlotState) -> &'static str {
+fn state_name(state: IdfSlotState) -> &'static str {
     match state {
         // No `factory` partition in the current table, so this arm is
         // only reachable on a board still on the old layout (and is
-        // required anyway: `SlotState` is esp-idf-svc's).
-        SlotState::Factory => "factory",
-        SlotState::Valid => "valid",
-        SlotState::Invalid => "invalid",
-        SlotState::Unverified => "unverified",
-        SlotState::Unknown => "unknown",
+        // required anyway: `IdfSlotState` is esp-idf-svc's).
+        IdfSlotState::Factory => "factory",
+        IdfSlotState::Valid => "valid",
+        IdfSlotState::Invalid => "invalid",
+        IdfSlotState::Unverified => "unverified",
+        IdfSlotState::Unknown => "unknown",
     }
 }
 
@@ -279,9 +297,78 @@ pub fn info() -> Result<OtaInfo, EspError> {
     })
 }
 
+/// Both OTA slots, for the Firmware page: what is in each and what it is
+/// in. One short flash read per slot; the image is not verified, that
+/// takes a second and `status` is polled.
+pub fn slots() -> Vec<SlotInfo> {
+    let running = unsafe { esp_ota_get_running_partition() };
+    [
+        esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0,
+        esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_1,
+    ]
+    .into_iter()
+    .filter_map(|subtype| {
+        let partition = unsafe {
+            esp_partition_find_first(
+                esp_partition_type_t_ESP_PARTITION_TYPE_APP,
+                subtype,
+                core::ptr::null(),
+            )
+        };
+        if partition.is_null() {
+            return None;
+        }
+        let mut header = [0u8; HEADER_LEN];
+        let read = esp!(unsafe {
+            esp_partition_read(partition, 0, header.as_mut_ptr().cast(), header.len())
+        });
+        let image = read.ok().and_then(|()| parse_header(&header));
+        let state = if partition == running {
+            SlotState::Running
+        } else if image.is_none() {
+            SlotState::Empty
+        } else {
+            img_state(partition).map_or(SlotState::Unknown, slot_state)
+        };
+        let image = image.unwrap_or_default();
+        Some(SlotInfo {
+            label: partition_label(partition),
+            state,
+            version: image.version,
+            commit: image.commit,
+            built: image.built,
+            image: image.image,
+            size: unsafe { (*partition).size },
+        })
+    })
+    .collect()
+}
+
+/// `otadata`'s word for a slot. Comparisons, not a pattern: see
+/// [`is_pending_verify`].
+fn slot_state(raw: esp_ota_img_states_t) -> SlotState {
+    if raw == esp_ota_img_states_t_ESP_OTA_IMG_NEW {
+        SlotState::New
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY {
+        SlotState::PendingVerify
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_VALID {
+        SlotState::Valid
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_INVALID {
+        SlotState::Invalid
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_ABORTED {
+        SlotState::Aborted
+    } else {
+        SlotState::Unknown
+    }
+}
+
 /// Raw `esp_ota_img_states_t` of the running partition.
 fn running_img_state() -> Option<esp_ota_img_states_t> {
-    let partition = unsafe { esp_ota_get_running_partition() };
+    img_state(unsafe { esp_ota_get_running_partition() })
+}
+
+/// Raw `esp_ota_img_states_t` of a partition, `None` without a record.
+fn img_state(partition: *const esp_partition_t) -> Option<esp_ota_img_states_t> {
     if partition.is_null() {
         return None;
     }
@@ -388,6 +475,10 @@ pub fn start(t_validate_s: u32, events: Option<Sender<Event>>, nvs: Option<EspDe
     }
 
     let window = if t_validate_s == 0 { 600 } else { t_validate_s };
+    PROBATION_END_S.store(
+        ((super::now_ms() / 1000) as u32).saturating_add(window),
+        Ordering::Relaxed,
+    );
     arm_rtc_watchdog(window.saturating_add(GUARD_MARGIN_S));
     log::warn!(
         "ota: this image is on probation, {window} s to confirm (RTC watchdog at {} s)",

@@ -815,10 +815,9 @@ impl Sim {
                 .iter_mut()
                 .find(|s| s.label == done.slot)
             {
-                slot.state = String::from("pending_verify");
+                slot.state = granite_core::image::SlotState::New;
                 slot.version = String::from("uploaded");
             }
-            self.platform.ota.rollback_available = true;
             self.platform.log_line(
                 "info",
                 format!("{} bytes written to {}", done.bytes, done.slot),

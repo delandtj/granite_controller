@@ -461,10 +461,17 @@ pub struct MqttStatus {
 pub struct SlotInfo {
     /// Partition label (`ota_0`, `ota_1`).
     pub label: String,
-    /// `running`, `valid`, `pending_verify`, `invalid`, `aborted`, `empty`.
-    pub state: String,
-    /// Firmware version in the slot, when it could be read.
+    /// What the slot is in.
+    pub state: crate::image::SlotState,
+    /// Firmware version in the slot, empty when it holds no image.
     pub version: String,
+    /// Commit the image was built from; `None` for an image without a
+    /// build tag ([`crate::image`]).
+    pub commit: Option<String>,
+    /// Build time, ISO 8601 UTC; `None` like `commit`.
+    pub built: Option<String>,
+    /// First 16 hex digits of the image's ELF SHA-256, empty without one.
+    pub image: String,
     /// Partition size in bytes.
     pub size: u32,
 }
@@ -483,7 +490,9 @@ pub struct OtaStatus {
     pub validate_left_s: Option<u32>,
     /// Every partition that can hold an app.
     pub slots: Vec<SlotInfo>,
-    /// Key id of the signing key this image trusts.
+    /// First 16 hex digits of the running image's ELF SHA-256. Not a
+    /// signing key: the name is kept because the crash record and scripts
+    /// refer to it.
     pub key_id: String,
     /// True when a previous image can be booted again.
     pub rollback_available: bool,

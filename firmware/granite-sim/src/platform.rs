@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use granite_core::image::SlotState;
 use granite_core::api::{
     Identity, MqttStatus, NetControl, NetStatus, OtaFinish, OtaSink, OtaStatus, Platform, Rng,
     SlotInfo, StagedInfo, Store,
@@ -107,15 +108,18 @@ impl SimPlatform {
                 slots: vec![
                     SlotInfo {
                         label: String::from("ota_0"),
-                        state: String::from("running"),
+                        state: SlotState::Running,
                         version: scenario.fw.clone(),
+                        commit: Some(String::from("a867b9c")),
+                        built: Some(String::from("2026-12-27T20:17:00Z")),
+                        image: String::from("5ca1ab1e00000001"),
                         size: 3_997_696,
                     },
                     SlotInfo {
                         label: String::from("ota_1"),
-                        state: String::from("empty"),
-                        version: String::new(),
+                        state: SlotState::Empty,
                         size: 3_997_696,
+                        ..SlotInfo::default()
                     },
                 ],
                 key_id: String::from("sim-no-signing-key"),

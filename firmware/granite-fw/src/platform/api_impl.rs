@@ -25,8 +25,9 @@ use std::sync::{Arc, Mutex};
 
 use granite_core::api::{
     Identity as ApiIdentity, MqttStatus, NetControl, NetStatus as ApiNetStatus, OtaStatus,
-    Platform as ApiPlatform, Rng, SlotInfo, StagedInfo, Store as ApiStore,
+    Platform as ApiPlatform, Rng, StagedInfo, Store as ApiStore,
 };
+use granite_core::image::SlotState;
 use granite_core::config::{Section, Secrets, SwitchId};
 use granite_core::dispatch::{SwitchRequest, SwitchVerb};
 use granite_core::hal::BootReason;
@@ -104,30 +105,22 @@ impl ApiPlatform for PlatformApi {
 
     fn ota(&self) -> OtaStatus {
         let state = ota::ota_state();
-        match ota::info() {
-            Ok(info) => OtaStatus {
-                running: info.running,
-                state: state.as_str().to_string(),
-                pending_verify: state == ota::OtaState::Pending,
-                validate_left_s: None,
-                slots: vec![SlotInfo {
-                    label: info.next,
-                    state: String::from("next"),
-                    version: String::new(),
-                    size: 0,
-                }],
-                key_id: super::app_elf_sha256_short(),
-                rollback_available: info.last_invalid.is_none(),
-            },
-            Err(e) => OtaStatus {
-                running: String::new(),
-                state: format!("unreadable: {e}"),
-                pending_verify: false,
-                validate_left_s: None,
-                slots: Vec::new(),
-                key_id: super::app_elf_sha256_short(),
-                rollback_available: false,
-            },
+        let slots = ota::slots();
+        OtaStatus {
+            running: slots
+                .iter()
+                .find(|s| s.state == SlotState::Running)
+                .map(|s| s.label.clone())
+                .unwrap_or_default(),
+            state: state.as_str().to_string(),
+            pending_verify: state == ota::OtaState::Pending,
+            validate_left_s: ota::validate_left_s(),
+            key_id: super::app_elf_sha256_short(),
+            // Only an image that proved itself: ESP-IDF refuses an empty
+            // or failed slot, and one that was never booted is not
+            // "previous".
+            rollback_available: slots.iter().any(|s| s.state == SlotState::Valid),
+            slots,
         }
     }
 

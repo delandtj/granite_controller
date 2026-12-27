@@ -27,11 +27,10 @@ and commit `dist/` with the change. `./build.sh --check` fails when
 `dist/` is stale, which is what CI should call.
 
 The script also enforces the 100 KB uncompressed budget from ADR 0001
-("the HTTP assets (gzip'd, under 100 KB)"). Current size: 97607 bytes
-raw, 27607 gzipped (`index.html` 31333 -> 8586, `app.js` 61582 ->
-17434, `style.css` 4692 -> 1587), so there is about 4.7 KB of raw
-budget left: the next page that needs a form of its own probably costs
-more than that. `--check` still writes the fresh
+("the HTTP assets (gzip'd, under 100 KB)"). Current size: 101371 bytes
+raw, 28941 gzipped (`index.html` 31384 -> 8603, `app.js` 64470 -> 18530,
+`style.css` 5517 -> 1808), so there is about 1 KB of raw budget left:
+the next page that needs a form of its own does not fit. `--check` still writes the fresh
 `dist/`; what it adds is a non-zero exit when what was committed did
 not match.
 

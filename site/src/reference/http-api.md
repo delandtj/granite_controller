@@ -61,7 +61,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | PUT | `/api/v1/rules` | yes | `{"rules":[..]}` or a bare array |
 | POST | `/api/v1/rules/<id>/ack` | yes | Acknowledge a manual rule |
 | POST | `/api/v1/probes/scan` | yes | Walk the 1-wire bus again: `accepted` at once, the controller walks the bus within a second and logs the ROM ids it found (see the MQTT `probe_scan`) |
-| GET | `/api/v1/firmware` | yes | `{running, state, pending_verify, validate_left_s, slots[{label,state,version,size}], key_id, rollback_available}` |
+| GET | `/api/v1/firmware` | yes | `{running, state, pending_verify, validate_left_s, slots[{label,state,version,commit,built,image,size}], key_id, rollback_available}`. Slot `state`: `running`, `valid`, `new` (boots at the next restart), `pending_verify`, `invalid`, `aborted`, `unknown` (an image the OTA records say nothing about), `empty`. `commit` and `built` are null for an image from before 2026-12-27; `image` and `key_id` are the first 16 hex of the ELF SHA-256 |
 | POST | `/api/v1/firmware/upload` | yes | Raw `.bin` body -> `{ok, slot, bytes, reboot_required}`; 503 while another update or a switch page read holds the controller's memory |
 | POST | `/api/v1/firmware/rollback` | yes | Mark the running image invalid and reboot into the other slot |
 | POST | `/api/v1/firmware/mark-valid` | yes | End probation early |
