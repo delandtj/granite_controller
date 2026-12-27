@@ -51,58 +51,96 @@ socket, 20 MHz filter, 10x probe:
 |---|---|---|
 | 15:49:05 | 0 | user touched a coil |
 | 16:06:16, 16:08:10 | 0 and 3, same moment | user at the bench with the scope |
-| 16:15:32 | 0 1 2 3, same moment | **not known**, asked, no answer yet |
+| 16:15:32 | 0 1 2 3, same moment | **not known** |
+| 17:07:06 | 0 1 2 3, same moment, after 25 min with all 8 modules on | **not known** |
 
-16:35 to 16:40: units 0-2 with their modules on, no reset. No clean
-hands-off hour yet. **The margin is thin** (user: "a harbinger of future
-worries"), so quiet alone is not the pass mark: it has to survive touching.
+All of these are without the cap plug (below). **Quiet alone is not the pass
+mark** (user: resets on touching are "a harbinger of future worries"): it has
+to survive touching.
 
-### Bench state at 16:46
+### The cap plug: no reset since it is in
 
-- Core UID 00270027-31355106-32363533, address 0x30, image 428a0c4, the
-  10 nF fitted, R11 blob removed. Controller granite-b52b8f at
-  192.168.64.163 (web password: docs/handoff-archive.md).
-- Four units, all with two modules, **XT60s in, all 8 modules on**, idle,
-  about 2 W each. A cold start always brings every slot up ON.
-- Units 0-2 have no cap of their own. **Unit 3, the last one, has 10 nF
-  across R30** (EXP_RSTN to GND at U5).
-- Up since 16:41:24. A watch runs until about 19:35 in the old session.
+A plug in the open chain socket of the last unit: 10 nF pin 1 to pin 7
+(EXP_RSTN) and 10 nF pin 13 to pin 7 (3V3), all in the row with the square
+pad. Core with its 10 nF, U2 on, 48 V:
 
-### Open question: the board from the shelf
+| Run | Setup | Result |
+|---|---|---|
+| 17:40:44 to 18:14 | unit 2 had its own cap across R30, XT60s out | 0 resets |
+| 18:15:17 to 18:50 | **no unit with its own cap**, XT60s out, about 1 min of touching at 18:49 | 0 resets |
+| from 18:52:16 | same, XT60s in, modules off, controller USB out | 0 resets at 19:03 |
 
-A fresh board without a cap did not answer at all in last place; the capped
-board in the same place does. Two things differ, the board and the cap, so
-it is **not** shown to be bad. (Earlier the noise alone kept a good board
-away completely.) To settle it: that board in position 2, capped board last.
-Answers = board good, and the last place needs a cap.
+**The touching at 18:49 does not count as a pass**: the ST-LINK on the core
+and the controller's USB were both in the PC, which ties GND to LINK_GND
+through the PC. Repeat it with neither. The same setup without the plug has
+not been run either, so the plug is the likely, not the proven, difference.
 
-One other board really has a bad U5: silent in positions 0, 1 and 2 even
-with U2 off, while its three current monitors answer. Reflow U5's top edge.
+### Bench state at 19:03
+
+- Core UID 00270027-31355106-32363533, address 0x30, image 428a0c4, 10 nF
+  fitted, R11 blob removed. Controller granite-b52b8f at 192.168.64.163 (web
+  password: docs/handoff-archive.md), powered by the core.
+- Four units without own caps, plug and both JP301 jumpers on the last one,
+  **XT60s in (48.2 V on all four)**, 8 modules present, all off. A cold start
+  can bring every slot up ON.
+- Not confirmed: that the ST-LINK's wires are off the core.
+
+### Two units with a bad U5
+
+Expander silent in every position tried on the quiet 3.3 V (48 V off, U2
+off), while the three current monitors answer. The second one, from the
+shelf, was tried in positions 3, 2 and 1; the boards it swapped with answered
+in the same places. Two of roughly ten tried, if the user confirms they are
+two different boards. Keep both unrepaired until they were looked at under
+the microscope (U5's top edge: INT, 3V3, SDA, SCL, RESET, 3V3, ADDR, GND from
+the left): it may be an assembly fault to raise with JLC.
 
 ### Next, in this order
 
-1. The shelf board test above (48 V and XT60s off for every change).
-2. **Cap plug** for the open chain socket of the last unit: 10 nF pin 1 to
-   pin 7 (EXP_RSTN) and 10 nF pin 13 to pin 7 (3V3). All in the row with the
-   square pad. Not two in series (5 nF). If it holds without a cap on the
-   unit: one plug per block and the 50 units stay as they are.
-3. A hands-off hour: no scope, no stick.
-4. 10 ohm (4.7-22) in series with C13 on the core's back; repeat.
-5. **Touch test**, the pass mark: ten touches each on the core's coils, the
-   chain cable and every unit, resets counted from the log. Zero = pass.
-6. Then the cap on the first core (UID 00420047-..., 0x37), same test.
-7. All ~50 units tested four at a time before they go into a pod (U2 off,
-   3.3 V from the stick). The script is not written.
-8. Firmware: repair a reset expander faster than once a second. An idea,
+1. Touch test with **nothing on the PC** (no ST-LINK, no controller USB):
+   ten touches each on the core's two coils and the chain cables. First with
+   the modules off, then with all 8 nodes on. Zero = pass. Not on the units
+   while the XT60s are in.
+2. Same with the plug out, once, to know what the plug does.
+3. If 1 fails: 10 ohm (4.7-22) in series with C13 on the core's back.
+4. Cap on the first core (UID 00420047-..., 0x37), same test: two cores, not
+   one lucky one.
+5. All units tested four at a time on the stick's 3.3 V before they go into a
+   pod. Pull the 3.3 V wire before each swap. The script is not written.
+6. Firmware: repair a reset expander faster than once a second. An idea,
    nothing designed.
 
-### Core rev C12 (branch core-rev-c12, d4d383a, not pushed, NOT ordered)
+If it passes, today's boards are usable per block with: 10 nF on the core
+(C31 lower end to C29 lower end) and one plug. Three 1206, 50 V or more, per
+block, 18 per pod of 6 blocks.
+
+### How many boards, and the next unit revision
+
+User, 2026-12-27: a container has **6 pods**; the 50 units are for one
+container and fill 2 of its 6 pods. More units follow, and what goes into the
+pods will change: other blocks, other mainboards. So the fixes go into the
+unit design now, not as a plug. (docs/container-power.md still says 2 pods
+of 48 nodes per container: ask before changing its power sums.)
+
+For the next unit order, proposed, not drawn, on **every** unit so that all
+boards are the same and any board can be last:
+
+- 10 nF from U5's RESET pin to GND, at the pin, and about 1 kOhm in series
+  between the bused EXP_RSTN and that pin. R30 (10k pull-up) then belongs on
+  the bus side.
+- 10 nF + 1 uF on 3V3 to GND at the chain connector.
+- ADR 0005 decision 4 already asks for the cap at R30; the series resistor
+  and the 3V3 caps are new. The core's 5 ms reset pulse is long enough.
+
+### Core rev C12 (branch core-rev-c12, NOT ordered)
 
 Checked out in ../granite-core-rev-c12. The user needs 12 cores and wants to
 order soon; latest order date not known. Recommendation given, not decided:
 make 2 first, the other 10 once those pass the touch test.
 
 - C36 10 nF 1 kV across the gap beside L2; R27 10R in series with C13.
+- R304 1k from EXP_RSTN to 3V3 at the chain connector (added 19:02): the bus
+  only had the units' 10k each. The MCU pin sinks 3.3 mA for it.
 - Empty: C37 (second cap), R28 / C38 (snubber on SW2), JP2 + J4 (U2 off,
   external 12 V, 12.5 V max), J7 (SWD on 2.54 mm: RST CLK DIO GND 3V3).
 - Layout: SW2 had a 25 mm ring on B around U2 to reach R13, gone now; C12
