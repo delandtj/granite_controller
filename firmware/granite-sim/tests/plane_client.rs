@@ -1415,7 +1415,7 @@ fn an_expander_that_resets_mid_run_is_noticed_and_undone() {
         harness.node(3).power
     );
     // The other slot of the unit lost nothing, so there is no `pgd_lost`
-    // to make the client fetch the log by itself: ask for it.
+    // for it. The reset itself makes the client read the log.
     assert!(!harness.saw(|e| matches!(
         e,
         ClientEvent::Node {
@@ -1423,7 +1423,6 @@ fn an_expander_that_resets_mid_run_is_noticed_and_undone() {
             ..
         }
     )));
-    assert!(harness.client.request_plane_log(0x30));
     assert!(
         harness.run_until(5_000, |h| h
             .log_lines(0x30)
