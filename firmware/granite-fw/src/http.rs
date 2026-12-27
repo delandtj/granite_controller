@@ -39,7 +39,7 @@
 use std::ffi::CString;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::io::Write as _;
@@ -56,6 +56,7 @@ use granite_core::api::{
 use granite_core::config::Config;
 use granite_core::msg::{Command, Event, Reply};
 use granite_core::observed::Observed;
+use granite_core::servers::{self, Servers, ServersAction, ServersEvent};
 
 use crate::platform::EventBus;
 
@@ -350,7 +351,7 @@ impl HttpCtx {
     ///     https_port: 443,
     ///     http_port: 80,
     /// };
-    /// let handle = http::start(ctx)?;
+    /// http::run(ctx);
     /// ```
     /// `boot` is this run's boot id, which every command id the API
     /// hands out carries and `GET /id` publishes (ADR 0009
@@ -377,8 +378,22 @@ struct Kept {
 }
 unsafe impl Send for Kept {}
 
-/// The running servers and what it takes to start them again.
-static RUNNING: Mutex<(Option<Kept>, Option<HttpCtx>)> = Mutex::new((None, None));
+/// The servers and what it takes to start them again.
+struct Web {
+    /// Where they are (`granite_core::servers` is the state machine).
+    stage: Servers,
+    /// The handles, while they run.
+    kept: Option<Kept>,
+    /// Set by [`run`].
+    ctx: Option<HttpCtx>,
+}
+
+/// Not held while the servers start or stop: stopping waits for handlers.
+static WEB: Mutex<Web> = Mutex::new(Web {
+    stage: Servers::Off,
+    kept: None,
+    ctx: None,
+});
 
 /// Requests being served right now, on either server.
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
@@ -399,11 +414,59 @@ impl Drop for InFlight {
     }
 }
 
-/// Hand the running servers over, so that [`pause`] can stop them.
-pub fn keep(handle: HttpHandle, ctx: HttpCtx) {
-    if let Ok(mut running) = RUNNING.lock() {
-        *running = (Some(Kept { _servers: handle }), Some(ctx));
+/// One step, and what it asks for. `handle` comes with a start that worked.
+fn feed(event: ServersEvent, handle: Option<HttpHandle>) {
+    let (action, ctx, old) = {
+        let mut web = WEB.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stage, action) = servers::step(web.stage, event, crate::platform::now_ms());
+        web.stage = stage;
+        if let Some(handle) = handle {
+            web.kept = Some(Kept { _servers: handle });
+        }
+        let old = if action == Some(ServersAction::Stop) {
+            web.kept.take()
+        } else {
+            None
+        };
+        (action, web.ctx.clone(), old)
+    };
+    // Stops them, outside the lock.
+    drop(old);
+    if action != Some(ServersAction::Start) {
+        return;
     }
+    let started = match ctx {
+        Some(ctx) => start(ctx),
+        None => Err(anyhow::anyhow!("nothing to serve yet")),
+    };
+    match started {
+        Ok(handle) => {
+            log::info!("http: servers started");
+            feed(ServersEvent::Started { ok: true }, Some(handle));
+        }
+        Err(e) => {
+            log::error!(
+                "http: the servers did not start: {e:#}; trying again in {} s",
+                servers::RETRY_MS / 1000
+            );
+            feed(ServersEvent::Started { ok: false }, None);
+        }
+    }
+}
+
+/// Start both servers. They are kept here, so that [`pause`] can stop them,
+/// and [`tick`] starts them later when that fails now: a board without its
+/// page is still reachable over the console and MQTT, and must not
+/// reboot-loop.
+pub fn run(ctx: HttpCtx) {
+    WEB.lock().unwrap_or_else(PoisonError::into_inner).ctx = Some(ctx);
+    feed(ServersEvent::Start, None);
+}
+
+/// Try a failed start again when it is due. The config-watch thread calls
+/// this once a pass.
+pub fn tick() {
+    feed(ServersEvent::Tick, None);
 }
 
 /// Stop both servers for the duration of a firmware pull (ADR 0001
@@ -414,42 +477,21 @@ pub fn keep(handle: HttpHandle, ctx: HttpCtx) {
 ///
 /// Returns false, and leaves the servers alone, when a request is being
 /// served: stopping waits for the handlers, and the handler may be the
-/// one that is waiting for this very pull.
+/// one that is waiting for this very pull. After true the caller owes a
+/// [`resume`].
 pub fn pause() -> bool {
     if IN_FLIGHT.load(Ordering::Relaxed) > 0 {
         log::warn!("http: a request is being served, the servers stay up during the pull");
         return false;
     }
-    let kept = match RUNNING.lock() {
-        Ok(mut running) => running.0.take(),
-        Err(_) => None,
-    };
-    match kept {
-        Some(kept) => {
-            drop(kept);
-            log::warn!("http: servers stopped for the firmware pull");
-            true
-        }
-        None => false,
-    }
+    feed(ServersEvent::Pause, None);
+    log::warn!("http: servers stopped for the firmware pull");
+    true
 }
 
 /// Start the servers again after a pull that did not end in a reboot.
 pub fn resume() {
-    let ctx = match RUNNING.lock() {
-        Ok(running) => running.1.clone(),
-        Err(_) => None,
-    };
-    let Some(ctx) = ctx else {
-        return;
-    };
-    match start(ctx.clone()) {
-        Ok(handle) => {
-            keep(handle, ctx);
-            log::warn!("http: servers started again");
-        }
-        Err(e) => log::error!("http: the servers did not start again: {e}"),
-    }
+    feed(ServersEvent::Start, None);
 }
 
 // ---------------------------------------------------------------------
@@ -459,15 +501,21 @@ pub fn resume() {
 /// Start both servers.
 ///
 /// The certificate and the key are leaked on purpose: ESP-IDF's HTTPS
-/// server keeps pointers to them for the lifetime of the server. A
-/// restart after a failed pull ([`resume`]) leaks one more copy, about
-/// 1.5 KB; a pull that works ends in a reboot.
-pub fn start(ctx: HttpCtx) -> anyhow::Result<HttpHandle> {
-    let cert = leak_pem(&ctx.cert_pem).ok_or_else(|| {
-        anyhow::anyhow!("the device certificate PEM contains a NUL byte")
-    })?;
-    let key = leak_pem(&ctx.key_pem)
-        .ok_or_else(|| anyhow::anyhow!("the device key PEM contains a NUL byte"))?;
+/// server keeps pointers to them for the lifetime of the server. Once:
+/// they do not change before a reboot, and a start may be tried again
+/// many times.
+fn start(ctx: HttpCtx) -> anyhow::Result<HttpHandle> {
+    static PAIR: OnceLock<(X509<'static>, X509<'static>)> = OnceLock::new();
+    let (cert, key) = match PAIR.get() {
+        Some(pair) => *pair,
+        None => {
+            let cert = leak_pem(&ctx.cert_pem)
+                .ok_or_else(|| anyhow::anyhow!("the device certificate PEM contains a NUL byte"))?;
+            let key = leak_pem(&ctx.key_pem)
+                .ok_or_else(|| anyhow::anyhow!("the device key PEM contains a NUL byte"))?;
+            *PAIR.get_or_init(|| (cert, key))
+        }
+    };
 
     let mut https_conf = Configuration {
         https_port: ctx.https_port,

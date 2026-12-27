@@ -24,6 +24,8 @@
 //! - [`observed`]: the single sensor snapshot every reader works from.
 //! - [`jobs`]: the plane jobs a command produced, so the ack that
 //!   follows the plane's result can find the command id again.
+//! - [`probation`], [`servers`], [`session`]: whether the running image is
+//!   kept, the web servers, the broker session.
 //! - [`rule_stage`]: where one of those rules is: armed, holding, fired,
 //!   or asking again.
 //! - [`rules`]: up to 16 standalone rules evaluated against the snapshot.
@@ -73,8 +75,11 @@ pub mod msg;
 pub mod node;
 pub mod observed;
 pub mod plane;
+pub mod probation;
 pub mod rule_stage;
 pub mod rules;
+pub mod servers;
+pub mod session;
 pub mod switch;
 
 /// Nodes a controller can serve: 8 planes of 8 slots (ADR 0004

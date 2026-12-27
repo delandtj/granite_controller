@@ -165,6 +165,7 @@ use granite_core::msg::{
     Command, Event, LWT_PAYLOAD, Reply, State, Status, Topics,
 };
 use granite_core::observed::{Observed, Stamped};
+use granite_core::session::{self, BACKOFF_MAX_S, Session, SessionAction, SessionLatch};
 
 use crate::platform::logring::LogRecord;
 
@@ -204,10 +205,6 @@ pub const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 /// sequence those settings allow (a `t_soft_off_s` of an hour included)
 /// plus the plane client's own margin.
 pub const OTA_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// Reconnect ladder, in seconds (ADR component 7: 1 s to 60 s).
-const BACKOFF_MIN_S: u64 = 1;
-const BACKOFF_MAX_S: u64 = 60;
 
 /// Depth of the channel between the esp-mqtt callback and the worker.
 const WIRE_DEPTH: usize = 16;
@@ -536,10 +533,9 @@ fn idle(ctx: &mut MqttCtx, stop: &AtomicBool) {
 /// What the esp-mqtt callback hands the worker. Owned, because the event
 /// it comes from borrows esp-mqtt's buffer.
 enum Wire {
-    /// The session is up.
-    Connected,
-    /// The session is down; esp-mqtt will retry by itself as well.
-    Disconnected,
+    /// The session came or went: look at the latch. Losing one of these
+    /// costs a tick, not the session.
+    Look,
     /// A message on a subscribed topic.
     Message {
         /// Topic, empty when esp-mqtt did not give one.
@@ -549,8 +545,6 @@ enum Wire {
         /// True when this was the whole message.
         complete: bool,
     },
-    /// Transport or protocol error.
-    Error,
 }
 
 /// The broker URL. `mqtts://` is the default; plain `mqtt://` is allowed
@@ -681,8 +675,10 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 
     let (wire_tx, wire_rx) = sync_channel::<Wire>(WIRE_DEPTH);
     let callback_tx = wire_tx.clone();
+    let latch = Arc::new(SessionLatch::new());
+    let callback_latch = Arc::clone(&latch);
     let mut client = EspMqttClient::new_cb(&url, &conf, move |event| {
-        forward(&callback_tx, event.payload());
+        forward(&callback_tx, &callback_latch, event.payload());
     })?;
     log::info!(
         "mqtt worker up: {url} as {client_id}, topics under {}, qos {}",
@@ -694,9 +690,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     let mut pending = Pending::new();
     let mut held: VecDeque<Event> = VecDeque::new();
     let mut held_dropped = 0u32;
-    let mut session = false;
-    let mut backoff_s = BACKOFF_MIN_S;
-    let mut retry_at: Option<u64> = None;
+    let mut link = Session::default();
     let mut next_status = 0u64;
     let mut next_state = 0u64;
     let mut next_config = now_ms() + CONFIG_REFRESH.as_millis() as u64;
@@ -714,97 +708,111 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 
         // 1. The wire. recv_timeout is the loop's only sleep, so a
         //    connect or a command is acted on as soon as it lands.
-        match wire_rx.recv_timeout(TICK) {
-            Ok(first) => {
-                let mut wire = Some(first);
-                while let Some(event) = wire {
-                    match event {
-                        Wire::Connected => {
-                            session = true;
-                            backoff_s = BACKOFF_MIN_S;
-                            retry_at = None;
-                            CONNECTED.store(true, Ordering::Relaxed);
-                            note_connected(&ctx.observed, true);
-                            // A broker session is also proof of
-                            // reachability for the static-config dead-man
-                            // (ADR component 6).
-                            crate::platform::net::note_connection();
-                            if let Err(e) = client.subscribe(&cmd_topic, qos) {
-                                log::error!("mqtt: cannot subscribe to {cmd_topic}: {e}");
-                            }
-                            log::info!("mqtt: connected to {url}");
-                            if let Some(hook) = ctx.on_connect.as_ref() {
-                                hook();
-                            }
-                            // A session on the staged section is the
-                            // confirmation the ADR asks for, when the
-                            // operator ticked the box.
-                            if cfg.mqtt.auto_confirm_on_connect
-                                && let Some(generation) = generation
-                            {
-                                (ctx.confirm_staged)(generation);
-                            }
-                            // What happened while there was no session
-                            // (boot events included), oldest first.
-                            if held_dropped > 0 {
-                                log::warn!(
-                                    "mqtt: {held_dropped} event(s) were dropped while disconnected"
-                                );
-                                held_dropped = 0;
-                            }
-                            while let Some(event) = held.pop_front() {
-                                publish_json(&mut client, &topics.event(), qos, false, &event);
-                            }
-                            // Retained status, state and crash record,
-                            // straight away.
-                            next_status = 0;
-                            next_state = 0;
-                            crash_due = true;
-                            last_state = None;
-                        }
-                        Wire::Disconnected | Wire::Error => {
-                            if session {
-                                log::warn!("mqtt: disconnected from {url}");
-                            }
-                            session = false;
-                            CONNECTED.store(false, Ordering::Relaxed);
-                            note_connected(&ctx.observed, false);
-                            if retry_at.is_none() {
-                                retry_at = Some(now_ms() + backoff_s * 1000);
-                            }
-                        }
-                        Wire::Message {
-                            topic,
-                            data,
-                            complete,
-                        } => {
-                            if !complete {
-                                log::warn!(
-                                    "mqtt: a {} byte message on {topic} arrived in chunks and was dropped; commands must fit in {IN_BUFFER} bytes",
-                                    data.len()
-                                );
-                            } else if topic == cmd_topic || topic.is_empty() {
-                                on_command(
-                                    &data,
-                                    &mut client,
-                                    &topics,
-                                    qos,
-                                    &mut ctx.commands,
-                                    &mut pending,
-                                    &cfg.nodes,
-                                );
-                            } else {
-                                log::debug!("mqtt: ignoring a message on {topic}");
-                            }
-                        }
-                    }
-                    wire = wire_rx.try_recv().ok();
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        let mut wire = match wire_rx.recv_timeout(TICK) {
+            Ok(first) => Some(first),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 anyhow::bail!("the esp-mqtt callback channel is gone");
             }
+        };
+
+        // 1a. The session, before any message that came with it. The
+        //     ladder asks for an earlier attempt than esp-mqtt's own 60 s
+        //     timer and doubles the wait.
+        let (next, action) = session::step(link, latch.get(), now_ms());
+        link = next;
+        match action {
+            Some(SessionAction::Opened) => {
+                CONNECTED.store(true, Ordering::Relaxed);
+                note_connected(&ctx.observed, true);
+                // A broker session is also proof of
+                // reachability for the static-config dead-man
+                // (ADR component 6).
+                crate::platform::net::note_connection();
+                if let Err(e) = client.subscribe(&cmd_topic, qos) {
+                    log::error!("mqtt: cannot subscribe to {cmd_topic}: {e}");
+                }
+                log::info!("mqtt: connected to {url}");
+                if let Some(hook) = ctx.on_connect.as_ref() {
+                    hook();
+                }
+                // A session on the staged section is the
+                // confirmation the ADR asks for, when the
+                // operator ticked the box.
+                if cfg.mqtt.auto_confirm_on_connect
+                    && let Some(generation) = generation
+                {
+                    (ctx.confirm_staged)(generation);
+                }
+                // What happened while there was no session
+                // (boot events included), oldest first.
+                if held_dropped > 0 {
+                    log::warn!(
+                        "mqtt: {held_dropped} event(s) were dropped while disconnected"
+                    );
+                    held_dropped = 0;
+                }
+                while let Some(event) = held.pop_front() {
+                    publish_json(&mut client, &topics.event(), qos, false, &event);
+                }
+                // Retained status, state and crash record,
+                // straight away.
+                next_status = 0;
+                next_state = 0;
+                crash_due = true;
+                last_state = None;
+            }
+            Some(SessionAction::Lost) => {
+                log::warn!("mqtt: no session with {url}");
+                CONNECTED.store(false, Ordering::Relaxed);
+                note_connected(&ctx.observed, false);
+            }
+            Some(SessionAction::Reconnect) => {
+                log::info!(
+                    "mqtt: reconnecting, next attempt in {} s if this one fails",
+                    link.backoff_s
+                );
+                // Safe: the handle is alive for as long as `client` is, and
+                // this is not the esp-mqtt event task.
+                let err = unsafe { esp_mqtt_client_reconnect(client.handle()) };
+                if err != esp_idf_svc::sys::ESP_OK {
+                    log::debug!("mqtt: esp_mqtt_client_reconnect returned {err}");
+                }
+            }
+            None => {}
+        }
+        let session = link.is_up();
+
+        // 1b. The messages.
+        while let Some(event) = wire {
+            match event {
+                Wire::Look => {}
+                Wire::Message {
+                    topic,
+                    data,
+                    complete,
+                } => {
+                    if !complete {
+                        log::warn!(
+                            "mqtt: a {} byte message on {topic} arrived in chunks and was dropped; commands must fit in {IN_BUFFER} bytes",
+                            data.len()
+                        );
+                    } else if topic == cmd_topic || topic.is_empty() {
+                        on_command(
+                            &data,
+                            &mut client,
+                            &topics,
+                            qos,
+                            &mut ctx.commands,
+                            &mut pending,
+                            &cfg.nodes,
+                        );
+                    } else {
+                        log::debug!("mqtt: ignoring a message on {topic}");
+                    }
+                }
+            }
+            wire = wire_rx.try_recv().ok();
         }
 
         let now = now_ms();
@@ -936,24 +944,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
             }
         }
 
-        // 7. The reconnect ladder. esp-mqtt retries on its own 60 s timer;
-        //    this asks for an earlier attempt and doubles the wait.
-        if !session
-            && let Some(at) = retry_at
-            && now >= at
-        {
-            backoff_s = (backoff_s * 2).min(BACKOFF_MAX_S);
-            retry_at = Some(now + backoff_s * 1000);
-            log::info!("mqtt: reconnecting, next attempt in {backoff_s} s if this one fails");
-            // Safe: the handle is alive for as long as `client` is, and
-            // this is not the esp-mqtt event task.
-            let err = unsafe { esp_mqtt_client_reconnect(client.handle()) };
-            if err != esp_idf_svc::sys::ESP_OK {
-                log::debug!("mqtt: esp_mqtt_client_reconnect returned {err}");
-            }
-        }
-
-        // 8. The parts of the configuration that can change under us.
+        // 7. The parts of the configuration that can change under us.
         if now >= next_config {
             next_config = now + CONFIG_REFRESH.as_millis() as u64;
             let next = (ctx.config)();
@@ -992,7 +983,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     // A clean stop is not a crash, and neither is a reconfigure: say so on
     // the retained topic of the broker being left rather than leaving the
     // last will to do it.
-    if session {
+    if link.is_up() {
         publish(
             &mut client,
             &status_topic,
@@ -1007,13 +998,23 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 }
 
 /// The esp-mqtt callback: copy and hand over, never block. A full channel
-/// means the worker is behind, and a dropped wire event is recoverable
-/// (the next tick republishes status and state anyway).
-fn forward(tx: &SyncSender<Wire>, payload: EventPayload<'_, esp_idf_svc::sys::EspError>) {
+/// means the worker is behind: a message is lost then, the state of the
+/// session is not, because that goes into the latch.
+fn forward(
+    tx: &SyncSender<Wire>,
+    latch: &SessionLatch,
+    payload: EventPayload<'_, esp_idf_svc::sys::EspError>,
+) {
     let wire = match payload {
-        EventPayload::Connected(_) => Wire::Connected,
-        EventPayload::Disconnected => Wire::Disconnected,
-        EventPayload::Error(_) => Wire::Error,
+        EventPayload::Connected(_) => {
+            latch.up();
+            Wire::Look
+        }
+        // Also what ends a failed attempt.
+        EventPayload::Disconnected => {
+            latch.down();
+            Wire::Look
+        }
         EventPayload::Received {
             topic,
             data,
@@ -1025,7 +1026,8 @@ fn forward(tx: &SyncSender<Wire>, payload: EventPayload<'_, esp_idf_svc::sys::Es
             complete: matches!(details, Details::Complete),
         },
         // BeforeConnect, Subscribed, Unsubscribed, Published, Deleted:
-        // bookkeeping the worker does not need.
+        // bookkeeping the worker does not need. Error: one that ends the
+        // session is followed by Disconnected.
         _ => return,
     };
     if tx.try_send(wire).is_err() {

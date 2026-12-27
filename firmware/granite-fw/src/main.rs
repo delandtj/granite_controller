@@ -361,21 +361,12 @@ fn main() -> anyhow::Result<()> {
     // handle: dropping it stops the servers, which is what a firmware
     // pull does for as long as it downloads.
     let http_ctx = platform::api_impl::http_ctx(&platform);
-    match http::start(http_ctx.clone()) {
-        Ok(handle) => {
-            log::info!(
-                "https on {} with cert sha256 {}",
-                platform::api_impl::HTTPS_PORT,
-                platform.identity.cert_sha256
-            );
-            http::keep(handle, http_ctx);
-        }
-        Err(e) => {
-            // A board that cannot serve the page is still reachable over
-            // the console and MQTT, and must not reboot-loop.
-            log::error!("http server did not start: {e:#}");
-        }
-    }
+    log::info!(
+        "https on {} with cert sha256 {}",
+        platform::api_impl::HTTPS_PORT,
+        platform.identity.cert_sha256
+    );
+    http::run(http_ctx);
 
     // INTEGRATION: the MQTT client (ADR component 7). The worker thread is
     // started whatever the configuration says: it idles on the config when
@@ -1670,6 +1661,9 @@ fn start_config_watch(
             if !restore.is_empty() {
                 restore_live_sections(&platform, &restore);
             }
+
+            // Servers that did not start get another go.
+            http::tick();
 
             thread::sleep(CONFIG_WATCH);
         }
