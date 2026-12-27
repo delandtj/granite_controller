@@ -11,6 +11,7 @@ use granite_core::api::{
 };
 use granite_core::config::{Config, Secrets, Section};
 use granite_core::dispatch::{DispatchCtx, SideEffect, dispatch};
+use granite_core::image::SlotState;
 use granite_core::hal::BootReason;
 use granite_core::jobs::JobLog;
 use granite_core::msg::{Command, CommandKind, EventKind, Reply};
@@ -116,9 +117,11 @@ impl Platform for FakePlatform {
             validate_left_s: None,
             slots: vec![SlotInfo {
                 label: String::from("ota_0"),
-                state: String::from("running"),
+                state: SlotState::Running,
                 version: String::from("0.1.0-test"),
+                commit: Some(String::from("a867b9c")),
                 size: 3_997_696,
+                ..SlotInfo::default()
             }],
             key_id: String::from("deadbeef"),
             rollback_available: true,
@@ -219,20 +222,28 @@ struct FakeNet {
     staged: Vec<(Section, String)>,
     confirmed: usize,
     reverted: usize,
+    /// The section whose flash write fails.
+    broken: Option<Section>,
 }
 
 impl NetControl for FakeNet {
     fn stage_and_apply(&mut self, section: Section, json: &str) -> Result<u32, String> {
+        if self.broken == Some(section) {
+            return Err(String::from("flash write failed"));
+        }
         self.staged.push((section, String::from(json)));
         Ok(300)
     }
-    fn confirm(&mut self) -> bool {
+    fn confirm(&mut self) -> Result<bool, String> {
         if self.staged.is_empty() {
-            return false;
+            return Ok(false);
+        }
+        if self.broken.is_some() {
+            return Err(String::from("flash write failed"));
         }
         self.staged.clear();
         self.confirmed += 1;
-        true
+        Ok(true)
     }
     fn revert(&mut self) -> bool {
         if self.staged.is_empty() {
@@ -1018,6 +1029,40 @@ fn import_stages_the_reachability_sections_and_saves_the_rest() {
     assert_eq!(rig.config.net.hostname, "granite-lab");
 }
 
+/// Audit F1: a confirm answered success whatever the flash said.
+#[test]
+fn a_confirm_that_was_not_stored_is_an_error() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+    rig.net.staged.push((Section::Net, String::from("{}")));
+    rig.net.broken = Some(Section::Net);
+    let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/config/confirm")
+        .with_auth(Auth::Session(session)));
+    assert_eq!(r.status, 500, "{}", body_text(&r));
+    assert_eq!(rig.net.staged.len(), 1);
+}
+
+/// Audit F1: an import that fails half way left the first sections staged
+/// and the live configuration without them.
+#[test]
+fn an_import_that_fails_half_way_keeps_live_what_it_staged() {
+    let mut rig = Rig::new();
+    let session = rig.setup();
+    let mut next = rig.config.clone();
+    next.net.hostname = String::from("granite-lab");
+    next.mqtt.topic_root = String::from("lab");
+    let doc = next.export_json().unwrap();
+    rig.net.broken = Some(Section::Mqtt);
+
+    let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/config/import")
+        .with_auth(Auth::Session(session))
+        .with_body(doc));
+    assert_eq!(r.status, 500, "{}", body_text(&r));
+    assert_eq!(rig.net.staged.len(), 1);
+    assert_eq!(rig.config.net.hostname, "granite-lab", "staged, so live");
+    assert_ne!(rig.config.mqtt.topic_root, "lab", "not staged, so not live");
+}
+
 #[test]
 fn rules_round_trip_as_a_section_or_a_bare_array() {
     let mut rig = Rig::new();
@@ -1304,6 +1349,11 @@ fn a_firmware_upload_streams_into_the_sink() {
         .go(ApiRequest::new(Method::Get, "/api/v1/firmware")
             .with_auth(Auth::Session(session.clone())));
     assert_eq!(body_json(&r)["key_id"], "deadbeef");
+    let slot = &body_json(&r)["slots"][0];
+    assert_eq!(slot["state"], "running");
+    assert_eq!(slot["version"], "0.1.0-test");
+    assert_eq!(slot["commit"], "a867b9c");
+    assert!(slot["built"].is_null());
 
     let r = rig.go(ApiRequest::new(Method::Post, "/api/v1/firmware/rollback")
         .with_auth(Auth::Session(session.clone())));

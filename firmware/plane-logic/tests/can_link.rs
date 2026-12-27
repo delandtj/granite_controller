@@ -15,7 +15,7 @@ use granite_proto::{
     MAX_PAYLOAD, RecordWriter, ResultCode, Status, Version, frame,
 };
 use plane_logic::can_link::{
-    CanFrames, CanLink, EVENT_PAYLOAD, EVENT_PERIOD_MS, RawFrame, TxError,
+    CanFrames, CanLink, ChipLink, EVENT_PAYLOAD, EVENT_PERIOD_MS, RawFrame, TxError,
 };
 use plane_logic::sim::Sim;
 
@@ -526,4 +526,34 @@ fn an_answer_cut_short_by_a_full_fifo_is_counted() {
     assert_eq!(can.sent_under(rsp()).len(), 1);
     assert_eq!(link.counters().tx_full, 1);
     assert_eq!(link.counters().messages_out, 0, "half a message is none");
+}
+
+#[test]
+fn a_chip_that_lost_its_configuration_is_configured_again() {
+    let link = ChipLink::new(1_000);
+    assert!(link.init_due(1_000) && !link.is_up());
+
+    // It does not answer: again in half a second, for as long as it takes.
+    let link = link.step(1_000, false);
+    assert!(!link.init_due(1_499) && link.init_due(1_500));
+    let link = link.step(1_500, true);
+    assert!(link.is_up() && !link.init_due(1_500));
+
+    // One bad answer is doubted, and a good one after it forgets that.
+    assert!(!link.check_due(1_999) && link.check_due(2_000));
+    let doubtful = link.step(2_000, false);
+    assert!(doubtful.is_up() && doubtful.check_due(2_050));
+    assert_eq!(doubtful.step(2_050, true), ChipLink::Up { check_at_ms: 2_550 });
+
+    // Two in a row: down, and configured at once.
+    let down = doubtful.step(2_050, false);
+    assert!(!down.is_up() && down.init_due(2_050) && !down.check_due(9_000));
+}
+
+#[test]
+fn the_chip_schedule_survives_the_clock_wrapping() {
+    let link = ChipLink::new(u32::MAX - 100).step(u32::MAX - 100, true);
+    assert!(!link.check_due(u32::MAX));
+    assert!(!link.check_due(398));
+    assert!(link.check_due(399));
 }

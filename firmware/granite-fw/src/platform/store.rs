@@ -211,13 +211,6 @@ impl Store {
 
     /// Write the new value of a reachability section to the staging slot.
     /// `cfg` keeps the old value, so a reboot reverts.
-    pub fn stage_section(&mut self, cfg: &Config, section: Section) -> HalResult<()> {
-        let json = cfg
-            .section_json(section)
-            .map_err(|e| HalError::Other(format!("config {section}: {e}")))?;
-        self.set_str(STAGE_NAMESPACE, section.key(), &json)
-    }
-
     /// The staged value of a section, if one is waiting for a confirm.
     pub fn staged_section(&mut self, section: Section) -> HalResult<Option<String>> {
         self.get_str(STAGE_NAMESPACE, section.key())
@@ -237,7 +230,10 @@ impl Store {
             return Ok(false);
         };
         self.set_str(CONFIG_NAMESPACE, section.key(), &json)?;
-        self.remove(STAGE_NAMESPACE, section.key())?;
+        // Stored is stored: a slot that stays behind is discarded at boot.
+        if let Err(e) = self.remove(STAGE_NAMESPACE, section.key()) {
+            log::warn!("staging slot for {section} could not be cleared: {e}");
+        }
         Ok(true)
     }
 

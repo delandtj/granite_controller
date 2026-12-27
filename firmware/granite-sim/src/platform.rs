@@ -9,11 +9,13 @@
 
 use std::collections::BTreeMap;
 
+use granite_core::image::SlotState;
 use granite_core::api::{
     Identity, MqttStatus, NetControl, NetStatus, OtaFinish, OtaSink, OtaStatus, Platform, Rng,
     SlotInfo, StagedInfo, Store,
 };
-use granite_core::config::{Config, Section, Secrets};
+use granite_core::config::{Section, Secrets};
+use granite_core::confirm::{self, ConfirmAction, ConfirmBook, ConfirmEvent};
 use granite_core::hal::BootReason;
 use granite_core::msg::{Event, EventKind};
 
@@ -107,15 +109,18 @@ impl SimPlatform {
                 slots: vec![
                     SlotInfo {
                         label: String::from("ota_0"),
-                        state: String::from("running"),
+                        state: SlotState::Running,
                         version: scenario.fw.clone(),
+                        commit: Some(String::from("a867b9c")),
+                        built: Some(String::from("2026-12-27T20:17:00Z")),
+                        image: String::from("5ca1ab1e00000001"),
                         size: 3_997_696,
                     },
                     SlotInfo {
                         label: String::from("ota_1"),
-                        state: String::from("empty"),
-                        version: String::new(),
+                        state: SlotState::Empty,
                         size: 3_997_696,
+                        ..SlotInfo::default()
                     },
                 ],
                 key_id: String::from("sim-no-signing-key"),
@@ -367,88 +372,63 @@ impl Identity for SimIdentity {
     }
 }
 
-/// Commit-confirm, the host version: the staged sections are held here
-/// and [`crate::sim::Sim`] persists or reverts them.
+/// Commit-confirm, the host version: the firmware's state machine
+/// ([`granite_core::confirm`]) over an in-memory staging slot. What it asks
+/// for is carried out by [`crate::sim::Sim`], which has the store and the
+/// live configuration.
 #[derive(Debug, Default)]
 pub struct SimNet {
     /// Monotonic now, from the tick loop.
     pub now_ms: u64,
-    /// The confirm window in seconds.
-    pub window_s: u32,
-    /// What is staged.
-    pub staged: Vec<(Section, String)>,
-    /// When the automatic revert happens.
-    pub deadline_ms: Option<u64>,
-    /// The configuration as it was before the first staged change.
-    pub previous: Option<Config>,
-    /// Set by `confirm`, consumed by the simulator.
-    pub confirmed: bool,
-    /// Set by `revert` or by the deadline, consumed by the simulator.
-    pub reverted: bool,
+    /// Every section that is not on its stored value.
+    pub book: ConfirmBook,
+    /// The staging slots.
+    pub slots: BTreeMap<Section, String>,
+    /// What still has to be carried out.
+    pub actions: Vec<ConfirmAction>,
 }
 
 impl SimNet {
-    /// A commit-confirm view with the window from the config.
-    pub fn new(window_s: u32) -> Self {
-        SimNet {
-            window_s,
-            ..Default::default()
-        }
-    }
-
-    /// Seconds left before the revert.
-    pub fn seconds_left(&self) -> u32 {
-        match self.deadline_ms {
-            Some(d) => ((d.saturating_sub(self.now_ms)) / 1000) as u32,
-            None => 0,
-        }
-    }
-
-    /// True once the window has run out.
-    pub fn expired(&self) -> bool {
-        matches!(self.deadline_ms, Some(d) if self.now_ms >= d)
+    /// Feed the state machine and keep what it asks for. True when that
+    /// is something.
+    pub fn feed(&mut self, event: ConfirmEvent) -> bool {
+        let (book, actions) = confirm::step(std::mem::take(&mut self.book), event, self.now_ms);
+        self.book = book;
+        let any = !actions.is_empty();
+        self.actions.extend(actions);
+        any
     }
 
     /// Forget whatever is staged.
     pub fn clear(&mut self) {
-        self.staged.clear();
-        self.deadline_ms = None;
-        self.previous = None;
+        self.book = ConfirmBook::new();
+        self.slots.clear();
+        self.actions.clear();
     }
 }
 
 impl NetControl for SimNet {
     fn stage_and_apply(&mut self, section: Section, json: &str) -> Result<u32, String> {
-        self.staged.retain(|(s, _)| *s != section);
-        self.staged.push((section, String::from(json)));
-        let window = if self.window_s == 0 { 300 } else { self.window_s };
-        self.deadline_ms = Some(self.now_ms + u64::from(window) * 1000);
-        Ok(window)
+        let window_s = confirm::window_s(section, json);
+        self.slots.insert(section, String::from(json));
+        self.feed(ConfirmEvent::Staged { section, window_s });
+        Ok(window_s)
     }
 
-    fn confirm(&mut self) -> bool {
-        if self.staged.is_empty() {
-            return false;
-        }
-        self.confirmed = true;
-        true
+    /// The write itself follows in the same request; memory does not fail.
+    fn confirm(&mut self) -> Result<bool, String> {
+        Ok(self.feed(ConfirmEvent::Confirm))
     }
 
     fn revert(&mut self) -> bool {
-        if self.staged.is_empty() {
-            return false;
-        }
-        self.reverted = true;
-        true
+        self.feed(ConfirmEvent::Revert)
     }
 
     fn staged(&self) -> Option<StagedInfo> {
-        if self.staged.is_empty() {
-            return None;
-        }
-        Some(StagedInfo {
-            sections: self.staged.iter().map(|(s, _)| *s).collect(),
-            seconds_left: self.seconds_left(),
+        let sections = self.book.staged();
+        (!sections.is_empty()).then(|| StagedInfo {
+            sections,
+            seconds_left: self.book.seconds_left(self.now_ms),
         })
     }
 }

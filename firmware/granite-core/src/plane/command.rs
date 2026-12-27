@@ -139,7 +139,7 @@ pub const DEFAULT_HOST_RUNNING_DW: u16 = 150;
 /// not, because whether the controller has to cut a rail at all is a
 /// question about the slot, and only the client holds the answer - it is
 /// the one reading SUMMARY. The condition says what to look for; the
-/// client's stage watch (see `client::StageWatch`) waits for telemetry
+/// job's watch ([`super::job::JobState::Watching`]) waits for telemetry
 /// newer than the stage it follows and then either queues the writes or
 /// ends the job without them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,22 +159,6 @@ pub enum StageCondition {
     /// draw that falls, a rail that goes down or an LED that lights
     /// ends the job without a cut.
     HostStillDrawing,
-    /// The one condition that is checked **after** its stage instead of
-    /// before it, and that sends no writes either way: the slot a
-    /// rail-on verb just asked for must not report a latch
-    /// (ADR 0004, "As built").
-    ///
-    /// A plane answers `ok` to a 0x40 enable that reached the expander,
-    /// and a slot whose trip latch is set then stays dark with the verb
-    /// reporting `done`. So after the rail-on stage of `on`,
-    /// `power_on`, `cycle` and `clear_latch` the client looks at the
-    /// first SUMMARY newer than the stage: a latch ends the job
-    /// `failed` with the latch's name ([`SlotLatch`]), anything else
-    /// ends it as the plane's own result earned. It is never returned
-    /// by [`NodeCommand::stage_condition`] - the client installs it
-    /// itself, from [`NodeCommand::checks_latch`] - because there is no
-    /// stage behind it to hold back.
-    SlotUnlatched,
 }
 
 impl StageCondition {
@@ -201,13 +185,6 @@ impl StageCondition {
     /// leaves the rail up.
     pub const fn cuts_when_unreadable(self) -> bool {
         matches!(self, StageCondition::RailStillUp)
-    }
-
-    /// True for the condition that is checked after its stage has run
-    /// and that queues no writes of its own
-    /// ([`StageCondition::SlotUnlatched`]).
-    pub const fn checked_after(self) -> bool {
-        matches!(self, StageCondition::SlotUnlatched)
     }
 }
 
@@ -695,7 +672,7 @@ impl NodeCommand {
 
     /// True for a verb whose last stage brings a rail up and whose slot
     /// the client therefore looks at before it reports `done`
-    /// (ADR 0004, "As built"; [`StageCondition::SlotUnlatched`]).
+    /// (ADR 0004, "As built"; [`super::job::JobState::CheckingLatch`]).
     ///
     /// The four single-node verbs that end with a rail that should be
     /// carrying: `on`, `power_on`, `cycle` (its rail-on step, whether
@@ -713,6 +690,16 @@ impl NodeCommand {
                 | NodeCommand::Cycle { .. }
                 | NodeCommand::ClearLatch { .. }
         )
+    }
+
+    /// True for a verb that ends with the plane waiting for the host's
+    /// light, and so can fail for want of it: `on` and `cycle` on a node
+    /// with a front panel.
+    pub const fn waits_for_light(&self) -> bool {
+        match self {
+            NodeCommand::On { opts, .. } | NodeCommand::Cycle { opts, .. } => opts.front_panel,
+            _ => false,
+        }
     }
 
     /// True for a verb that may end with the rail cut, so the client
@@ -1189,6 +1176,15 @@ impl Command {
         }
     }
 
+    /// True when it can fail for want of the host's light (see
+    /// [`NodeCommand::waits_for_light`]).
+    pub const fn waits_for_light(&self) -> bool {
+        match self {
+            Command::Node(c) => c.waits_for_light(),
+            Command::Plane(_) => false,
+        }
+    }
+
     /// True when it cut a node's rail with no shutdown (see
     /// [`NodeCommand::hard_cut`]).
     pub const fn hard_cut(&self) -> bool {
@@ -1273,7 +1269,9 @@ pub struct FinishedJob {
     pub finished_ms: u64,
     /// The controller cut the slot's rail itself, as the second stage of
     /// an `off` or a `force_off` whose plane sequence left it up
-    /// (ADR 0004, "`force_off` always ends with the rail down").
+    /// (ADR 0004, "`force_off` always ends with the rail down"). Only
+    /// once the link carried the cut: one that was decided and never
+    /// delivered took nothing down.
     ///
     /// Reported as `"rail_cut": true` in the ack, the HTTP job result
     /// and the `action_done` event. Not the same as
@@ -1282,12 +1280,17 @@ pub struct FinishedJob {
     pub rail_cut: bool,
     /// The latch the slot of a rail-on verb reported on the first
     /// SUMMARY after the verb's rail-on stage
-    /// ([`StageCondition::SlotUnlatched`], ADR 0004 "As built").
+    /// ([`super::job::JobState::CheckingLatch`], ADR 0004 "As built").
     ///
     /// `Some` means the job ended [`JobOutcome::Failed`] with the
     /// latch's name as its text, however well the plane's own result
     /// read: a command the plane accepted is not a rail that is up.
     pub latched: Option<SlotLatch>,
+    /// The verb failed because the host's light never came: the plane
+    /// brought the rail up, pressed PWR once and reports
+    /// `NO_LED_AFTER_CYCLE` for the slot. `code` keeps the plane's own
+    /// answer, which is only `failed`.
+    pub no_host_light: bool,
     /// The verb asked for the rail off and the slot already reported it
     /// off when the job started, so no write went out. Such a job ends
     /// `done` and is never a hard cut: nothing was taken away.
@@ -1298,6 +1301,17 @@ impl FinishedJob {
     /// True when the job did what it was asked.
     pub const fn is_ok(&self) -> bool {
         self.outcome.is_ok()
+    }
+
+    /// True when the verb took the host's power away with no shutdown
+    /// ([`NodeCommand::hard_cut`]), as opposed to one that would have:
+    /// a rail that was off already lost nothing, and a cut that was
+    /// turned down never happened. `cycle` is the one such verb of two
+    /// writes, and the one turned down may be its second.
+    pub fn took_power(&self) -> bool {
+        let turned_down = matches!(self.code, Some(ResultCode::Conflict))
+            && !matches!(self.command, Command::Node(NodeCommand::Cycle { .. }));
+        self.command.hard_cut() && !self.already_off && !turned_down
     }
 }
 

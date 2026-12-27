@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::msg::{Args, Command, CommandKind};
 use crate::observed::Observed;
+use crate::rule_stage::{RuleEvent, RuleFires, RuleStage, step};
 use crate::{DRY_COUNT, MAX_NODES, PROBE_SLOTS, Target};
 
 /// Most rules the engine holds (ADR: 16).
@@ -286,6 +287,23 @@ pub enum RuleAction {
     Event,
 }
 
+impl RuleAction {
+    /// True for the verbs that take a node's power away. A refusal of
+    /// one of these is not the last word: it is asked for again while
+    /// the condition holds ([`crate::rule_stage`]).
+    pub const fn takes_power(self) -> bool {
+        matches!(
+            self,
+            RuleAction::Act {
+                kind: CommandKind::Off
+                    | CommandKind::ForceOff
+                    | CommandKind::PowerOff
+                    | CommandKind::ForcePowerOff
+            }
+        )
+    }
+}
+
 /// What a rule does when its source has no value (a probe that stopped
 /// answering, a sensor not read yet).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -379,6 +397,10 @@ pub struct Fired {
     pub value: Option<i32>,
     /// Whether an ack is needed before it can fire again.
     pub rearm: Rearm,
+    /// True when this is the same firing again, because its action was
+    /// turned down. It was reported the first time.
+    #[serde(default)]
+    pub retry: bool,
 }
 
 impl Fired {
@@ -406,8 +428,8 @@ impl Fired {
 
 #[derive(Debug, Clone, Default)]
 struct RuleState {
-    since_ms: Option<u64>,
-    armed: bool,
+    stage: RuleStage,
+    /// The last value there was; a missing one does not overwrite it.
     last_value: Option<i32>,
 }
 
@@ -445,11 +467,7 @@ impl RuleEngine {
                 .position(|r| r.id == rule.id && *r == rule)
                 .and_then(|p| old_state.get(p).cloned());
             self.rules.push(rule);
-            self.state.push(keep.unwrap_or(RuleState {
-                since_ms: None,
-                armed: true,
-                last_value: None,
-            }));
+            self.state.push(keep.unwrap_or_default());
         }
     }
 
@@ -463,7 +481,7 @@ impl RuleEngine {
         self.rules
             .iter()
             .position(|r| r.id == id)
-            .map(|i| self.state[i].armed)
+            .map(|i| self.state[i].stage.is_armed())
     }
 
     /// Acknowledge a `manual` rule so it can fire again. Returns false if
@@ -471,12 +489,27 @@ impl RuleEngine {
     pub fn ack(&mut self, id: u8) -> bool {
         match self.rules.iter().position(|r| r.id == id) {
             Some(i) => {
-                self.state[i].armed = true;
-                self.state[i].since_ms = None;
+                self.state[i].stage = step(self.state[i].stage, RuleEvent::Ack, 0).0;
                 true
             }
             None => false,
         }
+    }
+
+    /// What became of the action of a rule that fired: call this with
+    /// `accepted` false when the dispatcher turned it down.
+    pub fn acted(&mut self, id: u8, accepted: bool, now_ms: u64) {
+        let Some(i) = self.rules.iter().position(|r| r.id == id) else {
+            return;
+        };
+        let event = if accepted {
+            RuleEvent::Accepted
+        } else if self.rules[i].action.takes_power() {
+            RuleEvent::Refused
+        } else {
+            return;
+        };
+        self.state[i].stage = step(self.state[i].stage, event, now_ms).0;
     }
 
     /// Evaluate every enabled rule.
@@ -487,61 +520,46 @@ impl RuleEngine {
             let value = rule.source.read(o);
             let st = &mut self.state[i];
             let previous = st.last_value;
-            st.last_value = value;
+            st.last_value = value.or(previous);
 
-            if !rule.enabled {
-                st.since_ms = None;
-                continue;
-            }
-            let cond = match (value, rule.missing) {
+            let holds = match (value, rule.missing) {
+                _ if !rule.enabled => false,
                 (Some(v), _) => match rule.op {
                     Op::Gt => v > rule.threshold,
                     Op::Lt => v < rule.threshold,
                     Op::Eq => v == rule.threshold,
                     Op::Changed => previous.is_some_and(|p| p != v),
                 },
-                (None, Missing::Trip) if rule.op != Op::Changed => true,
-                (None, _) => {
-                    st.since_ms = None;
-                    continue;
-                }
+                (None, Missing::Trip) => rule.op != Op::Changed,
+                (None, Missing::Ignore) => false,
             };
-
-            // Re-arm first, so a rule that cleared in the same tick in
-            // which it would fire again behaves predictably. A missing
-            // value never clears anything.
-            if !st.armed && rule.rearm == Rearm::Auto && value.is_some_and(|v| cleared(&rule, v)) {
-                st.armed = true;
-            }
-
-            if !cond {
-                st.since_ms = None;
-                continue;
-            }
-
-            let since = *st.since_ms.get_or_insert(now_ms);
-            let held_ms = now_ms.saturating_sub(since);
-            let need_ms = rule.hold_s as u64 * 1_000;
-            if rule.op != Op::Changed && held_ms < need_ms {
-                continue;
-            }
-            if !st.armed {
-                continue;
-            }
-            st.armed = false;
-            st.since_ms = if rule.op == Op::Changed {
-                None
+            // A missing value never clears anything.
+            let rearm = rule.enabled
+                && rule.rearm == Rearm::Auto
+                && value.is_some_and(|v| cleared(&rule, v));
+            let hold_ms = if rule.op == Op::Changed {
+                0
             } else {
-                Some(since)
+                u64::from(rule.hold_s) * 1_000
             };
-            fired.push(Fired {
-                rule_id: rule.id,
-                name: rule.name.clone(),
-                action: rule.action,
-                target: rule.target,
-                value,
-                rearm: rule.rearm,
-            });
+            let event = RuleEvent::Tick {
+                holds,
+                rearm,
+                hold_ms,
+            };
+            let (stage, fires) = step(st.stage, event, now_ms);
+            st.stage = stage;
+            if let Some(fires) = fires {
+                fired.push(Fired {
+                    rule_id: rule.id,
+                    name: rule.name.clone(),
+                    action: rule.action,
+                    target: rule.target,
+                    value,
+                    rearm: rule.rearm,
+                    retry: fires == RuleFires::Again,
+                });
+            }
         }
         fired
     }

@@ -9,7 +9,8 @@
 //! whether it is an INA238 or an INA228 ([`crate::drivers::ina`]).
 //!
 //! A present unit that NAKs twice in a row is lost (event), and its
-//! channel goes back on the re-scan. A unit that appears or comes back
+//! channel goes back on the re-scan. Where a channel stands is
+//! [`crate::unit_link`]'s to say. A unit that appears or comes back
 //! is configured from scratch and then put back in its intended state:
 //! a slot that was OFF goes back OFF. While the unit had no 3V3 its
 //! slots were ON, which is the hardware default and cannot be avoided;
@@ -26,6 +27,7 @@ use crate::drivers::ina::{self, Ina};
 use crate::drivers::IdAdc;
 use crate::log::{Part, level};
 use crate::plane::Plane;
+use crate::unit_link::{LinkEvent, RELAPSES_TO_FORGET, UnitLink};
 
 /// How often a channel without a unit is probed again.
 pub const RESCAN_MS: u64 = 2_000;
@@ -37,30 +39,11 @@ pub const LOST_AFTER_NAKS: u8 = 2;
 /// the slots.
 pub const UNIT_MONITOR: usize = 2;
 
-/// Where a channel stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChannelState {
-    /// Nothing ever answered here.
-    Absent,
-    /// A unit answers.
-    Present,
-    /// A unit answered and stopped.
-    Lost,
-    /// The segment is stuck; skipped until the next re-scan.
-    Stuck,
-}
-
 /// Discovery state of one mux channel.
 #[derive(Debug, Clone, Copy)]
 pub struct Channel {
-    /// Where the channel stands.
-    pub state: ChannelState,
-    /// NAKs in a row from a unit that was present.
-    pub naks: u8,
-    /// When this channel may be probed again.
-    pub next_scan_ms: u64,
-    /// The unit needs configuring from scratch before it is polled.
-    pub needs_config: bool,
+    /// Where the plane stands with the unit ([`crate::unit_link`]).
+    pub link: UnitLink,
     /// Which part answers at each of the unit's three monitor
     /// addresses - slot A, slot B, the unit input - read from DEVICE_ID
     /// by [`Plane::configure_unit`]. An FD batch 1 unit has three
@@ -82,18 +65,10 @@ impl Channel {
     /// A channel nothing has answered on yet.
     pub const fn new() -> Self {
         Channel {
-            state: ChannelState::Absent,
-            naks: 0,
-            next_scan_ms: 0,
-            needs_config: false,
+            link: UnitLink::new(),
             ina: [ina::Kind::Ina238; 3],
             silent_monitors: None,
         }
-    }
-
-    /// True while the channel is on the re-scan rather than the poll.
-    pub const fn scanning(&self) -> bool {
-        !matches!(self.state, ChannelState::Present)
     }
 }
 
@@ -102,16 +77,19 @@ impl Plane {
     /// ones. `force` ignores the re-scan timer (boot).
     pub(crate) fn scan_channels<D: Devices>(&mut self, dev: &mut D, force: bool) {
         for ch in 0..SEGMENT_CHANNELS {
-            if !self.channels[ch].scanning() {
+            let link = self.channels[ch].link;
+            if !link.scan_due(self.now_ms) && !(force && link.scanning()) {
                 continue;
             }
-            if !force && self.now_ms < self.channels[ch].next_scan_ms {
-                continue;
-            }
-            self.channels[ch].next_scan_ms = self.now_ms + RESCAN_MS;
             match self.probe_channel(dev, ch) {
-                Ok(true) => self.unit_appeared(dev, ch),
-                Ok(false) => self.note_silent_expander(dev, ch),
+                Ok(true) => {
+                    self.link_event(ch, LinkEvent::Found);
+                    self.configure_unit(dev, ch);
+                }
+                Ok(false) => {
+                    self.link_event(ch, LinkEvent::Nak);
+                    self.note_silent_expander(dev, ch);
+                }
                 Err(e) => self.segment_error(dev, ch, e),
             }
         }
@@ -149,7 +127,7 @@ impl Plane {
                 Err(_) => return,
             }
         }
-        let empty = answered == 0 && self.channels[ch].state == ChannelState::Absent;
+        let empty = answered == 0 && matches!(self.channels[ch].link, UnitLink::Absent { .. });
         if empty || self.channels[ch].silent_monitors == Some(answered) {
             return;
         }
@@ -166,63 +144,91 @@ impl Plane {
         );
     }
 
-    /// A unit answered on a channel that had none: configure it from
-    /// scratch and put it back in its intended state.
-    fn unit_appeared<D: Devices>(&mut self, dev: &mut D, ch: usize) {
-        self.channels[ch].state = ChannelState::Present;
-        self.channels[ch].naks = 0;
-        self.channels[ch].silent_monitors = None;
-        self.units[ch].status |= UnitStatus::PRESENT;
-        self.units[ch].status = self.units[ch].status.without(UnitStatus::LOST);
-        self.note(level::INFO, "unit present", Some(ch as u32));
-        self.raise(EventTarget::Unit(ch as u8), EventKind::UnitPresent);
-        // Whether it came back at hardware defaults is its expander's
-        // own configuration registers to say, not this channel's
-        // history: a unit can be lost to a cable glitch without ever
-        // losing its 3V3.
-        self.configure_unit(dev, ch);
+    /// Move a channel's [`UnitLink`] on, and do what leaving the poll
+    /// means for the model.
+    pub(crate) fn link_event(&mut self, ch: usize, event: LinkEvent) {
+        let link = self.channels[ch].link.step(self.now_ms, event);
+        self.channels[ch].link = link;
+        if matches!(link, UnitLink::Lost { .. }) && self.unit_present(ch) {
+            self.unit_lost(ch);
+        }
+    }
+
+    /// A unit that was in use has stopped answering: take back what the
+    /// model claims about it, and say so.
+    fn unit_lost(&mut self, ch: usize) {
+        self.units[ch].status |= UnitStatus::LOST;
+        self.units[ch].times_lost = self.units[ch].times_lost.saturating_add(1);
+        self.forget_unit(ch);
+        self.mux.invalidate();
+        self.note(level::WARN, "unit lost", Some(ch as u32));
+        self.raise(EventTarget::Unit(ch as u8), EventKind::UnitLost);
+    }
+
+    /// Stop claiming anything about a unit and its slots, and end the
+    /// sequences that were watching it.
+    fn forget_unit(&mut self, ch: usize) {
+        self.fail_watchers(ch);
+        self.units[ch].mark_absent();
+        for half in 0..2usize {
+            self.slots[2 * ch + half].mark_absent();
+            // Nothing is known about what is in the slot any more, so
+            // the ID verdict goes back to unknown and a switch-on waits
+            // for a fresh read (ADR 0002 decision 7e).
+            self.slot_id[2 * ch + half].forget();
+        }
+    }
+
+    /// Give the expander its configuration and the intended latch, on
+    /// the unit's channel.
+    fn configure_expander<D: Devices>(&mut self, dev: &mut D, ch: usize) -> DevResult<bool> {
+        self.mux.select(dev.bus(), ch as u8)?;
+        let latch = self.wanted_latch(ch);
+        let mut expander = Expander::new();
+        let at_defaults = expander.configure(dev.bus(), latch)?;
+        self.expanders[ch] = expander;
+        Ok(at_defaults)
     }
 
     /// Configure a unit's expander, monitors and ADCs, then re-apply the
-    /// intended state.
+    /// intended state. This is what a unit in [`UnitLink::Configuring`]
+    /// or [`UnitLink::Relapsed`] gets, and what takes it out of there.
     ///
     /// The expander write order is the one thing here that is not
     /// interchangeable: [`Expander::configure`] writes the released
     /// output latches, then the direction registers, then the intended
     /// latch (ADR 0002 decision 3 step 2 before step 3).
+    ///
+    /// Only here does a unit become present: one that acknowledges its
+    /// address and takes no configuration is of no use to anybody.
+    /// Whether it came back at its hardware defaults is its expander's
+    /// own configuration registers to say, not this channel's history: a
+    /// unit can be lost to a cable glitch without ever losing its 3V3.
     pub(crate) fn configure_unit<D: Devices>(&mut self, dev: &mut D, ch: usize) {
-        if self.mux.select(dev.bus(), ch as u8).is_err() {
-            self.channels[ch].needs_config = true;
-            return;
-        }
-
-        let latch = self.intended_latch(ch);
-        let mut expander = Expander::new();
-        match expander.configure(dev.bus(), latch) {
-            Ok(at_defaults) => {
-                self.expanders[ch] = expander;
-                self.units[ch].status |= UnitStatus::EXPANDER_OK;
-                self.channels[ch].needs_config = false;
-                // The part has just been given its configuration, so
-                // the read-back that watches it keeps its distance
-                // ([`crate::expander_watch`]).
-                self.defer_exp_check(ch);
-                // All-inputs configuration registers mean the expander
-                // came back at its hardware defaults: every slot was ON
-                // while it did. That cannot be avoided; the event
-                // records it.
-                if at_defaults {
-                    self.units[ch].status |= UnitStatus::RESET_SEEN;
-                    self.raise(EventTarget::Unit(ch as u8), EventKind::UnitResetSeen);
-                    self.note(level::WARN, "unit reset seen", Some(ch as u32));
-                }
-            }
+        let again = matches!(self.channels[ch].link, UnitLink::Relapsed { .. });
+        let at_defaults = match self.configure_expander(dev, ch) {
+            Ok(at_defaults) => at_defaults,
             Err(e) => {
                 self.units[ch].status = self.units[ch].status.without(UnitStatus::EXPANDER_OK);
-                self.channels[ch].needs_config = true;
-                self.count_segment_error(ch, e);
+                self.segment_error(dev, ch, e);
                 return;
             }
+        };
+        if !self.unit_present(ch) {
+            self.channels[ch].silent_monitors = None;
+            self.units[ch].status |= UnitStatus::PRESENT;
+            self.units[ch].status = self.units[ch].status.without(UnitStatus::LOST);
+            self.note(level::INFO, "unit present", Some(ch as u32));
+            self.raise(EventTarget::Unit(ch as u8), EventKind::UnitPresent);
+        }
+        // All-inputs configuration registers mean the expander came back
+        // at its hardware defaults: every slot was ON while it did. That
+        // cannot be avoided; the event records it. A repair that did not
+        // hold is the same reset, said already.
+        if at_defaults && !again {
+            self.units[ch].status |= UnitStatus::RESET_SEEN;
+            self.raise(EventTarget::Unit(ch as u8), EventKind::UnitResetSeen);
+            self.note(level::WARN, "unit reset seen", Some(ch as u32));
         }
 
         // The two slot monitors and the unit's own. The unit input's
@@ -249,6 +255,30 @@ impl Plane {
         // The ID ADCs, so a module's presence is known before the first
         // sequence can ask about it.
         self.read_ids(dev, ch);
+
+        // Whether the part still holds what it was given: at its
+        // defaults again this soon (milliseconds) means it resets many
+        // times a second, and what it was told to drive it does not.
+        let relapsed = self.expanders[ch].read_config(dev.bus()) == Ok(expander::CONFIG_RESET);
+        self.units[ch].status = self
+            .units[ch]
+            .status
+            .set(UnitStatus::EXPANDER_OK, !relapsed);
+        if !relapsed {
+            self.link_event(ch, LinkEvent::Configured);
+            return;
+        }
+        if !again {
+            self.note(level::WARN, "unit reset again at once", Some(ch as u32));
+        }
+        self.link_event(ch, LinkEvent::Relapsed);
+        if matches!(self.channels[ch].link, UnitLink::Relapsed { tries: RELAPSES_TO_FORGET, .. }) {
+            // It has not been polled for the better part of a second:
+            // no reading is better than an old one.
+            for half in 0..2usize {
+                self.slots[2 * ch + half].mark_absent();
+            }
+        }
     }
 
     /// One of a unit's three monitors: probe it, learn which part it is
@@ -341,53 +371,24 @@ impl Plane {
         }
     }
 
-    /// Count a NAK from a unit that was present; two in a row lose it.
-    pub(crate) fn unit_nak<D: Devices>(&mut self, dev: &mut D, ch: usize) {
-        let _ = dev;
-        self.channels[ch].naks = self.channels[ch].naks.saturating_add(1);
-        if self.channels[ch].naks < LOST_AFTER_NAKS {
-            return;
-        }
-        self.channels[ch].state = ChannelState::Lost;
-        self.channels[ch].next_scan_ms = self.now_ms + RESCAN_MS;
-        self.units[ch].status |= UnitStatus::LOST;
-        self.units[ch].mark_absent();
-        self.units[ch].times_lost = self.units[ch].times_lost.saturating_add(1);
-        for half in 0..2usize {
-            self.slots[2 * ch + half].mark_absent();
-            // Nothing is known about what is in the slot any more, so
-            // the ID verdict goes back to unknown and a switch-on waits
-            // for a fresh read (ADR 0002 decision 7e).
-            self.slot_id[2 * ch + half].forget();
-        }
-        self.mux.invalidate();
-        self.note(level::WARN, "unit lost", Some(ch as u32));
-        self.raise(EventTarget::Unit(ch as u8), EventKind::UnitLost);
-    }
-
     /// Handle an error from a channel: count it, and recover a stuck
     /// bus.
     pub(crate) fn segment_error<D: Devices>(&mut self, dev: &mut D, ch: usize, e: DeviceError) {
         self.count_segment_error(ch, e);
         match e {
-            DeviceError::Nak => self.unit_nak(dev, ch),
+            DeviceError::Nak => self.link_event(ch, LinkEvent::Nak),
             DeviceError::Stuck => {
                 // Nine clocks, then the mux, then leave the channel
                 // alone until the re-scan.
                 let _ = dev.bus().unstick();
                 let _ = self.mux.reset(dev.bus());
-                self.channels[ch].state = ChannelState::Stuck;
-                self.channels[ch].next_scan_ms = self.now_ms + RESCAN_MS;
-                self.units[ch].mark_absent();
-                for half in 0..2usize {
-                    self.slots[2 * ch + half].mark_absent();
-                    self.slot_id[2 * ch + half].forget();
-                }
+                self.link_event(ch, LinkEvent::Stuck);
+                self.forget_unit(ch);
                 self.note(level::ERROR, "segment stuck", Some(ch as u32));
             }
             _ => {
                 self.mux.invalidate();
-                self.unit_nak(dev, ch);
+                self.link_event(ch, LinkEvent::Nak);
             }
         }
     }
@@ -400,37 +401,5 @@ impl Plane {
     /// something that should answer did not.
     pub(crate) fn count_segment_error(&mut self, ch: usize, _e: DeviceError) {
         self.units[ch].segment_errors = self.units[ch].segment_errors.saturating_add(1);
-    }
-
-    /// The expander output latch the intended state asks for on unit
-    /// `ch`.
-    ///
-    /// An off slot carries LCLR with its OFF line: that is the hold of
-    /// ADR 0002 decision 7d, and it belongs here so that boot, the
-    /// intended-state re-application of decision 3 and the expander
-    /// reset of CTRL 0x4D all come back holding it. The write is
-    /// glitch-free for the same reason the OFF bit is
-    /// ([`Expander::configure`]).
-    pub(crate) fn intended_latch(&self, ch: usize) -> [u8; 3] {
-        let mut latch = [0u8; 3];
-        let mut set = |line: u8| latch[(line >> 3) as usize] |= 1 << (line & 7);
-        for half in 0..2u8 {
-            let slot = (2 * ch) as u8 + half;
-            let b = half == 1;
-            if self.intended.off(slot) {
-                set(expander::out_line(b, expander::Out::Off));
-                set(expander::out_line(b, expander::Out::Lclr));
-            }
-            if self.intended.runoff(slot) {
-                set(expander::out_line(b, expander::Out::Runoff));
-            }
-            if self.intended.disarm(slot) {
-                set(expander::out_line(b, expander::Out::Disarm));
-            }
-        }
-        if self.intended.u_off(ch as u8) {
-            set(expander::LINE_U_OFF);
-        }
-        latch
     }
 }

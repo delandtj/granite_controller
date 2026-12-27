@@ -461,10 +461,17 @@ pub struct MqttStatus {
 pub struct SlotInfo {
     /// Partition label (`ota_0`, `ota_1`).
     pub label: String,
-    /// `running`, `valid`, `pending_verify`, `invalid`, `aborted`, `empty`.
-    pub state: String,
-    /// Firmware version in the slot, when it could be read.
+    /// What the slot is in.
+    pub state: crate::image::SlotState,
+    /// Firmware version in the slot, empty when it holds no image.
     pub version: String,
+    /// Commit the image was built from; `None` for an image without a
+    /// build tag ([`crate::image`]).
+    pub commit: Option<String>,
+    /// Build time, ISO 8601 UTC; `None` like `commit`.
+    pub built: Option<String>,
+    /// First 16 hex digits of the image's ELF SHA-256, empty without one.
+    pub image: String,
     /// Partition size in bytes.
     pub size: u32,
 }
@@ -483,7 +490,9 @@ pub struct OtaStatus {
     pub validate_left_s: Option<u32>,
     /// Every partition that can hold an app.
     pub slots: Vec<SlotInfo>,
-    /// Key id of the signing key this image trusts.
+    /// First 16 hex digits of the running image's ELF SHA-256. Not a
+    /// signing key: the name is kept because the crash record and scripts
+    /// refer to it.
     pub key_id: String,
     /// True when a previous image can be booted again.
     pub rollback_available: bool,
@@ -613,8 +622,10 @@ pub trait NetControl {
     /// Returns the window in seconds.
     fn stage_and_apply(&mut self, section: Section, json: &str) -> Result<u32, String>;
 
-    /// Confirm whatever is staged. False when nothing was staged.
-    fn confirm(&mut self) -> bool;
+    /// Confirm whatever is staged. False when nothing was staged, an
+    /// error when it could not be stored: it is still staged then, and the
+    /// deadline still counts.
+    fn confirm(&mut self) -> Result<bool, String>;
 
     /// Drop the staged configuration and restore the previous one.
     fn revert(&mut self) -> bool;
@@ -1386,15 +1397,17 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
         (Route::ConfigExport, Get | Head) => export_config(ctx),
         (Route::ConfigImport, Post) => import_config(req, ctx),
         (Route::ConfigConfirm, Post) => {
-            if ctx.net.confirm() {
-                ctx.platform.event(EventKind::Config {
-                    section: None,
-                    change: String::from("confirmed"),
-                    detail: None,
-                });
-                ApiResponse::ok(json!({"ok": true, "confirmed": true}))
-            } else {
-                ApiResponse::error(409, "nothing is staged")
+            match ctx.net.confirm() {
+                Ok(true) => {
+                    ctx.platform.event(EventKind::Config {
+                        section: None,
+                        change: String::from("confirmed"),
+                        detail: None,
+                    });
+                    ApiResponse::ok(json!({"ok": true, "confirmed": true}))
+                }
+                Ok(false) => ApiResponse::error(409, "nothing is staged"),
+                Err(e) => ApiResponse::error(500, e),
             }
         }
         (Route::ConfigRevert, Post) => {
@@ -2007,12 +2020,17 @@ fn import_config(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
                     confirm_s = confirm_s.max(secs);
                     staged.push(section);
                 }
-                Err(e) => return ApiResponse::error(500, e),
+                Err(e) => return ApiResponse::error(500, import_stopped(section, &e, &staged)),
             }
         } else if let Err(e) = ctx.store.save_section(section, &json) {
-            return ApiResponse::error(500, e);
+            return ApiResponse::error(500, import_stopped(section, &e, &staged));
         } else {
             saved.push(section);
+        }
+        // One at a time: what is staged or saved is live, also when a
+        // later section fails.
+        if let Err(e) = ctx.config.set_section_json(section, &json) {
+            return ApiResponse::error(500, e.to_string());
         }
     }
     *ctx.config = next;
@@ -2027,6 +2045,19 @@ fn import_config(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "staged": staged,
         "confirm_s": confirm_s,
     }))
+}
+
+/// The error of an import that stopped at `section`.
+fn import_stopped(section: Section, why: &str, staged: &[Section]) -> String {
+    let mut text = format!("{section}: {why}; the import stopped there");
+    if !staged.is_empty() {
+        let keys: Vec<&str> = staged.iter().map(|s| s.key()).collect();
+        text.push_str(&format!(
+            ". Staged before it, and waiting for a confirm: {}",
+            keys.join(", ")
+        ));
+    }
+    text
 }
 
 /// `PUT /api/v1/config/<section>`.

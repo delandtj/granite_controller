@@ -237,59 +237,101 @@ const fn press_mask() -> [u8; 3] {
     mask
 }
 
-/// One unit's TCA6424A, with the output latch it believes it holds.
+/// The levels of the output lines, as Output Port 0-2 take them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Latch([u8; 3]);
+
+impl Latch {
+    /// Every line released: the hardware default.
+    pub const RELEASED: Latch = Latch([0; 3]);
+
+    /// The three port bytes.
+    pub const fn bytes(&self) -> [u8; 3] {
+        self.0
+    }
+
+    /// True while `line` is high.
+    pub const fn get(&self, line: Line) -> bool {
+        self.0[(line >> 3) as usize] & (1 << (line & 7)) != 0
+    }
+
+    /// Set `line` high or low.
+    pub fn set(&mut self, line: Line, on: bool) {
+        let (port, bit) = ((line >> 3) as usize, 1u8 << (line & 7));
+        if on {
+            self.0[port] |= bit;
+        } else {
+            self.0[port] &= !bit;
+        }
+    }
+
+    /// The same lines without those in `mask`.
+    const fn without(self, mask: [u8; 3]) -> Latch {
+        Latch([
+            self.0[0] & !mask[0],
+            self.0[1] & !mask[1],
+            self.0[2] & !mask[2],
+        ])
+    }
+}
+
+/// One unit's TCA6424A, with the output latch it last accepted.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Expander {
-    /// What was last written to Output Port 0-2.
-    latch: [u8; 3],
-    /// Input Port 0-2 as last read.
-    inputs: [u8; 3],
+    /// What the part last acknowledged for Output Port 0-2.
+    latch: Latch,
+    /// A write after that one failed. The part may have taken some of
+    /// it, so the latch is written again even when nothing changes.
+    in_doubt: bool,
+}
+
+/// One sample of Input Port 0-2.
+///
+/// It is what [`Expander::read_inputs`] returns and the driver keeps no
+/// copy: a line level is only ever one that was read in this cycle, and
+/// a part that was just configured has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inputs([u8; 3]);
+
+impl Inputs {
+    /// True while `line` read high.
+    pub const fn get(&self, line: Line) -> bool {
+        self.0[(line >> 3) as usize] & (1 << (line & 7)) != 0
+    }
 }
 
 impl Expander {
-    /// An expander whose latch is all zero: the released state, and what
-    /// [`Expander::configure`] writes first.
+    /// An expander whose latch is all zero: the released state.
     pub const fn new() -> Self {
         Expander {
-            latch: [0; 3],
-            inputs: [0; 3],
+            latch: Latch::RELEASED,
+            in_doubt: false,
         }
     }
 
-    /// The output latch this driver holds.
-    pub const fn latch(&self) -> [u8; 3] {
+    /// The output latch the part last accepted.
+    pub const fn latch(&self) -> Latch {
         self.latch
     }
 
-    /// Input Port 0-2 as last read.
-    pub const fn inputs(&self) -> [u8; 3] {
-        self.inputs
-    }
-
-    /// True while `line` is high in the output latch.
+    /// True while `line` is high in that latch.
     pub const fn get_output(&self, line: Line) -> bool {
-        self.latch[(line >> 3) as usize] & (1 << (line & 7)) != 0
+        self.latch.get(line)
     }
 
-    /// Set `line` in the output latch. Nothing reaches the bus until
-    /// [`Expander::flush`].
-    pub fn set_output(&mut self, line: Line, on: bool) {
-        let (port, bit) = ((line >> 3) as usize, 1u8 << (line & 7));
-        if on {
-            self.latch[port] |= bit;
-        } else {
-            self.latch[port] &= !bit;
-        }
+    /// True when the part is known to hold exactly `latch`.
+    pub fn holds(&self, latch: Latch) -> bool {
+        !self.in_doubt && self.latch == latch
     }
 
-    /// Release every output line (the hardware default).
-    pub fn release_all(&mut self) {
-        self.latch = [0; 3];
+    /// Have the latch written again although nothing changed.
+    pub fn doubt(&mut self) {
+        self.in_doubt = true;
     }
 
-    /// True while `line` read high in the last input sample.
-    pub const fn get_input(&self, line: Line) -> bool {
-        self.inputs[(line >> 3) as usize] & (1 << (line & 7)) != 0
+    /// True while the last write failed, or a new one was asked for.
+    pub const fn in_doubt(&self) -> bool {
+        self.in_doubt
     }
 
     /// Probe the part: read Input Port 0. A NAK here is "no unit"
@@ -318,25 +360,15 @@ impl Expander {
     ///   The safe latch is then the intended one, written while the pins
     ///   are still inputs, so the direction register's own write is what
     ///   puts the slot where it belongs without a glitch through 0xFF.
-    pub fn configure<B: SegmentBus>(&mut self, bus: &mut B, intended: [u8; 3]) -> DevResult<bool> {
-        let intended = [
-            intended[0] & OUTPUT_MASK[0],
-            intended[1] & OUTPUT_MASK[1],
-            intended[2] & OUTPUT_MASK[2],
-        ];
+    pub fn configure<B: SegmentBus>(&mut self, bus: &mut B, intended: Latch) -> DevResult<bool> {
         let config = self.read_config(bus)?;
         let at_defaults = config == CONFIG_RESET;
-        self.latch = if at_defaults {
+        let safe = if at_defaults {
             intended
         } else {
-            let held = self.read_output(bus)?;
-            [
-                held[0] & !PRESS_MASK[0],
-                held[1] & !PRESS_MASK[1],
-                held[2] & !PRESS_MASK[2],
-            ]
+            Latch(self.read_output(bus)?).without(PRESS_MASK)
         };
-        self.write_latch(bus)?;
+        self.write(bus, safe)?;
         bus.write(
             EXP_ADDR,
             &[
@@ -352,27 +384,31 @@ impl Expander {
             EXP_ADDR,
             &[CMD_AUTO_INCREMENT | REG_POLARITY0, 0x00, 0x00, 0x00],
         )?;
-        self.latch = intended;
-        self.write_latch(bus)?;
+        self.write(bus, intended)?;
         Ok(at_defaults)
     }
 
-    /// Write Output Port 0-2 in one transaction.
-    pub fn flush<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<()> {
-        self.write_latch(bus)
+    /// Write Output Port 0-2 in one transaction. Only a write the part
+    /// acknowledged changes [`Expander::latch`].
+    pub fn write<B: SegmentBus>(&mut self, bus: &mut B, latch: Latch) -> DevResult<()> {
+        let [p0, p1, p2] = latch.bytes();
+        self.in_doubt = true;
+        bus.write(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_OUTPUT0, p0, p1, p2])?;
+        self.latch = latch;
+        self.in_doubt = false;
+        Ok(())
     }
 
     /// Read Input Port 0-2 in one transaction (the 20 Hz sample).
-    pub fn read_inputs<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_inputs<B: SegmentBus>(&self, bus: &mut B) -> DevResult<Inputs> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_INPUT0], &mut v)?;
-        self.inputs = v;
-        Ok(v)
+        Ok(Inputs(v))
     }
 
     /// Read Configuration Port 0-2 back, to tell a reset expander from a
     /// configured one.
-    pub fn read_config<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_config<B: SegmentBus>(&self, bus: &mut B) -> DevResult<[u8; 3]> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_CONFIG0], &mut v)?;
         Ok(v)
@@ -380,22 +416,10 @@ impl Expander {
 
     /// Read Output Port 0-2 back: what the part is driving, which after
     /// a core reset is the only record of what the plane wanted.
-    pub fn read_output<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_output<B: SegmentBus>(&self, bus: &mut B) -> DevResult<[u8; 3]> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_OUTPUT0], &mut v)?;
         Ok(v)
-    }
-
-    fn write_latch<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<()> {
-        bus.write(
-            EXP_ADDR,
-            &[
-                CMD_AUTO_INCREMENT | REG_OUTPUT0,
-                self.latch[0],
-                self.latch[1],
-                self.latch[2],
-            ],
-        )
     }
 }
 
@@ -447,11 +471,11 @@ mod tests {
 
     #[test]
     fn latch_bits_round_trip() {
-        let mut e = Expander::new();
-        e.set_output(out_line(true, Out::Rstd), true);
-        assert_eq!(e.latch(), [0, 1 << 5, 0]);
-        assert!(e.get_output(out_line(true, Out::Rstd)));
-        e.release_all();
-        assert_eq!(e.latch(), [0; 3]);
+        let mut l = Latch::RELEASED;
+        l.set(out_line(true, Out::Rstd), true);
+        assert_eq!(l.bytes(), [0, 1 << 5, 0]);
+        assert!(l.get(out_line(true, Out::Rstd)));
+        l.set(out_line(true, Out::Rstd), false);
+        assert_eq!(l, Latch::RELEASED);
     }
 }

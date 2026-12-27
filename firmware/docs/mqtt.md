@@ -159,7 +159,7 @@ mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/crash" | jq .
   `already`, `hard_cut`, `intent_cleared`, `not_present`,
   `plane_not_present`, `unit_not_present`, `none_present`,
   `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`,
-  `refused`, `failed`, `latched`. Left out when there is none, and
+  `refused`, `failed`, `latched`, `no_host_light`. Left out when there is none, and
   never set on a command over several nodes, which carries `total` and
   `failed_count` instead. A code a client does not know is read as "no
   code"; a code never changes meaning. A command that is not a node
@@ -373,6 +373,12 @@ ends the job `failed` with the latch's name instead:
 | `slot latched: power_limit_tripped` | The slot drew more than `nodes[].power_limit_w`. `clear_latch` clears the trip with the latch. |
 | `slot latched: unit_latched_off` | The unit's own hot-swap is held off by the plane and no node verb can lift it: `unit_reset` on `planeN.unitU`. |
 
+An `on` or a `cycle` that the plane itself calls failed is looked at the
+same way, for the reason: a latch as above, or
+`failed: no_host_light` when the rail came up, PWR was pressed and the
+host's power LED never lit. Only when the slot does not say within 3 s
+is it a bare `failed: failed`.
+
 A slot that is clean reports as it always did; the check costs the job
 the wait for one telemetry reading. `on_all` is not checked this way -
 one reading cannot answer for a set - so its nodes are judged by their
@@ -442,7 +448,9 @@ build requires one, still applies.
 - One heavy user at a time (ADR 0001 component 27): the pull holds the
   memory gate for its whole duration, so a second update and any block
   switch page read are refused as `busy` until it is done. A pull that
-  cannot get the gate within 20 s fails as `busy` itself.
+  cannot get the gate within 20 s is refused as `busy`: its ack says so,
+  and the event is `action_failed` with that command's id, so the update
+  that is running is not reported as failed.
 - Progress events (`kind:"ota"`): `started`, `downloading` (every 10 %
   or 256 KiB), `verified` or `failed`; after the reboot
   `pending_verify`, then `valid`, or `rolled_back` / `failed`.
@@ -478,7 +486,7 @@ broker**: it comes back on DHCP with the setup page in first-setup mode.
 |---|---|---|
 | `config_get` | `section` (optional) | `data` = that section as it runs now (a staged change included), or without `section` the whole exportable configuration (no secrets). |
 | `config_set` | `section` + `config`, or `config` alone | Section 7. Ack `saved` or `staged`, or `ok:false` with every validation problem joined by `; `. Nothing changes on a refusal. |
-| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is. |
+| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is; an error naming the section when the flash write failed: it is still staged then, and the window still runs. |
 | `config_revert` | - | Put every staged section back now. Ack `reverted`, `data` = the sections. With `net` among them the controller reboots into its stored network configuration. |
 
 Section names: `net`, `mqtt`, `switch`, `switch2`, `nodes`, `rules`,
@@ -579,7 +587,7 @@ Lists whose absence deletes:
 | Section | On `config_set` | Undo |
 |---|---|---|
 | `nodes`, `rules`, `sys` | saved to flash at once, ack `saved`, event `config` `set` | none: send the old section back |
-| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged`, event `config` `staged` | automatic unless confirmed |
+| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged` (an error when it could not be staged: it is not applied then), event `config` `staged` | automatic unless confirmed |
 
 The staged cycle:
 
@@ -720,7 +728,7 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 | `enabled` | `false` | |
 | `name` | `""` | Label, copied into `rule_fired`. |
 | `source` + its index | `probe_max` | What to read (table below). |
-| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one; `hold_s` and `hysteresis` do not apply). |
+| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one there was; `hold_s` and `hysteresis` do not apply). |
 | `threshold` | `0` | In the source's unit. |
 | `hysteresis` | `0` | How far back past the threshold the value must come before an `auto` rule re-arms. |
 | `hold_s` | `0` | The condition must hold this long. |
@@ -732,7 +740,9 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 A rule's `force_off` carries `force`, which (section 5) changes
 nothing today: an absent node is still refused. A rule's command id is
 `rule-<id>`; when it cannot act, an `action_failed` event with that id
-says why.
+says why. For `off`, `force_off`, `power_off` and `force_power_off` the
+controller then asks again every 5 s for as long as the condition holds,
+without further events; any other verb is asked for once.
 
 Sources (thresholds in the unit shown):
 
@@ -862,7 +872,7 @@ the first. The simulator's HTTP route prints `a` as
 | `nodes[].module_id_raw` | The module ID as the plane's ADC read it, in counts of 4096 full scale: the raw figure `module_class` was decided from, for a bench check against the ID table's window. Full scale is an open ID, which is what an empty slot reads. |
 | `nodes[].id_fault` | Present and `true` only when the plane refuses the slot over its ID: open, shorted or outside the ID table, so it will not switch it on and cuts it if it is on (plane ADR 0002 decision 7e). Not in `faults`: an empty slot reads an open ID too, and that is `absent`. |
 | `nodes[].faults` | Present only when something is set: `absent`, `tripped`, `power_limit`, `retry_limit`, `unit_latched_off`, `cross_check`, `powered_while_off`. `tripped` is the slot trip latch, which has three sources (section 5.5); it was called `ov_latched` until 2026-11-30, when the name was changed because a short on the node port sets it too. `powered_while_off` is the plane holding the slot off with its hot-swap still reporting power good for a second or more: the rail is up under a node that should be cut, so `power` reads `on` and not `off`. The second is a dwell, so a rail that has not finished decaying by the poll after a cut is not it. |
-| `nodes[].last_job` | The last command that touched the node: `id`, `job`, `verb`, `started_ms`, and once done `finished_ms`, the typed `outcome` with `code` and `latch` where they apply, and `result`, which is that text rendered (ADR 0009). |
+| `nodes[].last_job` | The last command that touched the node: `id`, `origin` when it was not a client (`reapply`, `boot_policy`, `rule`), `job`, `verb`, `started_ms`, and once done `finished_ms`, the typed `outcome` with `code` and `latch` where they apply, and `result`, which is that text rendered (ADR 0009). |
 | `nodes[].intended_off` | Present and `true` only when the node is in the controller's intended-OFF set (section 5.4): the rail was commanded off, it is cut again after a plane power loss and the boot policy is skipped for it. |
 | `planes[]` | Every plane that answers: `plane`, I2C `address` (48 = 0x30), `type`, `firmware`, `bus_v`, `temp_c`, `boot_count`, `uptime_s`, `image_state`. `sequence_running` and `intended_state_lost` appear only when true. |
 | `planes[].temp_c` | Core (MCU) temperature, whole degrees, `null` when the plane sends no reading: it leaves STATUS 0x11 out when its sensor has no factory calibration or stops answering. A plane whose firmware predates the sensor reads `null` too, never 0. |
@@ -1119,7 +1129,7 @@ to `valid`. How to build the `.bin`: `README.md`, "Making the .bin".
 | `node N is not present` / `plane N is not present` | Not in `state`. Check the plane cable and `plane_lost` events. |
 | `this action needs a plane target` / `a unit target` / `needs a single node target` | Wrong target kind for the verb (section 5). |
 | A whole block went off | A node verb was sent without `target` (rule 1). |
-| `on` acks `failed: failed` on a node with no LED | Section 5.1: use `power_on`. |
+| `on` acks `failed: no_host_light` on a node with no LED | Section 5.1: use `power_on`. |
 | `host` stays `unknown` with the rail on | Section 5.1: the LED reads dark and the slot draws less than `nodes.host_detect_w`, so nothing says a node is there. An empty slot, an unplugged front-panel cable, or a threshold set above what the node draws in standby. |
 | `off` takes minutes | It waits `t_soft_off_s` for the host. `force_off` for now; lower the setting for later. |
 | `force_off` acks `failed` | Escalation `none` or `hold` on that node, or `no_escalate`: the plane's own sequence failed. The rail still went down - check `rail_cut` in the ack. |

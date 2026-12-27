@@ -864,7 +864,7 @@ fn the_retry_limit_sets_the_slot_off_and_stays_off() {
         sim.advance(200);
         assert!(!sim.plane.intended().off(0), "still allowed to retry");
     }
-    assert_eq!(sim.plane.slot(0).unwrap().retry_count, 3);
+    assert_eq!(sim.plane.slot(0).unwrap().retry.count(), 3);
     assert!(sim.saw(EventKind::PgdLost));
 
     sim.fake_slot(0).glitch_pgd = true;
@@ -877,3 +877,36 @@ fn the_retry_limit_sets_the_slot_off_and_stays_off() {
     assert!(asserted(&mut sim, 0, Out::Off));
 }
 
+
+#[test]
+fn a_slot_switched_on_after_a_retry_trip_starts_with_a_clean_window() {
+    let mut sim = settled();
+    sim.config_write(&[
+        granite_proto::Config::RetryPolicy(granite_proto::RetryPolicy {
+            slot: 0,
+            max: 2,
+            window_s: 60,
+            action: 0,
+        }),
+        granite_proto::Config::Commit,
+    ]);
+    for _ in 0..3 {
+        sim.fake_slot(0).glitch_pgd = true;
+        sim.advance(200);
+    }
+    assert!(sim.plane.intended().off(0), "tripped");
+
+    assert_eq!(
+        sim.ctrl_now(1, &[Command::Enable { slot: 0, on: true }]),
+        ResultCode::Ok
+    );
+    sim.advance(500);
+    for _ in 0..2 {
+        sim.fake_slot(0).glitch_pgd = true;
+        sim.advance(200);
+        assert!(!sim.plane.intended().off(0), "two are allowed again");
+    }
+    sim.fake_slot(0).glitch_pgd = true;
+    sim.advance(200);
+    assert!(sim.plane.intended().off(0));
+}

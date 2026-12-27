@@ -163,6 +163,7 @@ pub const fn read_after(kind: EventKind) -> bool {
         kind,
         EventKind::Tripped
             | EventKind::UnitHotSwapLatchedOff
+            | EventKind::UnitResetSeen
             | EventKind::RetryLimitReached
             | EventKind::SlotIdFault
             | EventKind::PowerLimitTrip
@@ -437,6 +438,7 @@ mod tests {
         for kind in [
             EventKind::Tripped,
             EventKind::UnitHotSwapLatchedOff,
+            EventKind::UnitResetSeen,
             EventKind::RetryLimitReached,
             EventKind::PowerLimitTrip,
             EventKind::SequenceFailed,

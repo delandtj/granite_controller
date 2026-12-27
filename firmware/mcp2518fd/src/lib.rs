@@ -356,6 +356,24 @@ impl<SPI: SpiDevice> Mcp2518fd<SPI> {
         Ok(self.inner.error_counters()?.tx_bus_off())
     }
 
+    /// Whether the chip is still what [`Self::init`] made of it: in CAN
+    /// FD normal mode with the ISO CRC on (`C1CON`).
+    ///
+    /// A chip that went through a reset of its own sits in Configuration
+    /// mode, one that hit a system error in Restricted Operation, and
+    /// one that is not there reads all ones or all zeros. Bus-off is
+    /// none of these and answers true.
+    pub fn is_configured(&mut self) -> Result<bool, Error<SPI::Error>> {
+        let con = self.inner.control_register()?;
+        Ok(con.op_mode() == OperationMode::NormalFd && con.iso_crc_enabled())
+    }
+
+    /// Asks a running chip back to Configuration mode, which is where
+    /// the RESET of [`Self::init`] is guaranteed to work.
+    pub fn leave_bus<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), Error<SPI::Error>> {
+        Ok(self.inner.set_mode(OperationMode::Configuration, delay)?)
+    }
+
     /// The wrapped driver, for what the facade does not cover.
     pub fn inner(&mut self) -> &mut MCP251xFd<SPI> {
         &mut self.inner

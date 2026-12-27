@@ -67,7 +67,6 @@
 use granite_proto::{EventKind, EventTarget, UnitStatus};
 
 use crate::device::Devices;
-use crate::drivers::expander;
 use crate::log::level;
 use crate::plane::Plane;
 
@@ -225,13 +224,8 @@ impl Plane {
             self.intended.set_u_off(unit as u8, true);
             self.save_intended(dev);
         }
-        // Whether the hold was just taken or has been in force for a
-        // week, the line has to be out. Driving it from the state and
-        // not from the transition is what repairs a write the bus ate
-        // and what re-asserts the hold after an expander reset.
-        if self.unit_latch[unit].held() && !self.expanders[unit].get_output(expander::LINE_U_OFF) {
-            self.drive_unit_line(dev, unit, expander::LINE_U_OFF, true);
-        }
+        // The line itself follows from the intended state
+        // ([`crate::outputs`]), at the end of this tick.
     }
 
     /// The status bits a unit's hot-swap stands at.

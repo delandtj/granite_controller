@@ -13,7 +13,7 @@ use granite_core::modbus_map::{
     command_from_coil, command_from_holding, entry, fault_bits, name_of, node_fault_bits,
     plane_cmd_word, plane_faults, plane_flag_bits, render_markdown,
 };
-use granite_core::msg::{CommandKind, Reply};
+use granite_core::msg::{Code, CommandKind, End, Latch, Outcome, Reply};
 use granite_core::observed::{NodeObs, Observed, PlaneObs, ProbeObs, Stamped, UnitObs};
 use granite_core::plane::Plane;
 use granite_core::plane::model::{HostState, PowerState};
@@ -567,16 +567,64 @@ fn the_result_code_follows_the_ack() {
     );
     assert_eq!(ResultCode::of_reply(&Reply::ok("c", "ok")), ResultCode::Ok);
     assert_eq!(
-        ResultCode::of_reply(&Reply::err("c", "failed: sequence")),
-        ResultCode::Failed
-    );
-    assert_eq!(
-        ResultCode::of_reply(&Reply::err("c", "node 5 is not present")),
-        ResultCode::Absent
-    );
-    assert_eq!(
         ResultCode::of_reply(&Reply::err("c", "bad argument")),
         ResultCode::Refused
     );
+    // Every other end by its type. The text is for people and may say
+    // anything, so it is given here as one that says nothing.
+    for (end, code) in [
+        (End::of(Outcome::Done), ResultCode::Ok),
+        (End::coded(Outcome::Done, Code::HardCut), ResultCode::Ok),
+        (
+            End::coded(Outcome::Failed, Code::Conflict),
+            ResultCode::Failed,
+        ),
+        (
+            End::coded(Outcome::Failed, Code::NotPresent),
+            ResultCode::Failed,
+        ),
+        (
+            End::coded(Outcome::Failed, Code::NoHostLight),
+            ResultCode::Failed,
+        ),
+        (End::latched(Latch::Tripped), ResultCode::Failed),
+        (End::of(Outcome::LinkLost), ResultCode::Failed),
+        (End::of(Outcome::TimedOut), ResultCode::Failed),
+        (
+            End::coded(Outcome::Absent, Code::NotPresent),
+            ResultCode::Absent,
+        ),
+        (
+            End::coded(Outcome::Refused, Code::NotPresent),
+            ResultCode::Absent,
+        ),
+        (
+            End::coded(Outcome::Refused, Code::PlaneNotPresent),
+            ResultCode::Absent,
+        ),
+        (
+            End::coded(Outcome::Refused, Code::UnitNotPresent),
+            ResultCode::Absent,
+        ),
+        (
+            End::coded(Outcome::Refused, Code::NoFrontPanel),
+            ResultCode::Refused,
+        ),
+        (
+            End::coded(Outcome::Refused, Code::Busy),
+            ResultCode::Refused,
+        ),
+    ] {
+        assert_eq!(
+            ResultCode::of_reply(&Reply::err("c", "?").with_end(end)),
+            code,
+            "{end:?}"
+        );
+        assert_eq!(
+            ResultCode::of_reply(&Reply::err("c", end.text()).with_end(end)),
+            code,
+            "{end:?}, as it is worded today"
+        );
+    }
     assert_eq!(ResultCode::Idle.as_u16(), 0);
 }

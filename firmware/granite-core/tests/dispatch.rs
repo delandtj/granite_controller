@@ -10,7 +10,7 @@
 
 use granite_core::config::Config;
 use granite_core::dispatch::{DispatchCtx, Dispatched, SideEffect, dispatch};
-use granite_core::jobs::JobLog;
+use granite_core::jobs::{JobLog, MAX_PENDING};
 use granite_core::modbus_map::{cmd_word, command_from_coil, command_from_holding};
 use granite_core::msg::{Args, Code, Command, CommandKind, Outcome, Reply};
 use granite_core::node::{Escalation, NodeSettings};
@@ -272,6 +272,35 @@ fn a_job_is_remembered_so_the_ack_finds_its_command() {
     assert!(h.jobs.last(2).and_then(|l| l.result.clone()).is_some());
 }
 
+/// A command that is running is never dropped to make room: its ack
+/// would never come. When there is no room the next one is told so,
+/// before anything of it goes to a plane.
+#[test]
+fn a_full_table_refuses_and_forgets_nobody() {
+    let mut h = Harness::new();
+    for i in 0..MAX_PENDING {
+        let cmd = Command::new(format!("c-{i}"), CommandKind::Off).with_target(Target::Node(2));
+        assert!(h.dispatched(&cmd).reply.ok, "command {i}");
+    }
+    let submitted = h.plane.drain_jobs();
+    assert_eq!(submitted.len(), MAX_PENDING);
+
+    let one_more = Command::new("c-more", CommandKind::Off).with_target(Target::Node(1));
+    let reply = h.dispatched(&one_more).reply;
+    assert_eq!(
+        (reply.outcome, reply.code),
+        (Outcome::Refused, Some(Code::Busy)),
+        "{reply:?}"
+    );
+    assert!(h.plane.drain_jobs().is_empty(), "nothing was submitted");
+    assert!(h.jobs.job_of("c-0").is_some(), "the oldest still waits");
+
+    // One of them ends, and there is room again.
+    let done = h.jobs.finish(&submitted[0], h.now_ms + 10);
+    assert_eq!(done.reply.expect("its ack").id, "c-0");
+    assert!(h.dispatched(&one_more).reply.ok);
+}
+
 /// Bug: only `on_all` accepted target `all`, so the default rules 1 and
 /// 2 (`force_off` on `all`) switched nothing off. Every node verb now
 /// fans out over every present node, one plane job each.
@@ -497,6 +526,7 @@ fn the_safety_force_off_keeps_its_cut_stage() {
         target: Target::Node(1),
         value: Some(1),
         rearm: Rearm::Auto,
+        retry: false,
     };
     let command = fired.command().expect("an acting rule has a command");
     assert!(command.args.force, "the safety action carries force");

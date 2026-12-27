@@ -37,14 +37,19 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use granite_core::boot::BootPolicyWatch;
-use granite_core::config::Section;
-use granite_core::dispatch::{DispatchCtx, SideEffect, SwitchRequest, SwitchVerb, dispatch};
+use granite_core::config::{Section, SwitchId};
+use granite_core::confirm::Why;
+use granite_core::dispatch::{
+    DispatchCtx, SideEffect, SwitchRequest, SwitchVerb, dispatch, dispatch_as,
+};
 use granite_core::hal::{
     BoardTemp, BusVoltage, DryInputs, LedPattern, PlaneLink, Probes, StatusLed,
 };
 use granite_core::jobs::JobLog;
 use granite_core::modbus_map::{PLANE_FAULT_MASK, fault_bits, plane_faults};
-use granite_core::msg::{Command, Event, EventKind, event_from_client, event_from_rule};
+use granite_core::msg::{
+    Command, Event, EventKind, Origin, Reply, event_from_client, event_from_rule,
+};
 use granite_core::node::BootPolicy;
 use granite_core::observed::{Observed, ProbeObs, Stamped};
 use granite_core::plane::{ClientEvent, PlaneClient};
@@ -360,21 +365,12 @@ fn main() -> anyhow::Result<()> {
     // handle: dropping it stops the servers, which is what a firmware
     // pull does for as long as it downloads.
     let http_ctx = platform::api_impl::http_ctx(&platform);
-    match http::start(http_ctx.clone()) {
-        Ok(handle) => {
-            log::info!(
-                "https on {} with cert sha256 {}",
-                platform::api_impl::HTTPS_PORT,
-                platform.identity.cert_sha256
-            );
-            http::keep(handle, http_ctx);
-        }
-        Err(e) => {
-            // A board that cannot serve the page is still reachable over
-            // the console and MQTT, and must not reboot-loop.
-            log::error!("http server did not start: {e:#}");
-        }
-    }
+    log::info!(
+        "https on {} with cert sha256 {}",
+        platform::api_impl::HTTPS_PORT,
+        platform.identity.cert_sha256
+    );
+    http::run(http_ctx);
 
     // INTEGRATION: the MQTT client (ADR component 7). The worker thread is
     // started whatever the configuration says: it idles on the config when
@@ -433,12 +429,14 @@ fn main() -> anyhow::Result<()> {
         // mqtt.auto_confirm_on_connect: a session on the staged section is
         // the confirm (ADR component 6). Does nothing when the section is
         // not staged.
-        confirm_staged: Some(Box::new({
+        staged_generation: Box::new({
             let p = Arc::clone(&platform);
-            move || {
-                platform::api_impl::auto_confirm_mqtt(&p);
-            }
-        })),
+            move |cfg| platform::api_impl::mqtt_generation(&p, cfg)
+        }),
+        confirm_staged: Box::new({
+            let p = Arc::clone(&platform);
+            move |generation| platform::api_impl::auto_confirm_mqtt(&p, generation)
+        }),
     }) {
         Ok(handle) => {
             if handle.enabled_at_start() {
@@ -480,6 +478,7 @@ fn main() -> anyhow::Result<()> {
                     })
             }
         }),
+        unsettled: Box::new(|which| platform::api_impl::is_unsettled(which.section())),
         observed: Arc::clone(&platform.observed),
         events: Box::new({
             let p = Arc::clone(&platform);
@@ -637,7 +636,7 @@ fn dispatcher<L: PlaneLink>(
     // `link` is the hardware layer's plane link when it came up, and
     // platform::NoPlaneLink (which NAKs every address) when it did not.
     let mut plane = PlaneClient::new(platform::random_u32());
-    let mut jobs = JobLog::new();
+    let mut jobs = JobLog::with_boot(&platform.boot_id);
     let mut rules = RuleEngine::new();
     // The rules and the plane client live here: a hang must not go
     // unnoticed. Every wait in this loop is bounded (DISPATCH_TICK,
@@ -661,6 +660,9 @@ fn dispatcher<L: PlaneLink>(
     // Set when this thread changed `cfg` and the shared copy has not
     // caught up yet.
     let mut push_pending = false;
+    // Switch sections staged here that their worker has not been told of:
+    // it applies what the shared copy says, so that has to be there first.
+    let mut staged_switches: Vec<SwitchId> = Vec::new();
     // Boot policy (ADR 0004 decision 2): once per *plane* boot, never
     // because this controller started (granite_core::boot).
     let mut boot_policies = BootPolicyWatch::new();
@@ -728,6 +730,9 @@ fn dispatcher<L: PlaneLink>(
                     }
                 }
 
+                // What the ack claims is in the flash has to be there.
+                store_before_ack(&platform, &mut cfg, &before, &cmd, &mut out);
+
                 let _ = reply.send(out.reply.clone());
                 if let Some(job) = out.job() {
                     events.push(Event::new(
@@ -750,7 +755,13 @@ fn dispatcher<L: PlaneLink>(
                             faults.fetch_and(!fault_bits::CONFIG_FALLBACK, Ordering::Relaxed);
                         }
                     }
-                    apply_effect(&platform, &cfg, effect);
+                    if let SideEffect::StageSection(section) = &effect
+                        && let Some(which) = SwitchId::of_section(*section)
+                        && !staged_switches.contains(&which)
+                    {
+                        staged_switches.push(which);
+                    }
+                    apply_effect(&platform, &cfg, &cmd, effect);
                 }
                 if cfg != before {
                     push_pending = true;
@@ -789,6 +800,15 @@ fn dispatcher<L: PlaneLink>(
             apply_config(&platform, &cfg, &mut plane, &mut rules);
         }
 
+        if !push_pending {
+            for which in staged_switches.drain(..) {
+                // Given up or refused in the meantime.
+                if platform::api_impl::is_staged(which.section()) {
+                    submit_staged(which);
+                }
+            }
+        }
+
         // The plane client: discovery, the poll schedule, EXP_INT, the
         // commands in flight, the config push and an update (ADR 0004
         // decision 5). One bounded call; it never blocks.
@@ -818,8 +838,12 @@ fn dispatcher<L: PlaneLink>(
         // command's own id, plus the event the waiting transports watch
         // for. A command that fanned out over `all` reports once, when
         // the last of its jobs is in.
+        jobs.adopt_reapplied(&plane.take_reapplied(), now);
         for finished in plane.drain_jobs() {
             let done = jobs.finish(&finished, now);
+            if let Some(rule) = done.failed_rule {
+                rules.acted(rule, false, now);
+            }
             if !finished.outcome.is_ok() {
                 log::warn!(
                     "job {} ({}) ended as {}",
@@ -950,7 +974,7 @@ fn dispatcher<L: PlaneLink>(
                     staged: &[],
                     verify_sig: None,
                 };
-                let out = dispatch(&cmd, &mut ctx);
+                let out = dispatch_as(&cmd, &mut ctx, Origin::BootPolicy);
                 match out.job() {
                     Some(job) => log::info!("boot policy {policy} on node {node}: job {job}"),
                     None => log::warn!(
@@ -970,16 +994,19 @@ fn dispatcher<L: PlaneLink>(
                 .map(|o| o.clone())
                 .unwrap_or_else(|_| Observed::new());
             for fired in rules.tick(now, &snapshot) {
-                log::warn!(
-                    "rule {} ({}) fired on {} with value {}",
-                    fired.rule_id,
-                    fired.name,
-                    fired.target,
-                    fired
-                        .value
-                        .map_or_else(|| String::from("missing"), |v| v.to_string())
-                );
-                platform.publish(event_from_rule(&fired, now));
+                // A retry is the same firing: it was reported already.
+                if !fired.retry {
+                    log::warn!(
+                        "rule {} ({}) fired on {} with value {}",
+                        fired.rule_id,
+                        fired.name,
+                        fired.target,
+                        fired
+                            .value
+                            .map_or_else(|| String::from("missing"), |v| v.to_string())
+                    );
+                    platform.publish(event_from_rule(&fired, now));
+                }
                 // A force_off from a rule carries `force` (Fired::command).
                 if let Some(cmd) = fired.command() {
                     let device_id = platform.identity.device_id.clone();
@@ -996,12 +1023,21 @@ fn dispatcher<L: PlaneLink>(
                         staged: &[],
                         verify_sig: None,
                     };
-                    let out = dispatch(&cmd, &mut ctx);
-                    if !out.reply.ok {
+                    let out = dispatch_as(&cmd, &mut ctx, Origin::Rule);
+                    rules.acted(fired.rule_id, out.reply.ok, now);
+                    if out.reply.ok && fired.retry {
+                        log::warn!("rule {}: {} accepted after all", fired.rule_id, cmd.action);
+                    }
+                    if !out.reply.ok && !fired.retry {
                         log::warn!(
-                            "rule {} could not act: {}",
+                            "rule {} could not act: {}{}",
                             fired.rule_id,
-                            out.reply.error.clone().unwrap_or_default()
+                            out.reply.error.clone().unwrap_or_default(),
+                            if fired.action.takes_power() {
+                                "; trying again every 5 s while its condition holds"
+                            } else {
+                                ""
+                            }
                         );
                         events.push(Event::new(
                             now,
@@ -1118,11 +1154,71 @@ fn push_sense_cfg(cfg: &granite_core::config::Config) {
     *live = next;
 }
 
+/// The flash writes of the commit-confirm cycle, made before the ack goes
+/// out so that it can say when one failed (ADR 0001 component 6).
+///
+/// - A section that could not be staged goes back to what it was in `cfg`,
+///   the dispatcher's working copy, so it is not made live either: with
+///   nothing staged there would be no deadline to take it back.
+/// - A confirm runs through exactly the API's own path, so an MQTT and an
+///   HTTPS confirm promote the same slots and run the same switch hooks.
+fn store_before_ack(
+    platform: &Arc<Platform>,
+    cfg: &mut granite_core::config::Config,
+    before: &granite_core::config::Config,
+    cmd: &Command,
+    out: &mut granite_core::dispatch::Dispatched,
+) {
+    let mut failed: Vec<String> = Vec::new();
+    out.effects.retain(|effect| match effect {
+        SideEffect::StageSection(section) => {
+            let staged = cfg
+                .section_json(*section)
+                .map_err(|e| e.to_string())
+                .and_then(|json| {
+                    let window_s = cfg.net.t_confirm_s;
+                    platform::api_impl::stage(platform, *section, &json, window_s)
+                });
+            let Err(e) = staged else {
+                return true;
+            };
+            log::error!("config: {section} could not be staged: {e}");
+            if let Err(e) = before
+                .section_json(*section)
+                .and_then(|json| cfg.set_section_json(*section, &json))
+            {
+                log::error!("config: {section} could not be put back: {e}");
+            }
+            failed.push(format!(
+                "{section} could not be staged and was not applied: {e}"
+            ));
+            false
+        }
+        SideEffect::ConfirmStaged => {
+            match platform::api_impl::confirm_staged(platform) {
+                Ok(true) => {
+                    log::warn!("config: confirmed over the command channel");
+                    platform.publish(config_event_all("confirmed"));
+                }
+                // The window passed since the dispatcher looked.
+                Ok(false) => failed.push(String::from("nothing is staged")),
+                Err(e) => failed.push(e),
+            }
+            false
+        }
+        _ => true,
+    });
+    if !failed.is_empty() {
+        out.reply = Reply::err(&cmd.id, failed.join("; "));
+    }
+}
+
 /// Carry out one dispatcher side effect. `cfg` is the dispatcher's working
 /// copy, which already has the change the effect is about.
 fn apply_effect(
     platform: &Arc<Platform>,
     cfg: &granite_core::config::Config,
+    cmd: &Command,
     effect: SideEffect,
 ) {
     match effect {
@@ -1139,14 +1235,8 @@ fn apply_effect(
             }
         }
         SideEffect::StageSection(section) => {
-            let staged = match platform.store.lock() {
-                Ok(mut store) => store.stage_section(cfg, section).is_ok(),
-                Err(_) => false,
-            };
-            if !staged {
-                log::error!("config: {section} could not be staged");
-                return;
-            }
+            // In its slot already, with the deadline running
+            // ([`store_before_ack`]).
             log::warn!(
                 "config: {section} staged; confirm within {} s or the stored value comes back",
                 cfg.net.t_confirm_s
@@ -1155,21 +1245,14 @@ fn apply_effect(
             match section {
                 // The net section is the one that can cut the session, so
                 // it is applied live with the confirm timer running.
-                Section::Net => platform.net.apply(&cfg.net, cfg.net.t_confirm_s),
+                Section::Net => platform.net.apply(&cfg.net),
                 // A switch section is applied by the switch worker,
                 // which reads that switch, plans and applies the ops
                 // without saving, and keeps the snapshot a revert goes
                 // back to (ADR 0006 components 18 and 26).
-                Section::Switch | Section::Switch2 => {
-                    let which = granite_core::config::SwitchId::of_section(section)
-                        .unwrap_or_default();
-                    if !switch::submit(SwitchRequest::new(which, SwitchVerb::Staged)) {
-                        log::error!(
-                            "config: the switch worker is not running, so the staged {section} \
-                             section was not applied"
-                        );
-                    }
-                }
+                // It is told once the shared configuration has the
+                // section (the caller's `staged_switches`).
+                Section::Switch | Section::Switch2 => {}
                 // mqtt and sec are applied live by their owners: the MQTT
                 // worker rebuilds its client when the live section stops
                 // matching it (mqtt::supervise) and the config watcher
@@ -1185,9 +1268,6 @@ fn apply_effect(
                      reboot either way)"
                 ),
             }
-            // One deadline for every staged section, enforced by the
-            // config-watch thread (ADR component 6).
-            platform::api_impl::note_staged(section, cfg.net.t_confirm_s);
         }
         SideEffect::Reboot => platform::planned_reboot("command"),
         SideEffect::FactoryReset => match platform.store.lock() {
@@ -1196,6 +1276,8 @@ fn apply_effect(
         },
         SideEffect::Ota { url, sha256 } => {
             let platform = Arc::clone(platform);
+            let refused = (Arc::clone(&platform), cmd.id.clone());
+            let id = cmd.id.clone();
             let spawned = platform::spawn(c"ota-pull", 10240, move || {
                 let ca = platform.config().mqtt.ca_pem;
                 // No web sessions while the image comes in (ADR 0001
@@ -1221,6 +1303,14 @@ fn apply_effect(
                         ));
                         platform::ota::reboot_into_new_image();
                     }
+                    // Turned down before it began, because another update or
+                    // a switch read holds the memory. An `ota failed` event
+                    // names no command, so it would read as the end of the
+                    // update that is running; this one goes by its id.
+                    Err(e @ platform::ota::OtaError::Busy(_)) => {
+                        log::warn!("ota pull {id} refused: {e}");
+                        platform.publish(ota_refused(&id, e.to_string()));
+                    }
                     Err(e) => {
                         log::error!("ota pull failed: {e}");
                         platform.publish(Event::new(
@@ -1236,28 +1326,21 @@ fn apply_effect(
             });
             if let Err(e) = spawned {
                 log::error!("ota: pull thread could not start: {e}");
+                let (platform, id) = refused;
+                platform.publish(ota_refused(&id, format!("the update could not start: {e}")));
             }
         }
-        // The commit-confirm cycle from a transport that is not the
-        // setup page (ADR 0001 component 6). Both go through exactly
-        // the API's own `NetControl`, so an MQTT confirm and an HTTPS
-        // confirm promote the same staging slots, run the same `net`
-        // and switch hooks, and publish the same event.
-        SideEffect::ConfirmStaged | SideEffect::RevertStaged => {
-            let confirm = effect == SideEffect::ConfirmStaged;
-            let mut net = platform::api_impl::NetControlApi::new(Arc::clone(platform));
-            let done = if confirm {
-                granite_core::api::NetControl::confirm(&mut net)
-            } else {
-                granite_core::api::NetControl::revert(&mut net)
-            };
-            let change = if confirm { "confirmed" } else { "reverted" };
-            if done {
-                log::warn!("config: {change} over the command channel");
-                platform.publish(config_event_all(change));
+        // Done before the ack went out ([`store_before_ack`]).
+        SideEffect::ConfirmStaged => {}
+        // The same revert the API does. After the ack, because one of
+        // `net` restarts the board.
+        SideEffect::RevertStaged => {
+            if platform::api_impl::revert_staged(platform) {
+                log::warn!("config: reverted over the command channel");
+                platform.publish(config_event_all("reverted"));
             } else {
                 // The window passed between the ack and here.
-                log::warn!("config: nothing was staged any more, so nothing was {change}");
+                log::warn!("config: nothing was staged any more, so nothing was reverted");
             }
         }
         SideEffect::Switch(request) => {
@@ -1280,6 +1363,16 @@ fn apply_effect(
         // The command loop does this one itself, before the ack goes
         // out: it is the only place that holds the plane link.
         SideEffect::ReadPlaneLog { .. } => {}
+    }
+}
+
+/// Have the switch worker apply a staged section.
+fn submit_staged(which: SwitchId) {
+    if !switch::submit(SwitchRequest::new(which, SwitchVerb::Staged)) {
+        log::error!(
+            "config: the switch worker is not running, so the staged {} section was not applied",
+            which.key()
+        );
     }
 }
 
@@ -1567,26 +1660,18 @@ fn start_config_watch(
             // back in the live config: the MQTT worker rebuilds its
             // client and the Modbus supervisor rebinds, both within
             // one refresh, and no node loses power for a broker typo.
-            let due = platform::api_impl::take_due_staged(platform::now_ms());
-            if !due.is_empty() {
-                log::error!(
-                    "config: {} was not confirmed in time; putting the stored value back",
-                    section_list(&due)
-                );
-                platform::api_impl::revert_sections(
-                    &platform,
-                    &due,
-                    platform::api_impl::WHY_TIMEOUT,
-                );
+            //
+            // The restores are carried out here because this thread holds
+            // no guard: the API cannot take the config lock it is already
+            // holding (see platform::api_impl). One that finds the guard
+            // busy comes back on the next pass.
+            let restore = platform::api_impl::tick(&platform);
+            if !restore.is_empty() {
+                restore_live_sections(&platform, &restore);
             }
-            // Restores queued by a revert, here because this thread
-            // holds no guard: the API cannot take the config lock it
-            // is already holding (see platform::api_impl).
-            let (restore, why) = platform::api_impl::take_restore();
-            if !restore.is_empty() && !restore_live_sections(&platform, &restore, why) {
-                // The config guard was busy; try again next pass.
-                platform::api_impl::queue_restore(&restore, why);
-            }
+
+            // Servers that did not start get another go.
+            http::tick();
 
             thread::sleep(CONFIG_WATCH);
         }
@@ -1596,60 +1681,56 @@ fn start_config_watch(
     }
 }
 
-/// Section keys as one readable list for a log line.
-fn section_list(sections: &[Section]) -> String {
-    sections
-        .iter()
-        .map(|s| s.key())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// Put the *stored* value of these sections back into the live
 /// configuration, which is how a `mqtt` or `sec` revert works: no reboot,
 /// the owning task notices on its next refresh (ADR component 6).
 ///
-/// False when the config guard was busy, so the caller can retry. Only the
-/// config-watch thread calls this: an HTTP request holds that guard for its
-/// whole lifetime.
-fn restore_live_sections(platform: &Arc<Platform>, sections: &[Section], why: &str) -> bool {
+/// Does nothing when the config guard is busy; the caller is told again.
+/// Only the config-watch thread calls this: an HTTP request holds that guard
+/// for its whole lifetime.
+fn restore_live_sections(platform: &Arc<Platform>, sections: &[(Section, Why)]) {
     // NVS first, so the config guard is held for the write and nothing
     // else.
-    let mut stored: Vec<(Section, String)> = Vec::new();
+    let mut stored: Vec<(Section, Why, String)> = Vec::new();
     match platform.store.lock() {
         Ok(mut store) => {
-            for section in sections {
+            for (section, why) in sections {
                 let json = store
                     .get_str(granite_core::config::CONFIG_NAMESPACE, section.key())
                     .unwrap_or(None)
                     // Nothing stored means the default is what was
                     // running, and every section is `#[serde(default)]`.
                     .unwrap_or_else(|| String::from("{}"));
-                stored.push((*section, json));
+                stored.push((*section, *why, json));
             }
         }
-        Err(_) => return false,
+        Err(_) => return,
     }
 
     let Ok(mut live) = platform.config.try_write() else {
-        return false;
+        return;
     };
-    for (section, json) in &stored {
+    stored.retain(|(section, _, json)| {
+        // Staged again since: the live value is the new one, and it stays.
+        if !platform::api_impl::is_restoring(*section) {
+            return false;
+        }
         match live.set_section_json(*section, json) {
             Ok(()) => log::warn!("config: {section} restored from the stored value"),
             Err(e) => log::error!("config: {section} could not be restored: {e}"),
         }
-    }
+        platform::api_impl::restored(*section);
+        true
+    });
     live.normalise();
     drop(live);
-    for (section, _) in &stored {
+    for (section, why, _) in &stored {
         platform.publish(config_event(
             *section,
             "reverted",
-            Some(String::from(why)),
+            Some(String::from(why.as_str())),
         ));
     }
-    true
 }
 
 /// The fault pattern, in a build that has an LED able to show one.
@@ -1708,6 +1789,24 @@ fn config_event(section: Section, change: &str, detail: Option<String>) -> Event
             section: Some(section),
             change: change.to_string(),
             detail,
+        },
+    )
+}
+
+/// An `ota` command that never started an update.
+fn ota_refused(id: &str, error: String) -> Event {
+    Event::new(
+        platform::now_ms(),
+        EventKind::ActionFailed {
+            id: String::from(id),
+            node: None,
+            action: granite_core::msg::CommandKind::Ota,
+            error,
+            outcome: granite_core::msg::Outcome::Refused,
+            code: None,
+            latch: None,
+            hard_cut: false,
+            rail_cut: false,
         },
     )
 }

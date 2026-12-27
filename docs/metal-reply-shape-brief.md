@@ -18,7 +18,7 @@ Additive, `/api/v1`, payload version still `1`:
 | Where | New | Values |
 |---|---|---|
 | submit reply, `GET /api/v1/jobs/<id>`, a node's `last_job` | `outcome` | `accepted`, `done`, `refused`, `failed`, `absent`, `link_lost`, `timed_out` |
-| same | `code` (optional) | `already`, `hard_cut`, `intent_cleared`, `not_present`, `plane_not_present`, `unit_not_present`, `none_present`, `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`, `refused`, `failed`, `latched` |
+| same | `code` (optional) | `already`, `hard_cut`, `intent_cleared`, `not_present`, `plane_not_present`, `unit_not_present`, `none_present`, `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`, `refused`, `failed`, `latched`, `no_host_light` (since 2026-12-27) |
 | same | `latch` (only with `code: latched`) | `tripped`, `power_limit`, `unit_latched_off` |
 | `GET /id` | `boot` | eight hex digits, new at every controller start |
 | a node in `GET /api/v1/nodes` | `intended_off` (only when true) | the controller will cut this node again after a power loss |

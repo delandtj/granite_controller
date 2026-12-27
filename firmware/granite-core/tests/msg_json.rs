@@ -551,6 +551,7 @@ fn a_finished_job_becomes_an_ack_and_an_event() {
         finished_ms: 900,
         rail_cut: false,
         latched: None,
+        no_host_light: false,
         already_off: false,
     };
     let done = log.finish(&finished, 900);
@@ -579,6 +580,7 @@ fn fired_rules_become_published_events() {
         target: Target::All,
         value: Some(1),
         rearm: Rearm::Manual,
+        retry: false,
     };
     let ev = event_from_rule(&fired, 2_000);
     assert_eq!(

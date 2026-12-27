@@ -43,7 +43,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | GET | `/api/v1/state` | yes | The state snapshot (same as the MQTT `state` payload) |
 | GET | `/api/v1/nodes` | yes | `{ok, settings: <nodes section>, nodes: [...], verbs: [...]}`; `nodes` is the `nodes` array of the state payload, `verbs` the fourteen plane verbs |
 | POST | `/api/v1/nodes/<target>/<verb>` | yes | Submit a plane verb. `<target>` is a node id `1`..`64`, `all`, `planeN` or `planeN.unitU`; `<verb>` is one of `on`, `off`, `force_off`, `force_button_off`, `force_power_off`, `reset`, `cycle`, `press`, `on_all`, `power_on`, `power_off`, `clear_latch`, `unit_reset`, `plane_reboot`. The body is the `args` object, bare or as `{"args":{..}}` (optional). 200 with `accepted` and the `job` id, 400 when refused. Add `?wait=1` to hold the reply until the plane reports (30 s cap, see below). An unknown verb or a malformed target is a 404 |
-| GET | `/api/v1/jobs/<id>` | yes | One submitted command by the `id` its submit answered with: `{id, state, verb, target, nodes, job, started_ms}`, `state` `pending` or `done`; once `done` also `finished_ms`, `ok`, the typed `outcome` with `code` and `latch` where they apply, `total` and `failed_count` for a group, and `result` or `error` (the same text as the final ack), plus `hard_cut` / `rail_cut` when true. 404 for a command the controller no longer remembers (it keeps the last 16 finished, and none across a reboot - an id carries the boot it was made in, so one from before a restart can never match) and for one whose submit was already final (a refusal, or `done` with nothing to do) |
+| GET | `/api/v1/jobs/<id>` | yes | One submitted command by the `id` its submit answered with: `{id, state, verb, target, nodes, job, started_ms}`, `state` `pending` or `done`; once `done` also `finished_ms`, `ok`, the typed `outcome` with `code` and `latch` where they apply, `total` and `failed_count` for a group, and `result` or `error` (the same text as the final ack), plus `hard_cut` / `rail_cut` when true, and `origin` when no client asked for it (`reapply`, `boot_policy`, `rule`). 404 for a command the controller no longer remembers (it keeps the last 16 finished, and none across a reboot - an id carries the boot it was made in, so one from before a restart can never match) and for one whose submit was already final (a refusal, or `done` with nothing to do) |
 | GET | `/api/v1/planes` | yes | `{ok, planes: [...], update_policy}`; `planes` is the `planes` array of the state payload |
 | GET | `/api/v1/planes/<0-7>` | yes | `{ok, plane: {..}, nodes: [..]}`: the controller's full model of one plane and its present nodes, in raw plane units (see below); 404 if the plane does not answer |
 | GET | `/api/v1/planes/<0-7>/units` | yes | `{ok, plane, units: [..]}`: the unit boards of one plane, raw units; 404 if the plane does not answer |
@@ -61,7 +61,7 @@ request bodies are limited to 64 KiB except the firmware upload.
 | PUT | `/api/v1/rules` | yes | `{"rules":[..]}` or a bare array |
 | POST | `/api/v1/rules/<id>/ack` | yes | Acknowledge a manual rule |
 | POST | `/api/v1/probes/scan` | yes | Walk the 1-wire bus again: `accepted` at once, the controller walks the bus within a second and logs the ROM ids it found (see the MQTT `probe_scan`) |
-| GET | `/api/v1/firmware` | yes | `{running, state, pending_verify, validate_left_s, slots[{label,state,version,size}], key_id, rollback_available}` |
+| GET | `/api/v1/firmware` | yes | `{running, state, pending_verify, validate_left_s, slots[{label,state,version,commit,built,image,size}], key_id, rollback_available}`. Slot `state`: `running`, `valid`, `new` (boots at the next restart), `pending_verify`, `invalid`, `aborted`, `unknown` (an image the OTA records say nothing about), `empty`. `commit` and `built` are null for an image from before 2026-12-27; `image` and `key_id` are the first 16 hex of the ELF SHA-256 |
 | POST | `/api/v1/firmware/upload` | yes | Raw `.bin` body -> `{ok, slot, bytes, reboot_required}`; 503 while another update or a switch page read holds the controller's memory |
 | POST | `/api/v1/firmware/rollback` | yes | Mark the running image invalid and reboot into the other slot |
 | POST | `/api/v1/firmware/mark-valid` | yes | End probation early |
@@ -149,7 +149,9 @@ on, `job` set in both. `code: latched` with its `latch` (`tripped`,
 `power_limit`, `unit_latched_off`; the text spells the plane's bit
 name, `power_limit_tripped`) is a verb that asked for a rail (`on`,
 `power_on`, `cycle`, `clear_latch`) on a slot that then reports a
-latch: the plane took the write, but the rail is not carrying. It
+latch: the plane took the write, but the rail is not carrying.
+`code: no_host_light` is an `on` or a `cycle` with the rail up and no
+power LED seen. It
 is meant for scripts that would otherwise poll `/api/v1/state`.
 
 Two limits:

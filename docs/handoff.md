@@ -23,12 +23,18 @@ production prints are with the contact.**
 
 Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
 
-**Firmware audit for implicit state machines (2026-12-27)?** Read
-firmware/docs/state-machine-audit.md: findings only, nothing of it is built.
-P1 there matters for the unit resets below: a reset can count a retry against
-the healthy neighbour slot. Branch fw-slots-and-node-menu has the new node
-menu and the Firmware tab with both slots; tried in the simulator, **not
-flashed on a controller yet**.
+**Firmware state machines (2026-12-27).** Branch sm-integration, worktree
+../granite-sm: node menu and Firmware tab, and every implicit state machine of
+firmware/docs/state-machine-audit.md made explicit, in the controller and in
+the plane core. Host tests pass. **Flashed on the bench on 2026-12-27**:
+controller granite-b52b8f runs ba7087d (updated over the network twice), core
+00420047 (now at 0x30) runs the plane-fd of the same branch. on, off during a
+cycle, cycle and force_off pass on all 8 nodes, modules without load; what is
+still to try is in the audit file. The core's old flash is saved in
+~/.local/share/granite-core-backups/. For the unit resets below it
+matters because a reset no longer counts a retry against the healthy slot
+beside it, and a repair that did not hold is repeated on the next cycle.
+Not merged to master, not pushed.
 
 ## 2026-12-27: units reset by the core's Fly-Buck - START HERE
 

@@ -409,16 +409,12 @@ const EVENTS_STACK: usize = 3072;
 /// command word's action ends, holding register 9 shows how.
 fn completions(shared: &Arc<Shared>, events: &Receiver<Event>) {
     while let Ok(event) = events.recv() {
-        let (id, code) = match &event.kind {
-            EventKind::ActionDone { id, .. } => (id, ResultCode::Ok),
-            EventKind::ActionFailed { id, error, .. } => {
-                if error.contains("absent") || error.contains("not present") {
-                    (id, ResultCode::Absent)
-                } else {
-                    (id, ResultCode::Failed)
-                }
-            }
-            _ => continue,
+        let (EventKind::ActionDone { id, .. } | EventKind::ActionFailed { id, .. }) = &event.kind
+        else {
+            continue;
+        };
+        let Some(code) = event.kind.end().map(ResultCode::of_end) else {
+            continue;
         };
         if !id.starts_with(COMMAND_ID_PREFIX) {
             continue;

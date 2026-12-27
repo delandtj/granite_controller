@@ -18,6 +18,8 @@
 </header>
 
 <div id="banner" class="banner" hidden></div>
+<div id="staged" class="banner" hidden><span id="staged-text"></span>
+  <button id="staged-confirm">Confirm</button></div>
 
 <!-- First boot: nothing but the admin password. -->
 <main id="setup" hidden>
@@ -111,6 +113,7 @@
         them.
       </p>
       <button id="on-all">Power on all (staggered)</button>
+      <div id="node-menu" popover><div id="node-menu-head" class="dim"></div></div>
     </div>
     <div class="grid">
       <div class="card"><h2>Sensors</h2><table id="sensor-table"><tbody></tbody></table></div>
@@ -549,12 +552,11 @@
     <div class="card">
       <h2>Firmware</h2>
       <table id="slot-table">
-        <thead><tr><th>Partition</th><th>State</th><th>Version</th><th>Size</th></tr></thead>
+        <thead><tr><th>Slot</th><th>State</th><th>Version</th><th>Commit</th>
+          <th>Built</th><th>Image id</th></tr></thead>
         <tbody></tbody>
       </table>
-      <p class="dim">Running: <code id="fw-running">-</code>,
-        state <code id="fw-state">-</code>. Signing key id:
-        <code id="fw-key">-</code>.</p>
+      <p class="dim">An image from before 2026-12-27 carries no commit or build time.</p>
       <div id="fw-pending" class="warn" hidden>
         This image is on probation<span id="fw-validate"></span>. It marks
         itself valid once it has link, an address and a broker or an

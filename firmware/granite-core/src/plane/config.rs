@@ -16,9 +16,11 @@
 //! A CONFIG_W write has no sequence number and therefore no result
 //! code (ADR 0003 decision 3 gives the block none): the plane applies
 //! and stores the set only when it ends with the commit record, raises
-//! `config stored` and shows a new hash. The client re-reads INFO
-//! after a push and compares; [`PUSH_TRIES`] pushes without a new hash
-//! mean the plane refused the set.
+//! `config stored` and shows its hash. A set it will not take it drops
+//! without a word. So a push is answered by the hash moving or by the
+//! event - a plane that already held the set stores it again and its
+//! hash stays - and [`PUSH_TRIES`] pushes with neither inside
+//! [`PUSH_SETTLE_MS`] mean the plane refused the set.
 
 use alloc::vec::Vec;
 
@@ -28,18 +30,55 @@ use granite_proto::Config as ConfigRecord;
 /// silence a refusal.
 pub const PUSH_TRIES: u32 = 3;
 
+/// How long a plane has to show that it stored a set \[ms\]: a flash
+/// write, and the STATUS poll that says an event is waiting.
+pub const PUSH_SETTLE_MS: u64 = 3_000;
+
+/// Where a set stands on its plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Push {
+    /// Not known to be there: it has to be written.
+    Unknown {
+        /// Pushes that were not answered.
+        unanswered: u32,
+    },
+    /// Written, and the plane has not said anything about it yet.
+    Sent {
+        /// The plane's hash when it went out.
+        before: u32,
+        /// When it went out.
+        at_ms: u64,
+        /// The plane has raised `config stored` since.
+        stored: bool,
+        /// Pushes before this one that were not answered.
+        unanswered: u32,
+    },
+    /// The plane stored it and reported this hash.
+    Stored {
+        /// The hash.
+        hash: u32,
+    },
+    /// The client has given up on it.
+    Refused,
+}
+
+/// What an INFO read says about a push.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushAnswer {
+    /// Nothing was sent, or nothing is known yet.
+    Nothing,
+    /// The plane holds the set now.
+    Stored,
+    /// The last try went unanswered: the plane refused the set.
+    Refused,
+}
+
 /// The config set the controller wants on one plane.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesiredConfig {
     /// The records, without the commit record (the client appends it).
     records: Vec<ConfigRecord>,
-    /// The hash the plane reported after it stored this set, when the
-    /// client (or the firmware) has seen it.
-    stored_hash: Option<u32>,
-    /// Pushes since the hash last matched.
-    tries: u32,
-    /// The client has given up on this set.
-    refused: bool,
+    push: Push,
 }
 
 impl DesiredConfig {
@@ -52,9 +91,10 @@ impl DesiredConfig {
                 .into_iter()
                 .filter(|r| !matches!(r, ConfigRecord::Commit | ConfigRecord::Hash(_)))
                 .collect(),
-            stored_hash,
-            tries: 0,
-            refused: false,
+            push: match stored_hash {
+                Some(hash) => Push::Stored { hash },
+                None => Push::Unknown { unanswered: 0 },
+            },
         }
     }
 
@@ -65,41 +105,97 @@ impl DesiredConfig {
 
     /// The hash the plane reported for this set, if it is known.
     pub const fn stored_hash(&self) -> Option<u32> {
-        self.stored_hash
+        match self.push {
+            Push::Stored { hash } => Some(hash),
+            _ => None,
+        }
     }
 
     /// True when the plane's hash does not match what this set
     /// produces, so the set has to be written.
     pub const fn needs_push(&self, plane_hash: u32) -> bool {
-        if self.refused || self.records.is_empty() {
+        if self.records.is_empty() {
             return false;
         }
-        match self.stored_hash {
-            Some(h) => h != plane_hash,
-            None => true,
+        match self.push {
+            Push::Unknown { .. } => true,
+            Push::Stored { hash } => hash != plane_hash,
+            Push::Sent { .. } | Push::Refused => false,
         }
     }
 
     /// True when the client has stopped trying.
     pub const fn is_refused(&self) -> bool {
-        self.refused
+        matches!(self.push, Push::Refused)
     }
 
-    /// Count a push. True while there are tries left.
-    pub fn note_push(&mut self) -> bool {
-        self.tries = self.tries.saturating_add(1);
-        if self.tries >= PUSH_TRIES {
-            self.refused = true;
+    /// The set went out to a plane that reported the hash `before`.
+    pub fn note_sent(&mut self, before: u32, now_ms: u64) {
+        let unanswered = match self.push {
+            Push::Unknown { unanswered } => unanswered,
+            _ => 0,
+        };
+        self.push = Push::Sent {
+            before,
+            at_ms: now_ms,
+            stored: false,
+            unanswered,
+        };
+    }
+
+    /// The plane raised `config stored`.
+    pub fn note_stored_event(&mut self) {
+        if let Push::Sent { stored, .. } = &mut self.push {
+            *stored = true;
         }
-        !self.refused
     }
 
-    /// The plane reports `hash` now: remember it as this set's hash and
-    /// start the try counter over.
-    pub fn note_stored(&mut self, hash: u32) {
-        self.stored_hash = Some(hash);
-        self.tries = 0;
-        self.refused = false;
+    /// The plane went away: what became of a push that was under way is
+    /// not known, and says nothing about the set.
+    pub fn note_plane_lost(&mut self) {
+        if let Push::Sent { unanswered, .. } = self.push {
+            self.push = Push::Unknown { unanswered };
+        }
+    }
+
+    /// The set cannot be written at all.
+    pub fn refuse(&mut self) {
+        self.push = Push::Refused;
+    }
+
+    /// The moment an unanswered push is given up on, while one is out.
+    pub const fn answer_due_ms(&self) -> Option<u64> {
+        match self.push {
+            Push::Sent { at_ms, .. } => Some(at_ms + PUSH_SETTLE_MS),
+            _ => None,
+        }
+    }
+
+    /// INFO was read and the plane's hash is `hash`.
+    pub fn note_info(&mut self, hash: u32, now_ms: u64) -> PushAnswer {
+        let Push::Sent {
+            before,
+            at_ms,
+            stored,
+            unanswered,
+        } = self.push
+        else {
+            return PushAnswer::Nothing;
+        };
+        if stored || hash != before {
+            self.push = Push::Stored { hash };
+            return PushAnswer::Stored;
+        }
+        if now_ms < at_ms + PUSH_SETTLE_MS {
+            return PushAnswer::Nothing;
+        }
+        let unanswered = unanswered + 1;
+        if unanswered >= PUSH_TRIES {
+            self.push = Push::Refused;
+            return PushAnswer::Refused;
+        }
+        self.push = Push::Unknown { unanswered };
+        PushAnswer::Nothing
     }
 
     /// The whole write, commit record last. Without the commit the
@@ -145,8 +241,11 @@ mod tests {
             Some(ConfigRecord::Commit)
         ));
 
-        assert!(config.note_push());
-        config.note_stored(0xABCD);
+        config.note_sent(0x1234, 100);
+        assert!(!config.needs_push(0x1234), "one push at a time");
+        assert_eq!(config.note_info(0x1234, 200), PushAnswer::Nothing);
+        assert_eq!(config.note_info(0xABCD, 300), PushAnswer::Stored);
+        assert_eq!(config.stored_hash(), Some(0xABCD));
         assert!(!config.needs_push(0xABCD));
         assert!(config.needs_push(0x1111), "the plane lost the set");
     }
@@ -154,12 +253,51 @@ mod tests {
     #[test]
     fn a_plane_that_never_takes_the_set_is_given_up_on() {
         let mut config = set();
-        for _ in 0..PUSH_TRIES - 1 {
-            assert!(config.note_push());
+        let mut now = 0;
+        for left in (0..PUSH_TRIES).rev() {
+            assert!(config.needs_push(0x1234));
+            config.note_sent(0x1234, now);
+            now += PUSH_SETTLE_MS;
+            let last = left == 0;
+            assert_eq!(
+                config.note_info(0x1234, now),
+                if last {
+                    PushAnswer::Refused
+                } else {
+                    PushAnswer::Nothing
+                },
+                "not before the last push had its time"
+            );
+            assert_eq!(config.is_refused(), last);
         }
-        assert!(!config.note_push());
-        assert!(config.is_refused());
         assert!(!config.needs_push(0x1234));
+        assert_eq!(config.note_info(0x1234, now), PushAnswer::Nothing, "once");
+    }
+
+    #[test]
+    fn a_set_the_plane_already_held_is_stored_by_the_event() {
+        let mut config = set();
+        config.note_stored_event();
+        config.note_sent(0x1234, 0);
+        assert_eq!(
+            config.note_info(0x1234, 10),
+            PushAnswer::Nothing,
+            "an event from before the push is not about it"
+        );
+        config.note_stored_event();
+        assert_eq!(config.note_info(0x1234, 20), PushAnswer::Stored);
+        assert_eq!(config.stored_hash(), Some(0x1234));
+    }
+
+    #[test]
+    fn a_lost_plane_does_not_count_as_a_refusal() {
+        let mut config = set();
+        for _ in 0..PUSH_TRIES * 2 {
+            config.note_sent(0x1234, 0);
+            config.note_plane_lost();
+            assert!(config.needs_push(0x1234));
+        }
+        assert!(!config.is_refused());
     }
 
     #[test]

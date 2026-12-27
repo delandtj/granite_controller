@@ -51,6 +51,7 @@ use granite_core::switch::model::{
 };
 use granite_core::switch::parse::{self, ParseError, PortLink};
 use granite_core::switch::profile::Layout;
+use granite_core::switch::reach::{Ask, Failure, with_login};
 use granite_core::switch::{md5, plan::Op};
 
 /// Shortest gap between two requests \[ms\].
@@ -137,6 +138,16 @@ impl ClientError {
     /// what the reachability counter counts.
     pub fn is_unreachable(&self) -> bool {
         matches!(self, ClientError::Transport(_))
+    }
+
+    /// What this says about the switch.
+    pub fn failure(&self) -> Failure {
+        match self {
+            ClientError::Transport(_) => Failure::NoAnswer,
+            ClientError::Auth => Failure::Auth,
+            ClientError::Page(_) => Failure::Unreadable,
+            ClientError::Status(_) | ClientError::TooLarge | ClientError::Busy(_) => Failure::Other,
+        }
     }
 }
 
@@ -255,11 +266,14 @@ fn heavy() -> Result<crate::platform::mem::Heavy, ClientError> {
 
 /// A serial, spaced, re-logging-in HTTP client for one switch.
 pub struct SwitchClient {
+    /// The host the configuration names.
+    host: String,
+    /// Where the switch is now: another address after a change of it
+    /// was followed ([`SwitchClient::set_host`]).
     base: String,
     user: String,
     password: String,
     token: String,
-    logged_in: bool,
     next_ms: u64,
     /// Requests sent since the client was built, for the log.
     requests: u32,
@@ -272,11 +286,11 @@ impl SwitchClient {
     /// A client for `host` with these credentials. Nothing is sent yet.
     pub fn new(host: &str, user: &str, password: &str) -> Self {
         SwitchClient {
+            host: String::from(host.trim()),
             base: format!("http://{}/", host.trim()),
             user: String::from(user),
             password: String::from(password),
             token: md5::session_token(user, password),
-            logged_in: false,
             next_ms: 0,
             requests: 0,
             layout: Layout::widest(),
@@ -295,10 +309,11 @@ impl SwitchClient {
         self.layout
     }
 
-    /// True when this client is for exactly this host and login, which
-    /// is how the worker notices a configuration change.
+    /// True when this client was built for exactly this host and login,
+    /// which is how the worker notices a configuration change. The
+    /// address it followed the switch to is not one.
     pub fn matches(&self, host: &str, user: &str, password: &str) -> bool {
-        self.base == format!("http://{}/", host.trim())
+        self.host == host.trim()
             && self.user == user
             && self.password == password
     }
@@ -313,19 +328,11 @@ impl SwitchClient {
     /// Follow the switch to another address, as an IP change needs.
     pub fn set_host(&mut self, host: &str) {
         self.base = format!("http://{}/", host.trim());
-        // A different address is a different session as far as this
-        // client is concerned.
-        self.logged_in = false;
     }
 
     /// Requests sent so far.
     pub const fn requests(&self) -> u32 {
         self.requests
-    }
-
-    /// Forget the session, so the next request logs in first.
-    pub fn forget_session(&mut self) {
-        self.logged_in = false;
     }
 
     // -----------------------------------------------------------------
@@ -373,23 +380,14 @@ impl SwitchClient {
         body: Option<&[u8]>,
         page: &mut PageBuf,
     ) -> Result<(), ClientError> {
-        self.request(method, path, body, page)?;
-        if !granite_core::switch::scan::is_login_redirect(page.as_str()) {
-            return Ok(());
-        }
-        if self.logged_in {
-            // We logged in during this very attempt and still get the
-            // redirect: the credentials are not accepted.
-            self.logged_in = false;
-            return Err(ClientError::Auth);
-        }
-        self.login(page)?;
-        self.request(method, path, body, page)?;
-        if granite_core::switch::scan::is_login_redirect(page.as_str()) {
-            self.logged_in = false;
-            return Err(ClientError::Auth);
-        }
-        Ok(())
+        let served = with_login(|ask| {
+            match ask {
+                Ask::Page => self.request(method, path, body, page)?,
+                Ask::Login => self.login(page)?,
+            }
+            Ok::<bool, ClientError>(granite_core::switch::scan::is_login_redirect(page.as_str()))
+        })?;
+        if served { Ok(()) } else { Err(ClientError::Auth) }
     }
 
     /// The login POST that makes the switch accept the cookie. Uses the
@@ -404,7 +402,6 @@ impl SwitchClient {
         if !answer.contains("replace(\"/\")") && !answer.contains("replace('/')") {
             return Err(ClientError::Auth);
         }
-        self.logged_in = true;
         log::info!("switch: logged in to {} as {}", self.host(), self.user);
         Ok(())
     }
@@ -658,8 +655,6 @@ impl SwitchClient {
     pub fn reboot(&mut self, page: &mut PageBuf) -> Result<(), ClientError> {
         let _heavy = heavy()?;
         self.post_may_timeout("reboot.cgi", &forms::reboot(), page)?;
-        // A rebooted switch has forgotten every login.
-        self.logged_in = false;
         log::warn!(
             "switch: rebooting {}; unsaved changes are gone and every port is down for about 3 s",
             self.host()
@@ -672,7 +667,6 @@ impl SwitchClient {
     pub fn factory_reset(&mut self, page: &mut PageBuf) -> Result<(), ClientError> {
         let _heavy = heavy()?;
         self.post_may_timeout("reset.cgi", &forms::factory_reset(), page)?;
-        self.logged_in = false;
         log::warn!(
             "switch: factory reset sent to {}; it comes back on 192.168.2.1 with admin/admin",
             self.host()

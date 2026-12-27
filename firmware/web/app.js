@@ -5,6 +5,9 @@
 
 const $ = (id) => document.getElementById(id);
 const show = (el, on) => { el.hidden = !on; };
+// The version is the crate version and stays the same for many builds, so
+// the commit goes with it.
+const fwName = (version, commit) => text(version) + (commit ? ' (' + commit + ')' : '');
 const text = (v) => (v === null || v === undefined ? '-' : String(v));
 
 let ident = {};         // last /id payload
@@ -34,18 +37,17 @@ async function api(method, path, body, opts) {
   return { ok: res.ok, status: res.status, data, raw };
 }
 
-function banner(message, kind, action) {
+let bannerTimer = null;
+
+// One-off messages. A staged configuration change has a bar of its own
+// (renderStaged), so neither can hide the other.
+function banner(message, kind) {
+  clearTimeout(bannerTimer);
   const el = $('banner');
   el.textContent = message;
   el.className = 'banner' + (kind ? ' ' + kind : '');
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.label;
-    b.onclick = action.run;
-    el.appendChild(b);
-  }
   show(el, true);
-  if (kind === 'ok') { setTimeout(() => show(el, false), 4000); }
+  if (kind === 'ok') { bannerTimer = setTimeout(clearBanner, 4000); }
 }
 
 function clearBanner() { show($('banner'), false); }
@@ -58,7 +60,7 @@ async function boot() {
   ident = r.data;
   $('id-device').textContent = text(ident.device);
   $('id-mac').textContent = text(ident.mac);
-  $('id-fw').textContent = 'fw ' + text(ident.fw);
+  $('id-fw').textContent = 'fw ' + fwName(ident.fw, ident.fw_commit);
   document.title = 'Granite ' + text(ident.device);
   if (!ident.password_set) { toSetup(); return; }
   const s = await api('GET', '/api/v1/session', null, { quiet: true });
@@ -85,16 +87,17 @@ async function toApp() {
   clearBanner();
   // State first: the Nodes page lists the nodes that are present next to
   // the configured entries, so the editor needs the snapshot.
+  dirty.clear();
   await refreshStatus();
   await loadConfig();
   startPoll();
 }
 
 function startPoll() {
-  stopPoll();
+  clearInterval(poll);
   poll = setInterval(() => { if (!document.hidden) { refreshStatus(); } }, 3000);
 }
-function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+function stopPoll() { clearInterval(poll); poll = null; show($('staged'), false); }
 
 // --- first setup ------------------------------------------------------
 
@@ -143,7 +146,7 @@ for (const b of $('tabs').querySelectorAll('button')) {
     for (const tab of document.querySelectorAll('.tab')) {
       show(tab, tab.id === 'tab-' + b.dataset.tab);
     }
-    if (b.dataset.tab === 'switch') { fillSwitch(); }
+    if (b.dataset.tab === 'switch') { if (!dirty.has('switch')) { fill('switch'); } }
     if (b.dataset.tab === 'security') { loadTokens(); }
     if (b.dataset.tab === 'firmware') { loadFirmware(); }
     if (b.dataset.tab === 'maint') { loadLog(); }
@@ -192,6 +195,7 @@ async function refreshStatus() {
   renderNet();
   renderMqtt();
   renderFwSummary();
+  renderFirmware(status.ota);
   renderCrash();
   renderStaged();
 }
@@ -244,25 +248,21 @@ $('crash-clear').onclick = () => {
   if (confirm('Zero the counter and drop the record of the last crash?')) { crashAck(true); }
 };
 
-// The node verbs of the API (the node half of CommandKind::PLANE_VERBS).
-// The four everyday ones are buttons in the row; the rest sit behind a
-// select, because eleven buttons per row is not a table any more. The
-// third field says the verb needs a front panel: the controller refuses
-// `reset`, `press` and `force_button_off` on a node without one.
-const NODE_BUTTONS = [
-  ['on', 'on', false],
-  ['off', 'off', false],
-  ['cycle', 'cycle', false],
-  ['reset', 'reset', true],
-];
-const NODE_VERBS = [
-  ['force_off', 'force off (hold PWR, then cut the rail)', false],
-  ['force_button_off', 'force button off (hold PWR, keep the rail)', true],
-  ['force_power_off', 'force power off (cut the rail now)', false],
-  ['press', 'press PWR (300 ms)', true],
-  ['power_on', 'power on (rail only)', false],
-  ['power_off', 'power off (rail only)', false],
-  ['clear_latch', 'clear latch', false],
+// The node verbs of the API. The everyday ones are buttons in the row, the
+// rest are in one menu. `panel` marks a verb that needs a front panel:
+// the controller refuses it on a node without one. `force_power_off` is
+// `power_off` under another name, so the menu has it once.
+const NODE_BUTTONS = [['on'], ['off'], ['cycle'], ['reset', true]];
+const NODE_MENU = [
+  { verb: 'press', label: 'Press PWR', hint: 'one 300 ms press', panel: true },
+  { verb: 'force_button_off', label: 'Hold PWR 5 s', hint: 'host off, slot power stays on',
+    panel: true, ask: 'The host stops without a shutdown.' },
+  { verb: 'power_on', label: 'Slot power on', hint: 'no button press' },
+  { verb: 'clear_latch', label: 'Clear trip latch', hint: 'after a short or overload' },
+  { verb: 'force_off', label: 'Force off', hint: 'hold PWR 5 s, then cut slot power',
+    danger: true, ask: 'The host stops without a shutdown.' },
+  { verb: 'power_off', label: 'Cut slot power now', hint: 'no button, no shutdown',
+    danger: true, ask: 'The host loses power at once.' },
 ];
 
 const POWER_CLASS = {
@@ -308,73 +308,123 @@ function badOutcome(result) {
   return /^(failed|absent|timed_out|link_lost|refused|slot latched)/.test(result);
 }
 
+// The rows stay in place and only their contents change: a poll that
+// rebuilt them would drop a click or the focus halfway.
+let nodeRows = null;    // Map node -> row, null before the first status
+
 function renderNodes() {
-  const table = $('node-table');
-  const body = table.querySelector('tbody');
-  body.textContent = '';
   const nodes = (status.state && status.state.nodes) || [];
-  if (!nodes.length) {
-    emptyRow(table, 9, 'No node is present: no plane answers, or no slot ' +
-      'holds a module. Settings for absent nodes are kept on the Nodes page.');
-    return;
+  if (!nodeRows || nodes.length !== nodeRows.size || nodes.some((n) => !nodeRows.has(n.node))) {
+    const table = $('node-table');
+    table.querySelector('tbody').textContent = '';
+    nodeRows = new Map(nodes.map((n) => [n.node, nodeRow(table, n.node)]));
+    if (!nodes.length) {
+      emptyRow(table, 9, 'No node is present: no plane answers, or no slot ' +
+        'holds a module. Settings for absent nodes are kept on the Nodes page.');
+    }
   }
-  for (const n of nodes) {
-    const tr = document.createElement('tr');
-    cell(tr, n.node);
-    cell(tr, n.name);
-    cell(tr, n.busy ? n.power + ' (busy)' : n.power,
-      n.busy ? 'state-busy' : POWER_CLASS[n.power] || '');
-    cell(tr, n.host, HOST_CLASS[n.host] || '');
-    cell(tr, n.w);
-    cell(tr, n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C');
-    const faults = (n.faults || []).slice();
-    if (n.id_fault) { faults.push('module_id'); }
-    cell(tr, faults.length ? faults.join(', ') : '-',
-      faults.length ? 'state-fault' : 'dim');
-    cell(tr, jobText(n.last_job), n.last_job && n.last_job.result
-      && badOutcome(n.last_job.result) ? 'state-fault' : '');
-    tr.appendChild(actionCell(n));
-    body.appendChild(tr);
+  for (const n of nodes) { fillNodeRow(nodeRows.get(n.node), n); }
+  fillNodeMenu();
+}
+
+function nodeRow(table, node) {
+  const tr = document.createElement('tr');
+  for (let i = 0; i < 8; i++) { cell(tr, ''); }
+  const acts = document.createElement('div');
+  acts.className = 'row';
+  for (const [verb] of NODE_BUTTONS) {
+    const b = document.createElement('button');
+    b.className = 'small';
+    b.textContent = verb;
+    b.onclick = () => nodeAction(node, verb);
+    acts.appendChild(b);
+  }
+  const more = document.createElement('button');
+  more.className = 'small more';
+  more.textContent = '...';
+  more.setAttribute('aria-label', `More actions for node ${node}`);
+  more.popoverTargetElement = $('node-menu');
+  more.onclick = () => placeNodeMenu(node, more);
+  acts.appendChild(more);
+  cell(tr, '').appendChild(acts);
+  table.querySelector('tbody').appendChild(tr);
+  return tr;
+}
+
+function fillNodeRow(tr, n) {
+  const faults = (n.faults || []).slice();
+  if (n.id_fault) { faults.push('module_id'); }
+  const bad = n.last_job && n.last_job.result && badOutcome(n.last_job.result);
+  [
+    [n.node], [n.name],
+    [n.busy ? n.power + ' (busy)' : n.power,
+      n.busy ? 'state-busy' : POWER_CLASS[n.power]],
+    [n.host, HOST_CLASS[n.host]],
+    [n.w],
+    [n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C'],
+    [faults.length ? faults.join(', ') : '-', faults.length ? 'state-fault' : 'dim'],
+    [jobText(n.last_job), bad ? 'state-fault' : ''],
+  ].forEach(([value, cls], i) => {
+    const td = tr.cells[i];
+    if (td.textContent !== text(value)) { td.textContent = text(value); }
+    td.className = cls || '';
+  });
+  const buttons = tr.cells[8].querySelectorAll('button');
+  buttons.forEach((b, i) => {
+    b.disabled = !!n.busy;
+    show(b, !(NODE_BUTTONS[i] && NODE_BUTTONS[i][1]) || n.front_panel);
+  });
+}
+
+// One menu for all rows, outside the table. The browser opens it, and
+// closes it on Escape or a click elsewhere (`popover`).
+let menuNode = null;
+
+function menuTarget() {
+  return ((status.state && status.state.nodes) || []).find((n) => n.node === menuNode);
+}
+
+function placeNodeMenu(node, opener) {
+  menuNode = node;
+  fillNodeMenu();
+  const at = opener.getBoundingClientRect();
+  const up = at.bottom > window.innerHeight / 2;
+  const s = $('node-menu').style;
+  s.right = Math.max(8, document.documentElement.clientWidth - at.right) + 'px';
+  s.top = up ? 'auto' : at.bottom + 4 + 'px';
+  s.bottom = up ? window.innerHeight - at.top + 4 + 'px' : 'auto';
+}
+
+function fillNodeMenu() {
+  const n = menuTarget();
+  if (menuNode !== null) {
+    $('node-menu-head').textContent = `Node ${menuNode}` +
+      (n ? ` - ${n.name}${n.busy ? ' (busy)' : ''}` : ' is gone');
+  }
+  for (const b of $('node-menu').querySelectorAll('button')) {
+    b.disabled = !n || !!n.busy;
+    show(b, !b.dataset.panel || !!(n && n.front_panel));
   }
 }
 
-function actionCell(n) {
-  const td = document.createElement('td');
-  const row = document.createElement('div');
-  row.className = 'row';
-  for (const [verb, label, panel] of NODE_BUTTONS) {
-    if (panel && !n.front_panel) { continue; }
-    const b = document.createElement('button');
-    b.className = 'small';
-    b.textContent = label;
-    b.disabled = !!n.busy;
-    b.onclick = () => nodeAction(n.node, verb);
-    row.appendChild(b);
-  }
-  const sel = document.createElement('select');
-  const head = document.createElement('option');
-  head.value = '';
-  head.textContent = 'more...';
-  sel.appendChild(head);
-  for (const [verb, label, panel] of NODE_VERBS) {
-    if (panel && !n.front_panel) { continue; }
-    const o = document.createElement('option');
-    o.value = verb;
-    o.textContent = label;
-    sel.appendChild(o);
-  }
-  sel.disabled = !!n.busy;
-  sel.onchange = () => {
-    const verb = sel.value;
-    sel.value = '';
-    if (!verb) { return; }
-    if (!window.confirm(`Run ${verb} on node ${n.node} (${n.name})?`)) { return; }
-    nodeAction(n.node, verb);
+for (const item of NODE_MENU) {
+  const b = document.createElement('button');
+  if (item.panel) { b.dataset.panel = '1'; }
+  if (item.danger) { b.className = 'danger-item'; }
+  const hint = document.createElement('small');
+  hint.textContent = item.hint;
+  b.append(item.label, hint);
+  b.onclick = () => {
+    const n = menuTarget();
+    $('node-menu').hidePopover();
+    if (!n) { return; }
+    if (item.ask && !window.confirm(
+      `${item.label} on node ${n.node} (${n.name})? ${item.ask}`)) { return; }
+    nodeAction(n.node, item.verb);
   };
-  row.appendChild(sel);
-  td.appendChild(row);
-  return td;
+  $('node-menu').appendChild(b);
 }
+window.addEventListener('scroll', () => $('node-menu').hidePopover(), { passive: true });
 
 // A node verb becomes a plane job, so the reply is `accepted` with the
 // job id and the outcome lands in state.nodes[i].last_job once the plane
@@ -404,7 +454,8 @@ async function nodeAction(node, action) {
   while (Date.now() < until) {
     await new Promise((done) => setTimeout(done, ACTION_POLL_MS));
     const s = await api('GET', '/api/v1/state', null, { quiet: true });
-    if (!s.ok) { return; }
+    if (s.status === 401) { return; }
+    if (!s.ok) { continue; }
     const n = (s.data.nodes || []).find((x) => x.node === node);
     const job = n && n.last_job;
     if (!job || job.id !== d.id) { continue; }
@@ -624,44 +675,80 @@ function renderFwSummary() {
   const t = $('fw-table').querySelector('tbody');
   t.textContent = '';
   const o = status.ota;
+  $('id-fw').textContent = 'fw ' + fwName(status.fw, status.fw_commit);
   row(t, 'running', o.running);
   row(t, 'state', o.state, o.pending_verify ? 'state-busy' : 'state-on');
   if (o.validate_left_s !== null && o.validate_left_s !== undefined) {
     row(t, 'validate in', o.validate_left_s + ' s');
   }
-  row(t, 'version', ident.fw);
-  row(t, 'key id', o.key_id);
+  row(t, 'version', fwName(status.fw, status.fw_commit));
+  row(t, 'built', status.fw_built);
   row(t, 'cert sha256', ident.cert_sha256);
 }
 
+let wasStaged = false;
+
 function renderStaged() {
-  if (!status.staged) { return; }
-  const left = status.staged.seconds_left;
-  banner(
-    `A configuration change (${status.staged.sections.join(', ')}) reverts in ` +
-    `${left} s unless you confirm it.`,
-    '',
-    { label: 'Confirm', run: confirmStaged });
+  const s = status.staged;
+  show($('staged'), !!s);
+  if (s) {
+    $('staged-text').textContent = `Changed, not confirmed: ${s.sections.join(', ')}. ` +
+      `Goes back to what it was in ${s.seconds_left} s.`;
+  } else if (wasStaged) {
+    loadConfig();   // confirmed or reverted: show what the controller has now
+  }
+  wasStaged = !!s;
 }
+
+$('staged-confirm').onclick = confirmStaged;
 
 async function confirmStaged() {
   const r = await api('POST', '/api/v1/config/confirm', {});
-  if (r.ok) { banner('Configuration confirmed.', 'ok'); refreshStatus(); }
+  if (r.ok) { banner('Configuration confirmed.', 'ok'); }
+  refreshStatus();
 }
 
 // --- configuration forms ---------------------------------------------
 
-async function loadConfig() {
+// The forms: where each one lives and what fills it from `config`. A form
+// with unsaved edits is `dirty` and only its own save or reload refills it.
+const FORMS = {
+  net: ['net-form', fillNet],
+  mqtt: ['mqtt-form', fillMqtt],
+  switch: ['tab-switch', fillSwitch],
+  nodes: ['tab-nodes', fillNodes],
+  rules: ['tab-rules', fillRules],
+  sec: ['login-policy-form', fillSecurity],
+  modbus: ['modbus-form', fillModbus],
+  sys: ['sys-form', fillSys],
+  fleet: ['fleet-form', () => val('fleet-pem', config.sec.fleet_recovery_pubkey_pem)],
+};
+const dirty = new Set();
+
+function touched(e) {
+  if (e.type === 'click' && !e.target.matches('[id$="-add"], .danger')) { return; }
+  for (const name in FORMS) {
+    if ($(FORMS[name][0]).contains(e.target)) { dirty.add(name); }
+  }
+}
+// Capture: a delete button takes its row out of the page when it runs.
+document.addEventListener('input', touched, true);
+document.addEventListener('click', touched, true);
+
+function fill(name) {
+  dirty.delete(name);
+  FORMS[name][1]();
+}
+
+// After a save: the form again, and the bar if it has to be confirmed.
+function saved(name) { loadConfig(name); refreshStatus(); }
+
+async function loadConfig(saved) {
   const r = await api('GET', '/api/v1/config');
   if (!r.ok) { return; }
   config = r.data;
-  fillNet();
-  fillMqtt();
-  fillSwitch();
-  fillNodes();
-  fillRules();
-  fillSecurity();
-  fillSys();
+  if (saved) { dirty.delete(saved); }
+  for (const name in FORMS) { if (!dirty.has(name)) { fill(name); } }
 }
 
 function val(id, v) {
@@ -702,9 +789,8 @@ $('net-form').onsubmit = async (e) => {
   };
   const r = await api('PUT', '/api/v1/config/net', section);
   if (r.ok) {
-    banner(`Staged. Reconnect at the new address and confirm within ` +
-      `${r.data.confirm_s} s or it reverts.`, '', { label: 'Confirm', run: confirmStaged });
-    loadConfig();
+    banner(`Reconnect at the new address and confirm within ${r.data.confirm_s} s.`, '');
+    saved('net');
   }
 };
 
@@ -739,11 +825,8 @@ $('mqtt-form').onsubmit = async (e) => {
   };
   const r = await api('PUT', '/api/v1/config/mqtt', section);
   if (r.ok) {
-    banner('Broker settings staged and applied live: the controller connects ' +
-      'with them within a few seconds. Confirm (or tick auto-confirm) before ' +
-      `${r.data.confirm_s} s or the stored settings come back. No reboot either way.`, '',
-      { label: 'Confirm', run: confirmStaged });
-    loadConfig();
+    banner('The controller connects with the new broker settings within a few seconds.', 'ok');
+    saved('mqtt');
   }
 };
 
@@ -882,8 +965,8 @@ function fillSwitch() {
   for (const p of d.ports || []) { body.appendChild(swPortRow(p)); }
 }
 
-$('sw-which').onchange = fillSwitch;
-$('sw-reload').onclick = () => { loadConfig(); };
+$('sw-which').onchange = () => fill('switch');
+$('sw-reload').onclick = () => loadConfig('switch');
 
 $('sw-port-add').onclick = () => {
   const port = Number($('sw-port-add-n').value);
@@ -964,11 +1047,8 @@ $('sw-form').onsubmit = async (e) => {
     desired,
   });
   if (!r.ok) { return; }
-  banner(`${section} staged and applied to the switch, not saved to it. ` +
-    `Confirm within ${r.data.confirm_s} s or both the section and the ` +
-    'switch go back to what they were.', '',
-  { label: 'Confirm', run: confirmStaged });
-  loadConfig();
+  banner(`${section} applied to the switch, not saved to it until you confirm.`, 'ok');
+  saved('switch');
 };
 
 const POLICIES = ['leave', 'on', 'off'];
@@ -1099,7 +1179,7 @@ $('nodecfg-add').onclick = () => {
   clearBanner();
 };
 
-$('nodes-reload').onclick = () => { loadConfig(); };
+$('nodes-reload').onclick = () => loadConfig('nodes');
 
 function renderProbes() {
   const body = $('probe-table').querySelector('tbody');
@@ -1162,7 +1242,7 @@ $('nodes-save').onclick = async () => {
     host_running_w: Number($('nodes-host_running_w').value),
   };
   const r = await api('PUT', '/api/v1/config/nodes', section);
-  if (r.ok) { banner('Nodes saved.', 'ok'); loadConfig(); }
+  if (r.ok) { banner('Nodes saved.', 'ok'); loadConfig('nodes'); }
 };
 
 // --- rules ------------------------------------------------------------
@@ -1327,18 +1407,20 @@ $('rules-save').onclick = async () => {
     return rule;
   });
   const r = await api('PUT', '/api/v1/rules', rules);
-  if (r.ok) { banner('Rules saved.', 'ok'); loadConfig(); }
+  if (r.ok) { banner('Rules saved.', 'ok'); loadConfig('rules'); }
 };
 
 // --- security ---------------------------------------------------------
 
 function fillSecurity() {
   $('cert-sha').textContent = text(ident.cert_sha256);
-  val('fleet-pem', config.sec.fleet_recovery_pubkey_pem);
   val('sec-session_hours', config.sec.session_hours);
   val('sec-max_login_fails', config.sec.max_login_fails);
   val('sec-lockout_s', config.sec.lockout_s);
   val('sec-id_on_plain_http', config.sec.id_on_plain_http);
+}
+
+function fillModbus() {
   const m = config.sec.modbus;
   val('modbus-enabled', m.enabled);
   val('modbus-port', m.port);
@@ -1362,14 +1444,8 @@ $('login-policy-form').onsubmit = async (e) => {
   });
   const r = await api('PUT', '/api/v1/config/sec', sec);
   if (!r.ok) { return; }
-  if (r.data && r.data.staged) {
-    banner('Login policy staged. Confirm within ' +
-      `${r.data.confirm_s} s or the stored one comes back.`, '',
-    { label: 'Confirm', run: confirmStaged });
-  } else {
-    banner('Login policy saved.', 'ok');
-  }
-  loadConfig();
+  banner('Login policy applied.', 'ok');
+  saved('sec');
 };
 
 $('pw-form').onsubmit = async (e) => {
@@ -1445,41 +1521,46 @@ $('modbus-form').onsubmit = async (e) => {
     allow: list('modbus-allow'),
   });
   if (!r.ok) { return; }
-  if (r.data && r.data.staged) {
-    banner('Modbus settings staged and applied. Confirm within ' +
-      `${r.data.confirm_s} s or the stored ones come back.`, '',
-    { label: 'Confirm', run: confirmStaged });
-  } else {
-    banner('Modbus settings saved.', 'ok');
-  }
-  loadConfig();
+  banner('Modbus settings applied.', 'ok');
+  saved('modbus');
 };
 
 // --- firmware ---------------------------------------------------------
 
+const SLOT_TEXT = {
+  running: 'running', valid: 'previous, can roll back', new: 'boots at next restart',
+  pending_verify: 'not confirmed', invalid: 'failed, rolled back',
+  aborted: 'failed, reset before confirmed', unknown: 'never booted by OTA', empty: 'empty',
+};
+
 async function loadFirmware() {
   const r = await api('GET', '/api/v1/firmware');
-  if (!r.ok) { return; }
-  const fw = r.data;
+  if (r.ok) { renderFirmware(r.data); }
+  loadCrash();
+}
+
+// Also from every status poll, so the countdown runs.
+function renderFirmware(fw) {
   const body = $('slot-table').querySelector('tbody');
   body.textContent = '';
   for (const s of fw.slots) {
     const tr = document.createElement('tr');
-    for (const v of [s.label, s.state, s.version, (s.size / 1024).toFixed(0) + ' KiB']) {
-      const td = document.createElement('td'); td.textContent = text(v); tr.appendChild(td);
-    }
+    const running = s.state === 'running';
+    cell(tr, s.label);
+    cell(tr, (SLOT_TEXT[s.state] || s.state) + (running ? `, ${fw.state}` : ''),
+      running ? 'state-on' : '');
+    cell(tr, s.version || '-');
+    cell(tr, s.commit, 'mono');
+    cell(tr, s.built ? s.built.replace('T', ' ').replace('Z', ' UTC') : '-');
+    cell(tr, s.image || '-', 'mono');
     body.appendChild(tr);
   }
-  $('fw-running').textContent = text(fw.running);
-  $('fw-state').textContent = text(fw.state);
-  $('fw-key').textContent = text(fw.key_id);
   $('fw-validate').textContent =
     fw.validate_left_s === null || fw.validate_left_s === undefined
       ? '' : ` for another ${fw.validate_left_s} s`;
   show($('fw-pending'), !!fw.pending_verify);
   $('fw-rollback').disabled = !fw.rollback_available;
   $('fw-mark-valid').disabled = !fw.pending_verify;
-  loadCrash();
 }
 
 // The crash record on the Firmware page: the whole record and the
@@ -1519,7 +1600,9 @@ $('upload-form').onsubmit = (e) => {
   const file = $('upload-file').files[0];
   if (!file) { banner('Pick an image first.', 'err'); return; }
   const bar = $('upload-progress');
-  bar.value = 0; show(bar, true);
+  const go = e.target.querySelector('button');
+  const busy = (on) => { go.disabled = on; show(bar, on); };
+  bar.value = 0; busy(true);
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/v1/firmware/upload');
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -1527,7 +1610,7 @@ $('upload-form').onsubmit = (e) => {
     if (ev.lengthComputable) { bar.value = Math.round((ev.loaded / ev.total) * 100); }
   };
   xhr.onload = () => {
-    show(bar, false);
+    busy(false);
     let data = null;
     try { data = JSON.parse(xhr.responseText); } catch (err) { data = null; }
     if (xhr.status >= 200 && xhr.status < 300) {
@@ -1538,7 +1621,7 @@ $('upload-form').onsubmit = (e) => {
       banner((data && data.error) || 'Upload failed with ' + xhr.status, 'err');
     }
   };
-  xhr.onerror = () => { show(bar, false); banner('Upload failed.', 'err'); };
+  xhr.onerror = () => { busy(false); banner('Upload failed.', 'err'); };
   xhr.send(file);
 };
 
@@ -1581,7 +1664,7 @@ $('sys-form').onsubmit = async (e) => {
   if (!r.ok) { return; }
   banner('System settings saved. A changed device id or validation ' +
     'window needs a reboot; the log level is live.', 'ok');
-  loadConfig();
+  loadConfig('sys');
 };
 
 $('cfg-export').onclick = async () => {
@@ -1602,11 +1685,9 @@ $('cfg-import').onchange = async (e) => {
   const r = await api('POST', '/api/v1/config/import', body);
   e.target.value = '';
   if (r.ok) {
-    const staged = (r.data.staged || []).join(', ');
-    banner('Imported.' + (staged ? ' Staged: ' + staged + '. Confirm to keep it.' : ''),
-      staged ? '' : 'ok',
-      staged ? { label: 'Confirm', run: confirmStaged } : null);
-    loadConfig();
+    banner('Imported.', 'ok');
+    dirty.clear();
+    saved();
   }
 };
 

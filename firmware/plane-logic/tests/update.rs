@@ -259,3 +259,88 @@ fn a_store_that_cannot_write_fails_the_update_rather_than_the_plane() {
     assert!(sim.plane.unit(0).unwrap().present());
     assert_eq!(sim.plane.slot(0).unwrap().volts, 4_800);
 }
+
+/// Send a whole image and commit it.
+fn ready(sim: &mut Sim) -> u32 {
+    let image = image(256);
+    let crc = crc32::crc32(&image);
+    sim.fw_write(&[Fw::Begin(FwBegin {
+        size: 256,
+        crc32: crc,
+        version: Version::new(0, 2, 0),
+    })]);
+    for (i, chunk) in image.chunks(granite_proto::FW_DATA_MAX).enumerate() {
+        sim.fw_write(&[Fw::Data(FwData {
+            offset: (i * granite_proto::FW_DATA_MAX) as u32,
+            data: chunk,
+        })]);
+    }
+    sim.fw_write(&[Fw::Commit { crc32: crc }]);
+    assert_eq!(progress(sim), (UpdateState::Ready, 256));
+    assert!(sim.dev.update.swap_marked);
+    crc
+}
+
+#[test]
+fn a_begin_on_probation_is_refused_and_the_old_image_survives() {
+    let mut sim = Sim::new(Fakes {
+        update: FakeUpdateStore::on_probation(),
+        ..Fakes::with_units(1)
+    });
+    let old = image(1_024);
+    sim.dev.update.dfu[..1_024].copy_from_slice(&old);
+    sim.boot();
+    sim.fw_write(&[Fw::Begin(FwBegin {
+        size: 256,
+        crc32: 0,
+        version: Version::new(0, 3, 0),
+    })]);
+    assert_eq!(progress(&mut sim).0, UpdateState::Failed);
+    assert_eq!(sim.dev.update.image(1_024), &old[..], "a rollback needs it");
+    // The probation goes on, and once confirmed an update is welcome.
+    assert_eq!(sim.plane.image_state(), ImageState::Probation);
+    sim.fw_write(&[Fw::Confirm]);
+    ready(&mut sim);
+}
+
+#[test]
+fn an_abort_after_ready_takes_the_swap_back() {
+    let mut sim = settled();
+    ready(&mut sim);
+    sim.fw_write(&[Fw::Abort]);
+    assert_eq!(progress(&mut sim), (UpdateState::Idle, 0));
+    assert!(!sim.dev.update.swap_marked, "aborted means no swap");
+}
+
+#[test]
+fn an_abort_that_cannot_take_the_swap_back_is_refused() {
+    let mut sim = settled();
+    ready(&mut sim);
+    sim.dev.update.broken = true;
+    sim.fw_write(&[Fw::Abort]);
+    assert!(sim.dev.update.swap_marked);
+    assert_eq!(progress(&mut sim).0, UpdateState::Ready, "it will still swap");
+}
+
+#[test]
+fn a_begin_after_ready_never_leaves_a_swap_onto_half_an_image() {
+    let mut sim = settled();
+    ready(&mut sim);
+    // Refused for its size; the marked swap must not outlive it.
+    sim.fw_write(&[Fw::Begin(FwBegin {
+        size: 0,
+        crc32: 0,
+        version: Version::new(0, 3, 0),
+    })]);
+    assert_eq!(progress(&mut sim).0, UpdateState::Failed);
+    assert!(!sim.dev.update.swap_marked);
+}
+
+#[test]
+fn a_repeated_commit_stays_ready() {
+    let mut sim = settled();
+    let crc = ready(&mut sim);
+    sim.fw_write(&[Fw::Commit { crc32: crc }]);
+    assert_eq!(progress(&mut sim), (UpdateState::Ready, 256));
+    assert!(sim.dev.update.swap_marked);
+}

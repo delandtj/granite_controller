@@ -117,6 +117,16 @@ pub struct Op {
 pub const PORT_SETTLE_MS: u32 = 2_000;
 
 impl Op {
+    /// Where the switch is after this op, when it moves the management
+    /// address to one that is known.
+    pub fn new_address(&self) -> Option<&str> {
+        if self.kind != OpKind::Ip {
+            return None;
+        }
+        let (_, ip) = self.form.iter().find(|(key, _)| key == "ip")?;
+        Some(ip.as_str())
+    }
+
     fn new(kind: OpKind, path: &str, form: Form, detail: String) -> Self {
         Op {
             kind,

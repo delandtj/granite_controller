@@ -111,7 +111,9 @@ update, log in to the page once. That request is the proof.
 
 "Roll back to the previous image" (`POST /api/v1/firmware/rollback`)
 marks the current image invalid and reboots into the other slot. The
-Firmware page lists both slots with their state and version.
+Firmware page lists both slots with their state, version, commit, build
+time and image id. The button works only when the other slot holds an
+image that proved itself before.
 
 ## Controller: signed images
 

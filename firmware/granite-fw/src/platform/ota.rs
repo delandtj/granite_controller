@@ -37,27 +37,33 @@
 //! replacement: a controller whose planes are unplugged still has to be
 //! able to take a firmware update.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
 use esp_idf_svc::http::client::{Configuration as HttpConfiguration, EspHttpConnection};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
-use esp_idf_svc::ota::{EspOta, Slot, SlotState};
+use esp_idf_svc::ota::{EspOta, Slot, SlotState as IdfSlotState};
 use esp_idf_svc::sys::{
-    EspError, esp, esp_ota_abort, esp_ota_begin, esp_ota_end, esp_ota_get_next_update_partition,
+    ESP_ERR_INVALID_STATE, EspError, esp, esp_ota_abort, esp_ota_begin, esp_ota_end, esp_ota_get_next_update_partition,
     esp_ota_get_running_partition, esp_ota_get_state_partition, esp_ota_handle_t,
-    esp_ota_img_states_t, esp_ota_img_states_t_ESP_OTA_IMG_NEW,
-    esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY, esp_ota_set_boot_partition, esp_ota_write,
-    esp_partition_t, mbedtls_sha256_context, mbedtls_sha256_finish, mbedtls_sha256_free,
+    esp_ota_img_states_t, esp_ota_img_states_t_ESP_OTA_IMG_ABORTED,
+    esp_ota_img_states_t_ESP_OTA_IMG_INVALID, esp_ota_img_states_t_ESP_OTA_IMG_NEW,
+    esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY, esp_ota_img_states_t_ESP_OTA_IMG_VALID,
+    esp_ota_set_boot_partition, esp_ota_write, esp_partition_find_first, esp_partition_read,
+    esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0,
+    esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_1, esp_partition_t,
+    esp_partition_type_t_ESP_PARTITION_TYPE_APP, mbedtls_sha256_context, mbedtls_sha256_finish, mbedtls_sha256_free,
     mbedtls_sha256_init, mbedtls_sha256_starts, mbedtls_sha256_update,
 };
 use esp_idf_svc::tls::X509;
-use granite_core::api::{OtaFinish, OtaSink as ApiOtaSink};
+use granite_core::api::{OtaFinish, OtaSink as ApiOtaSink, SlotInfo};
+use granite_core::image::{HEADER_LEN, SlotState, parse_header};
 use granite_core::link_kind::{TagError, TagScan};
 use granite_core::msg::{Event, EventKind};
+use granite_core::probation::{self, Image, ImageAction, ImageEvent, Proofs, Settled};
 
 use super::identity::hex;
 use super::link_kind::RUNNING;
@@ -106,18 +112,16 @@ impl OtaState {
             OtaState::Unknown => "unknown",
         }
     }
+}
 
-    fn code(self) -> u8 {
-        self as u8
-    }
-
-    fn from_code(code: u8) -> Self {
-        match code {
-            0 => OtaState::Factory,
-            1 => OtaState::Valid,
-            2 => OtaState::Pending,
-            3 => OtaState::Invalid,
-            _ => OtaState::Unknown,
+impl From<Image> for OtaState {
+    fn from(image: Image) -> Self {
+        match image {
+            Image::Settled(Settled::Factory) => OtaState::Factory,
+            Image::Settled(Settled::Valid) => OtaState::Valid,
+            Image::Settled(Settled::Unknown) => OtaState::Unknown,
+            Image::Settled(Settled::Invalid) | Image::Failed => OtaState::Invalid,
+            Image::Probation { .. } => OtaState::Pending,
         }
     }
 }
@@ -128,11 +132,37 @@ impl core::fmt::Display for OtaState {
     }
 }
 
-static STATE: AtomicU8 = AtomicU8::new(4); // Unknown
+/// The running image (`granite_core::probation` is the state machine).
+/// Never held across a flash write.
+static IMAGE: Mutex<Image> = Mutex::new(Image::Settled(Settled::Unknown));
+
+fn with_image<T>(f: impl FnOnce(&mut Image) -> T) -> T {
+    f(&mut IMAGE.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn step_image(event: ImageEvent) -> Option<ImageAction> {
+    let now = super::now_ms();
+    with_image(|image| {
+        let (next, action) = probation::step(*image, event, now);
+        *image = next;
+        action
+    })
+}
 
 /// The OTA state of the running image, for `status`, `/id` and the LED.
 pub fn ota_state() -> OtaState {
-    OtaState::from_code(STATE.load(Ordering::Relaxed))
+    with_image(|image| *image).into()
+}
+
+/// Seconds left to confirm the running image, `None` when it is not on
+/// probation.
+pub fn validate_left_s() -> Option<u32> {
+    match with_image(|image| *image) {
+        Image::Probation { deadline_ms } => {
+            Some((deadline_ms.saturating_sub(super::now_ms()) / 1000) as u32)
+        }
+        _ => None,
+    }
 }
 
 /// Readiness flags of the probation ladder.
@@ -203,19 +233,13 @@ pub fn mark_https() {
     ready::HTTPS.store(true, Ordering::Relaxed);
 }
 
-fn ladder_passed() -> Option<&'static str> {
-    if !link_hw_ok() {
-        return None;
-    }
-    if !ready::LINK.load(Ordering::Relaxed) {
-        return None;
-    }
-    let broker = ready::WANT_BROKER.load(Ordering::Relaxed) && ready::BROKER.load(Ordering::Relaxed);
-    let https = ready::HTTPS.load(Ordering::Relaxed);
-    match (broker, https) {
-        (true, _) => Some("the plane link hardware, the network link and the broker"),
-        (false, true) => Some("the plane link hardware, the network link and an authenticated https request"),
-        _ => None,
+fn proofs() -> Proofs {
+    Proofs {
+        link_hw: link_hw_ok(),
+        link: ready::LINK.load(Ordering::Relaxed),
+        want_broker: ready::WANT_BROKER.load(Ordering::Relaxed),
+        broker: ready::BROKER.load(Ordering::Relaxed),
+        https: ready::HTTPS.load(Ordering::Relaxed),
     }
 }
 
@@ -244,16 +268,16 @@ fn slot_label(slot: &Slot) -> String {
     slot.label.as_str().to_string()
 }
 
-fn state_name(state: SlotState) -> &'static str {
+fn state_name(state: IdfSlotState) -> &'static str {
     match state {
         // No `factory` partition in the current table, so this arm is
         // only reachable on a board still on the old layout (and is
-        // required anyway: `SlotState` is esp-idf-svc's).
-        SlotState::Factory => "factory",
-        SlotState::Valid => "valid",
-        SlotState::Invalid => "invalid",
-        SlotState::Unverified => "unverified",
-        SlotState::Unknown => "unknown",
+        // required anyway: `IdfSlotState` is esp-idf-svc's).
+        IdfSlotState::Factory => "factory",
+        IdfSlotState::Valid => "valid",
+        IdfSlotState::Invalid => "invalid",
+        IdfSlotState::Unverified => "unverified",
+        IdfSlotState::Unknown => "unknown",
     }
 }
 
@@ -279,9 +303,78 @@ pub fn info() -> Result<OtaInfo, EspError> {
     })
 }
 
+/// Both OTA slots, for the Firmware page: what is in each and what it is
+/// in. One short flash read per slot; the image is not verified, that
+/// takes a second and `status` is polled.
+pub fn slots() -> Vec<SlotInfo> {
+    let running = unsafe { esp_ota_get_running_partition() };
+    [
+        esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0,
+        esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_1,
+    ]
+    .into_iter()
+    .filter_map(|subtype| {
+        let partition = unsafe {
+            esp_partition_find_first(
+                esp_partition_type_t_ESP_PARTITION_TYPE_APP,
+                subtype,
+                core::ptr::null(),
+            )
+        };
+        if partition.is_null() {
+            return None;
+        }
+        let mut header = [0u8; HEADER_LEN];
+        let read = esp!(unsafe {
+            esp_partition_read(partition, 0, header.as_mut_ptr().cast(), header.len())
+        });
+        let image = read.ok().and_then(|()| parse_header(&header));
+        let state = if partition == running {
+            SlotState::Running
+        } else if image.is_none() {
+            SlotState::Empty
+        } else {
+            img_state(partition).map_or(SlotState::Unknown, slot_state)
+        };
+        let image = image.unwrap_or_default();
+        Some(SlotInfo {
+            label: partition_label(partition),
+            state,
+            version: image.version,
+            commit: image.commit,
+            built: image.built,
+            image: image.image,
+            size: unsafe { (*partition).size },
+        })
+    })
+    .collect()
+}
+
+/// `otadata`'s word for a slot. Comparisons, not a pattern: see
+/// [`is_pending_verify`].
+fn slot_state(raw: esp_ota_img_states_t) -> SlotState {
+    if raw == esp_ota_img_states_t_ESP_OTA_IMG_NEW {
+        SlotState::New
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY {
+        SlotState::PendingVerify
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_VALID {
+        SlotState::Valid
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_INVALID {
+        SlotState::Invalid
+    } else if raw == esp_ota_img_states_t_ESP_OTA_IMG_ABORTED {
+        SlotState::Aborted
+    } else {
+        SlotState::Unknown
+    }
+}
+
 /// Raw `esp_ota_img_states_t` of the running partition.
 fn running_img_state() -> Option<esp_ota_img_states_t> {
-    let partition = unsafe { esp_ota_get_running_partition() };
+    img_state(unsafe { esp_ota_get_running_partition() })
+}
+
+/// Raw `esp_ota_img_states_t` of a partition, `None` without a record.
+fn img_state(partition: *const esp_partition_t) -> Option<esp_ota_img_states_t> {
     if partition.is_null() {
         return None;
     }
@@ -314,10 +407,14 @@ pub fn is_pending_verify() -> bool {
 /// Mark the running image valid (the `ota-mark-valid` console command and
 /// the Firmware page button).
 pub fn mark_valid() -> Result<(), EspError> {
+    if with_image(|image| *image) == Image::Failed {
+        // Marked invalid, and on its way to the restart.
+        return Err(EspError::from_infallible::<ESP_ERR_INVALID_STATE>());
+    }
     let mut ota = EspOta::new()?;
     ota.mark_running_slot_valid()?;
     disarm_rtc_watchdog();
-    STATE.store(OtaState::Valid.code(), Ordering::Relaxed);
+    step_image(ImageEvent::MarkedValid);
     log::warn!("ota: running image marked valid");
     Ok(())
 }
@@ -352,7 +449,7 @@ pub fn start(t_validate_s: u32, events: Option<Sender<Event>>, nvs: Option<EspDe
     if let Ok(mut guard) = NVS.lock() {
         *guard = nvs;
     }
-    let state = match info() {
+    let settled = match info() {
         Ok(info) => {
             find_rollback(&info.running);
             log::info!(
@@ -367,27 +464,25 @@ pub fn start(t_validate_s: u32, events: Option<Sender<Event>>, nvs: Option<EspDe
                     .unwrap_or_default()
             );
             match info.state.as_str() {
-                "factory" => OtaState::Factory,
-                "valid" => OtaState::Valid,
-                "invalid" => OtaState::Invalid,
-                "unverified" => OtaState::Pending,
-                _ => OtaState::Unknown,
+                "factory" => Settled::Factory,
+                "valid" => Settled::Valid,
+                "invalid" => Settled::Invalid,
+                _ => Settled::Unknown,
             }
         }
         Err(e) => {
             log::warn!("ota: slot table unreadable ({e}); treating the image as unknown");
-            OtaState::Unknown
+            Settled::Unknown
         }
     };
-    STATE.store(state.code(), Ordering::Relaxed);
-
-    // `Unverified` covers ESP_OTA_IMG_NEW as well; only a real
-    // pending-verify needs the ladder.
-    if state != OtaState::Pending || !is_pending_verify() {
+    if !is_pending_verify() {
+        with_image(|image| *image = Image::Settled(settled));
         return;
     }
 
     let window = if t_validate_s == 0 { 600 } else { t_validate_s };
+    let deadline_ms = super::now_ms() + u64::from(window) * 1000;
+    with_image(|image| *image = Image::Probation { deadline_ms });
     arm_rtc_watchdog(window.saturating_add(GUARD_MARGIN_S));
     log::warn!(
         "ota: this image is on probation, {window} s to confirm (RTC watchdog at {} s)",
@@ -403,65 +498,73 @@ pub fn start(t_validate_s: u32, events: Option<Sender<Event>>, nvs: Option<EspDe
 }
 
 fn probation(window_s: u32, events: Option<Sender<Event>>) {
-    let deadline = super::now_ms() + u64::from(window_s) * 1000;
+    let mut write_failed = false;
     loop {
-        // Someone marked the image valid by hand (the Firmware page's
-        // "mark current as valid", `POST /api/v1/firmware/mark-valid`):
-        // probation is over. Without this the deadline below marked a
-        // valid image invalid and the bootloader rolled it back anyway.
-        if ota_state() == OtaState::Valid {
-            log::info!("ota: image marked valid by hand; probation ends");
-            return;
-        }
-        if let Some(why) = ladder_passed() {
-            match mark_valid() {
+        // One look at the proofs: the verdict and its reason agree.
+        let proofs = proofs();
+        match step_image(ImageEvent::Tick(proofs)) {
+            None => {
+                // Someone marked the image valid by hand (the Firmware
+                // page's "mark current as valid", `POST
+                // /api/v1/firmware/mark-valid`): probation is over.
+                if ota_state() != OtaState::Pending {
+                    log::info!("ota: image marked valid by hand; probation ends");
+                    return;
+                }
+            }
+            Some(ImageAction::Confirm { why }) => match mark_valid() {
                 Ok(()) => {
                     log::warn!("ota: image confirmed ({why})");
                     emit(&events, "valid", why);
+                    return;
                 }
-                Err(e) => {
-                    // Could not write otadata: stay pending, which is the
-                    // safe direction - the next reset rolls back.
+                // Could not write otadata: stay pending and try again. If
+                // it never works the next reset rolls back, which is the
+                // safe direction.
+                Err(e) if !write_failed => {
+                    write_failed = true;
                     log::error!("ota: image works ({why}) but otadata could not be written: {e}");
                     emit(&events, "failed", &format!("otadata write failed: {e}"));
                 }
-            }
-            return;
-        }
-        if super::now_ms() >= deadline {
-            let detail = format!(
-                "link_hw={} link={} broker={} https={}",
-                link_hw_note(),
-                ready::LINK.load(Ordering::Relaxed),
-                ready::BROKER.load(Ordering::Relaxed),
-                ready::HTTPS.load(Ordering::Relaxed),
-            );
-            log::error!(
-                "ota: not confirmed within {window_s} s ({detail}); marking the image invalid, \
-                 the bootloader rolls back"
-            );
-            emit(&events, "rolled_back", &detail);
-            // This event rarely gets out (a missing broker is the usual
-            // reason to be here), so leave the reason for the image the
-            // bootloader falls back to.
-            let running = info().map(|i| i.running).unwrap_or_default();
-            nvs_set(
-                RB_WHY,
-                &format!("{running} not confirmed within {window_s} s ({detail})"),
-            );
-            STATE.store(OtaState::Invalid.code(), Ordering::Relaxed);
-            thread::sleep(REBOOT_DELAY);
-            // Releases the relays first, then hands over to ESP-IDF.
-            super::release_outputs();
-            let e = mark_invalid_and_reboot();
-            // Only reached when ESP-IDF refused, e.g. there is no other
-            // app to roll back to. A plain restart leaves the slot
-            // pending, which the bootloader aborts on its own.
-            log::error!("ota: rollback refused ({e}); restarting anyway");
-            super::planned_reboot("ota_probation_failed");
+                Err(_) => {}
+            },
+            Some(ImageAction::RollBack) => roll_back(window_s, proofs, &events),
         }
         thread::sleep(PROBATION_TICK);
     }
+}
+
+/// The image did not prove itself: mark it invalid and restart.
+fn roll_back(window_s: u32, proofs: Proofs, events: &Option<Sender<Event>>) -> ! {
+    let detail = format!(
+        "link_hw={} link={} broker={} https={}",
+        link_hw_note(),
+        proofs.link,
+        proofs.broker,
+        proofs.https,
+    );
+    log::error!(
+        "ota: not confirmed within {window_s} s ({detail}); marking the image invalid, \
+         the bootloader rolls back"
+    );
+    emit(events, "rolled_back", &detail);
+    // This event rarely gets out (a missing broker is the usual
+    // reason to be here), so leave the reason for the image the
+    // bootloader falls back to.
+    let running = info().map(|i| i.running).unwrap_or_default();
+    nvs_set(
+        RB_WHY,
+        &format!("{running} not confirmed within {window_s} s ({detail})"),
+    );
+    thread::sleep(REBOOT_DELAY);
+    // Releases the relays first, then hands over to ESP-IDF.
+    super::release_outputs();
+    let e = mark_invalid_and_reboot();
+    // Only reached when ESP-IDF refused, e.g. there is no other
+    // app to roll back to. A plain restart leaves the slot
+    // pending, which the bootloader aborts on its own.
+    log::error!("ota: rollback refused ({e}); restarting anyway");
+    super::planned_reboot("ota_probation_failed");
 }
 
 /// One `ota` event. `phase` uses the vocabulary

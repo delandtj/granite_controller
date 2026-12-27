@@ -45,8 +45,8 @@ use alloc::vec::Vec;
 
 use granite_proto::{
     BLK_CONFIG_W, BLK_CTRL, BLK_EV_ACK, BLK_EVENTS, BLK_INFO, BLK_LOG, BLK_SLOT, BLK_STATUS,
-    BLK_SUMMARY, BLK_UNIT, Command as Ctrl, EventKind, EventRecord, EventTarget, INDEX_NONE,
-    IndexBitmap, MAX_PAYLOAD, MAX_PLANES, RecordWriter, ResultCode, SEQ_MEMORY, SLOT_COUNT, Status,
+    BLK_SUMMARY, BLK_UNIT, Command as Ctrl, CrossCheck, EventKind, EventRecord, EventTarget, INDEX_NONE,
+    IndexBitmap, MAX_PAYLOAD, MAX_PLANES, RecordWriter, ResultCode, SEQ_MEMORY, SLOT_COUNT, SlotStatus, Status,
     UNIT_COUNT, Version, frame,
 };
 
@@ -54,15 +54,15 @@ use crate::NodeId;
 use crate::hal::PlaneLink;
 
 use super::command::{
-    Command, DEFAULT_HOST_RUNNING_DW, FinishedJob, HOST_RUNNING_CONFIRM_MS, JobId, JobOutcome,
-    NodeCommand, STAGE_WATCH_MS, SlotLatch, StageCondition, Step, outcome_of, severity,
+    Command, DEFAULT_HOST_RUNNING_DW, FinishedJob, JobId, JobOutcome, NodeCommand, SlotLatch,
 };
-use super::config::DesiredConfig;
+use super::config::{DesiredConfig, PushAnswer};
 use super::event::ClientEvent;
 use super::intent::{INTENT_SETTLE_MS, IntendedOff, REAPPLY_SETTLE_MS};
+use super::job::{self, Admission, JobAction, JobEnd, JobEvent, JobSpec, JobState, SlotView};
 use super::link::{PlaneErrors, Transactions};
 use super::log::{PlaneLogLine, PlaneLogState};
-use super::model::Plane;
+use super::model::{Plane, SlotReading};
 use super::update::{ImageSource, UpdateEnd, UpdateFailure, UpdateJob, UpdateRefused, UpdateStage};
 use super::{MAX_IN_FLIGHT, node_id, node_location};
 
@@ -173,6 +173,8 @@ struct Pending {
     job: JobId,
     stage: usize,
     seq: u8,
+    /// The slots it is about.
+    slots: IndexBitmap,
     /// The payload, kept so a resend is the identical frame.
     payload: Vec<u8>,
     /// How often it has gone out.
@@ -181,6 +183,10 @@ struct Pending {
     no_result: u32,
     /// The plane answered "accepted": a sequence is running.
     accepted: bool,
+    /// The plane has rebooted since this went out: its memory of
+    /// sequence numbers went with the reboot, so a missing result is not
+    /// a lost write any more, and a resend could run it twice.
+    before_reboot: bool,
 }
 
 /// An `off` or `force_off` that ended, waiting for a fresh SUMMARY so
@@ -192,76 +198,38 @@ struct PendingIntent {
     until_ms: u64,
 }
 
-/// A stage that is waiting for the slot to say whether it is needed
-/// (ADR 0004, "`force_off` always ends with the rail down").
-///
-/// The cut stage of `off` and `force_off` asks a question about the
-/// slot, and SUMMARY answers it once a second. The watch holds the
-/// question and what has been seen so far; [`PlaneClient::read_summary`]
-/// feeds it and it ends one of three ways: the writes are queued, the
-/// job finishes without them, or it runs out of time
-/// ([`StageCondition::cuts_when_unreadable`] decides which of the two
-/// that is).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StageWatch {
-    condition: StageCondition,
-    /// The plane and slot the question is about.
-    address: u8,
-    slot: u8,
-    /// A SUMMARY has to be newer than this to count: anything older was
-    /// composed while the stage before this one was still running.
-    after_ms: u64,
-    /// When the watch gives up \[ms\].
-    until_ms: u64,
-    /// Since when every fresh reading has met the condition \[ms\]:
-    /// where [`HOST_RUNNING_CONFIRM_MS`] is counted from.
-    above_since_ms: Option<u64>,
-}
-
 /// A job the client has accepted and not finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Job {
-    id: JobId,
-    command: Command,
-    stages: Vec<Vec<Step>>,
-    stage: usize,
-    /// Writes of the current stage that have no final result yet.
-    outstanding: usize,
-    /// The worst result code any plane has given it.
-    code: Option<ResultCode>,
-    submitted_ms: u64,
-    /// When the client gives up on it \[ms\]: the submission plus
-    /// [`job_timeout_ms`] of its own command.
-    deadline_ms: u64,
-    /// The current stage is waiting out a delay of its own and goes out
-    /// at this time \[ms\] (see [`Command::stage_delay_ms`]): the rail
-    /// cycle of a node with no front panel is the only one.
-    hold_until_ms: Option<u64>,
-    /// The current stage is waiting for the slot to say whether it is
-    /// needed at all (see [`StageWatch`]).
-    watch: Option<StageWatch>,
-    /// The controller sent the cut stage: the rail came down from here
-    /// and not from the plane's own escalation.
-    rail_cut: bool,
-    /// The latch the slot reported after a rail-on stage, which is what
-    /// turns a plane's `ok` into a failed job
-    /// ([`StageCondition::SlotUnlatched`]).
-    latched: Option<SlotLatch>,
-    /// An off verb found the rail already off and sent nothing
-    /// ([`FinishedJob::already_off`]).
-    already_off: bool,
+    spec: JobSpec,
+    state: JobState,
+}
+
+/// Whether a plane answers at one address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// Nothing has answered here yet: nothing to miss.
+    NeverSeen,
+    /// A plane answers.
+    Present,
+    /// A plane answered and stopped: the controller misses it.
+    Lost,
+    /// It was lost and an operator said to stop missing it. The address
+    /// is scanned on as before.
+    Forgotten,
+}
+
+impl Link {
+    const fn is_present(self) -> bool {
+        matches!(self, Link::Present)
+    }
 }
 
 /// Everything the client knows and schedules for one address.
 #[derive(Debug, Clone)]
 struct PlaneState {
     plane: Plane,
-    /// A plane answers here.
-    present: bool,
-    /// A plane answered here and stopped: the controller is missing one
-    /// it had found. Cleared when the address answers again or when the
-    /// plane is forgotten; a fresh client has nothing to miss.
-    lost: bool,
+    link: Link,
     next_status_ms: u64,
     next_detail_ms: u64,
     next_info_ms: u64,
@@ -273,13 +241,16 @@ struct PlaneState {
     unit_dirty: IndexBitmap,
     /// The plane holds unacknowledged events.
     events_due: bool,
+    /// STATUS has shown a reboot and INFO has not been read since.
+    reboot_seen: bool,
+    /// The last SUMMARY was read while the plane ran something and no
+    /// slot of it did: a stagger, which only shows on the plane.
+    plane_sequence: bool,
     /// The next command sequence number to use.
     seq: u8,
     in_flight: Vec<Pending>,
     queue: VecDeque<Queued>,
     config: Option<DesiredConfig>,
-    /// A CONFIG_W set has gone out and INFO has not been re-read.
-    config_written: bool,
     /// Per slot, the moment a SUMMARY has to be newer than before the
     /// intended-OFF re-apply may look at that slot again.
     ///
@@ -302,8 +273,7 @@ impl PlaneState {
     fn new(address: u8, seq: u8) -> Self {
         PlaneState {
             plane: Plane::new(address),
-            present: false,
-            lost: false,
+            link: Link::NeverSeen,
             next_status_ms: 0,
             next_detail_ms: 0,
             next_info_ms: 0,
@@ -311,11 +281,12 @@ impl PlaneState {
             slot_dirty: IndexBitmap::NONE,
             unit_dirty: IndexBitmap::NONE,
             events_due: false,
+            reboot_seen: false,
+            plane_sequence: false,
             seq,
             in_flight: Vec::new(),
             queue: VecDeque::new(),
             config: None,
-            config_written: false,
             reapplied_after: [0; SLOT_COUNT],
             pending_intent: Vec::new(),
             collision_reported: false,
@@ -375,6 +346,9 @@ pub struct PlaneClient {
     tx: Transactions,
     events: VecDeque<ClientEvent>,
     finished: VecDeque<FinishedJob>,
+    /// The OFF re-applies nobody has asked about yet
+    /// ([`PlaneClient::take_reapplied`]).
+    reapplied: Vec<(JobId, NodeId)>,
     jobs: Vec<Job>,
     next_job: JobId,
     next_scan_ms: u64,
@@ -443,6 +417,7 @@ impl PlaneClient {
             tx: Transactions::new(),
             events: VecDeque::new(),
             finished: VecDeque::new(),
+            reapplied: Vec::new(),
             jobs: Vec::new(),
             next_job: 1,
             next_scan_ms: 0,
@@ -473,7 +448,7 @@ impl PlaneClient {
         let raised = link.event_nodes();
         if raised != 0 {
             for (n, state) in self.planes.iter_mut().enumerate() {
-                if raised & (1 << n) != 0 && state.present {
+                if raised & (1 << n) != 0 && state.link.is_present() {
                     state.next_status_ms = state.next_status_ms.min(now_ms);
                 }
             }
@@ -487,24 +462,20 @@ impl PlaneClient {
             self.scan(now_ms, link, &mut budget);
         }
 
-        // A stage that was waiting out a delay of its own goes out in
-        // this poll, before the planes are served.
-        self.release_stages(now_ms);
-
         self.cursor = (self.cursor + 1) % MAX_PLANES;
         for step in 0..MAX_PLANES {
             if budget == 0 {
                 break;
             }
             let i = (self.cursor + step) % MAX_PLANES;
-            if self.planes[i].present {
+            if self.planes[i].link.is_present() {
                 self.service(i, now_ms, link, &mut budget);
             }
         }
 
         self.step_update(now_ms, link, &mut budget);
-        self.expire_stage_watches(now_ms);
-        self.expire_jobs(now_ms);
+        // Last, so whatever this poll read counts before the time does.
+        self.tick_jobs(now_ms);
         self.expire_intents(now_ms);
     }
 
@@ -533,7 +504,7 @@ impl PlaneClient {
     /// INFO on every address that has no plane.
     fn scan<L: PlaneLink>(&mut self, now_ms: u64, link: &mut L, budget: &mut u32) {
         for i in 0..MAX_PLANES {
-            if self.planes[i].present {
+            if self.planes[i].link.is_present() {
                 continue;
             }
             if *budget == 0 {
@@ -549,9 +520,8 @@ impl PlaneClient {
             {
                 Ok(n) => {
                     let payload_len = n;
-                    self.planes[i].present = true;
+                    self.planes[i].link = Link::Present;
                     // It answers again: nothing is missing here.
-                    self.planes[i].lost = false;
                     self.planes[i]
                         .plane
                         .apply_info(now_ms, &self.buf[..payload_len]);
@@ -560,7 +530,6 @@ impl PlaneClient {
                     state.next_detail_ms = now_ms;
                     state.next_info_ms = now_ms + INFO_PERIOD_MS;
                     state.info_due = false;
-                    state.config_written = false;
                     state.dirty_all();
                     let (firmware, boot_count) = (state.plane.firmware, state.plane.boot_count);
                     self.events.push_back(ClientEvent::PlaneFound {
@@ -577,13 +546,20 @@ impl PlaneClient {
 
     /// One plane's turn.
     fn service<L: PlaneLink>(&mut self, i: usize, now_ms: u64, link: &mut L, budget: &mut u32) {
-        if (self.planes[i].info_due || now_ms >= self.planes[i].next_info_ms)
+        // A push that the plane has not answered is settled by one more
+        // look at INFO once its time is up.
+        let push_due = self.planes[i]
+            .config
+            .as_ref()
+            .and_then(DesiredConfig::answer_due_ms)
+            .is_some_and(|due| now_ms >= due);
+        if (self.planes[i].info_due || push_due || now_ms >= self.planes[i].next_info_ms)
             && spend(budget)
             && self.read_info(i, now_ms, link)
         {
             // INFO told the client who the plane is now; the config
             // push hangs off its hash.
-            self.after_info(i);
+            self.after_info(i, now_ms);
         }
 
         if self.config_push_due(i) && spend(budget) {
@@ -634,6 +610,13 @@ impl PlaneClient {
                 let state = &mut self.planes[i];
                 state.info_due = false;
                 state.next_info_ms = now_ms + INFO_PERIOD_MS;
+                // STATUS shows most reboots first, as an uptime that went
+                // back; then the writes of before it are marked already.
+                let new_reboot = change.rebooted && !state.reboot_seen;
+                state.reboot_seen = false;
+                if new_reboot {
+                    state.in_flight.iter_mut().for_each(|p| p.before_reboot = true);
+                }
                 if change.rebooted {
                     let (boot_count, reset_cause) =
                         (state.plane.boot_count, state.plane.last_reset_cause);
@@ -658,28 +641,21 @@ impl PlaneClient {
         }
     }
 
-    /// What hangs off a fresh INFO: the config hash comparison.
-    fn after_info(&mut self, i: usize) {
+    /// What hangs off a fresh INFO: the answer to a config push.
+    fn after_info(&mut self, i: usize, now_ms: u64) {
         let hash = self.planes[i].plane.config_hash;
         let address = self.planes[i].plane.address;
-        if !self.planes[i].config_written {
-            return;
-        }
-        self.planes[i].config_written = false;
         let Some(config) = self.planes[i].config.as_mut() else {
             return;
         };
-        if config.needs_push(hash) {
-            // The set went out and the hash did not move: the plane did
-            // not take it. `needs_push` counts the tries.
-            if config.is_refused() {
-                self.events
-                    .push_back(ClientEvent::ConfigRefused { address });
-            }
-        } else {
-            config.note_stored(hash);
-            self.events
-                .push_back(ClientEvent::ConfigPushed { address, hash });
+        match config.note_info(hash, now_ms) {
+            PushAnswer::Nothing => {}
+            PushAnswer::Stored => self
+                .events
+                .push_back(ClientEvent::ConfigPushed { address, hash }),
+            PushAnswer::Refused => self
+                .events
+                .push_back(ClientEvent::ConfigRefused { address }),
         }
     }
 
@@ -711,6 +687,8 @@ impl PlaneClient {
                     // The uptime went backwards: the plane restarted
                     // and INFO has to say what it is now.
                     state.info_due = true;
+                    state.reboot_seen = true;
+                    state.in_flight.iter_mut().for_each(|p| p.before_reboot = true);
                 }
                 self.resolve_results(i, now_ms, &results[..count]);
                 true
@@ -759,10 +737,22 @@ impl PlaneClient {
                     .unwrap_or(0);
                 self.planes[i].reapplied_after[slot as usize] = seen;
             }
-            self.submit(now_ms, NodeCommand::PowerOff { node: *node });
+            let job = self.submit(now_ms, NodeCommand::PowerOff { node: *node });
+            // Bounded for a caller that never asks.
+            if self.reapplied.len() >= crate::MAX_NODES {
+                self.reapplied.remove(0);
+            }
+            self.reapplied.push((job, *node));
         }
         self.events
             .push_back(ClientEvent::IntendedOffReapplied { address, nodes });
+    }
+
+    /// The OFF jobs the client has started by itself since the last
+    /// call, so the command table can give them a command
+    /// ([`crate::jobs::JobLog::adopt_reapplied`]).
+    pub fn take_reapplied(&mut self) -> Vec<(JobId, NodeId)> {
+        core::mem::take(&mut self.reapplied)
     }
 
     /// True when a node the controller wants off needs its OFF put
@@ -797,7 +787,7 @@ impl PlaneClient {
     fn has_job_for(&self, node: NodeId) -> bool {
         self.jobs
             .iter()
-            .any(|job| job.command.nodes().contains(&node))
+            .any(|job| job.spec.command.nodes().contains(&node))
     }
 
     /// Read SUMMARY.
@@ -814,8 +804,13 @@ impl PlaneClient {
                         self.planes[i].dirty_slot(slot);
                     }
                 }
+                let state = &mut self.planes[i];
+                state.plane_sequence = state.plane.sequence_running()
+                    && !state.plane.nodes.iter().any(|node| node.is_busy());
                 self.resolve_intents(i);
-                self.check_stage_watches(i, now_ms);
+                for slot in 0..SLOT_COUNT as u8 {
+                    self.slot_reported(i, slot, now_ms, JobEvent::Summary);
+                }
             }
             Err(_) => self.after_failure(i, now_ms),
         }
@@ -857,6 +852,7 @@ impl PlaneClient {
                         self.planes[i].slot_dirty = self.planes[i]
                             .slot_dirty
                             .without(IndexBitmap::NONE.plus(index));
+                        self.slot_reported(i, index, now_ms, JobEvent::Slot);
                     }
                 }
                 Err(_) => {
@@ -885,6 +881,7 @@ impl PlaneClient {
         let mut dirty_slots: Vec<u8> = Vec::new();
         let mut dirty_units: Vec<u8> = Vec::new();
         let mut info_due = false;
+        let mut config_stored = false;
         let mut log_due = false;
         let mut retry_limits: Vec<u8> = Vec::new();
         for record in EventRecord::records(&self.buf[..n]).flatten() {
@@ -931,6 +928,7 @@ impl PlaneClient {
                             ) {
                                 info_due = true;
                             }
+                            config_stored |= event.kind == EventKind::ConfigStored;
                             queue.push(ClientEvent::Plane {
                                 address,
                                 kind: event.kind,
@@ -944,6 +942,9 @@ impl PlaneClient {
                     count: lost.count,
                 }),
             }
+        }
+        if config_stored && let Some(config) = self.planes[i].config.as_mut() {
+            config.note_stored_event();
         }
         for slot in dirty_slots {
             self.planes[i].dirty_slot(slot);
@@ -1035,7 +1036,7 @@ impl PlaneClient {
         link: &mut L,
     ) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].present => {
+            Some(n) if self.planes[n as usize].link.is_present() => {
                 self.read_log(n as usize, now_ms, link)
             }
             _ => false,
@@ -1053,7 +1054,7 @@ impl PlaneClient {
     /// address.
     pub fn request_plane_log(&mut self, address: u8) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].present => {
+            Some(n) if self.planes[n as usize].link.is_present() => {
                 self.planes[n as usize].log.request();
                 true
             }
@@ -1079,17 +1080,19 @@ impl PlaneClient {
     fn after_failure(&mut self, i: usize, now_ms: u64) {
         let address = self.planes[i].plane.address;
         self.note_collision(i);
-        if !self.tx.errors(address).is_lost() || !self.planes[i].present {
+        if !self.tx.errors(address).is_lost() || !self.planes[i].link.is_present() {
             return;
         }
-        self.planes[i].present = false;
+        self.planes[i].link = Link::Lost;
         // A plane the controller had found is missing: fault bit 0
         // stays up until it answers again (ADR 0004, Modbus map v2).
-        self.planes[i].lost = true;
         self.planes[i].plane.forget_states();
         self.planes[i].events_due = false;
+        if let Some(config) = self.planes[i].config.as_mut() {
+            config.note_plane_lost();
+        }
         self.events.push_back(ClientEvent::PlaneLost { address });
-        self.fail_jobs_of(address, JobOutcome::LinkLost, now_ms);
+        self.plane_lost(address, now_ms);
     }
 
     /// Report a suspected address collision once.
@@ -1103,33 +1106,25 @@ impl PlaneClient {
             .push_back(ClientEvent::AddressCollisionSuspected { address });
     }
 
-    /// Fail every job that has work on a plane.
-    fn fail_jobs_of(&mut self, address: u8, outcome: JobOutcome, now_ms: u64) {
-        let mut hit: Vec<JobId> = Vec::new();
+    /// End every job that still needs a plane that stopped answering: the
+    /// ones with a write on it or on the way to it, and the ones that
+    /// wait for it, whether for time to pass or for its telemetry.
+    fn plane_lost(&mut self, address: u8, now_ms: u64) {
+        let mut hit: Vec<JobId> = self
+            .jobs
+            .iter()
+            .filter(|job| job.spec.still_needs(&job.state, address))
+            .map(|job| job.spec.id)
+            .collect();
         if let Some(n) = granite_proto::plane_of_address(address) {
             let state = &mut self.planes[n as usize];
-            for pending in state.in_flight.drain(..) {
-                if !hit.contains(&pending.job) {
-                    hit.push(pending.job);
-                }
-            }
-            for queued in state.queue.drain(..) {
-                if !hit.contains(&queued.job) {
-                    hit.push(queued.job);
-                }
-            }
+            hit.extend(state.in_flight.drain(..).map(|p| p.job));
+            hit.extend(state.queue.drain(..).map(|q| q.job));
             state.pending_intent.clear();
         }
-        // A job whose cut stage is waiting for this plane's telemetry
-        // has nothing left to wait for: no SUMMARY will come, and a
-        // write would sit in a queue nobody serves.
-        for job in &self.jobs {
-            if job.watch.is_some_and(|w| w.address == address) && !hit.contains(&job.id) {
-                hit.push(job.id);
-            }
-        }
+        // A job in there twice is gone the second time.
         for id in hit {
-            self.finish_job(id, outcome, now_ms);
+            self.feed(id, JobEvent::PlaneLost { now_ms }, now_ms);
         }
     }
 
@@ -1145,41 +1140,76 @@ impl PlaneClient {
         let command = command.into();
         let id = self.next_job;
         self.next_job = self.next_job.wrapping_add(1).max(1);
-        let stages = command.stages();
-        // The deadline follows the command: a node whose soft-off
-        // window is an hour gets its hour.
-        let deadline_ms = now_ms.saturating_add(job_timeout_ms(&command));
-        let job = Job {
-            id,
-            command,
-            stages,
-            stage: 0,
-            outstanding: 0,
-            code: None,
-            submitted_ms: now_ms,
-            deadline_ms,
-            hold_until_ms: None,
-            watch: None,
-            rail_cut: false,
-            latched: None,
-            already_off: false,
-        };
-        let absent = job.stages.is_empty() || !self.targets_present(&job);
-        let already_off = !absent && self.rail_already_off(&job.command);
-        self.jobs.push(job);
-        if absent {
-            self.finish_job(id, JobOutcome::Absent, now_ms);
-            return id;
-        }
-        if already_off {
-            if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
-                job.already_off = true;
-            }
-            self.finish_job(id, JobOutcome::Done, now_ms);
-            return id;
-        }
-        self.start_stage(id, now_ms);
+        let spec = JobSpec::new(id, command, now_ms);
+        let admission = self.admission(&spec);
+        let (state, action) = job::begin(&spec, admission, now_ms);
+        self.jobs.push(Job { spec, state });
+        self.act(id, action, now_ms);
         id
+    }
+
+    /// What speaks against a job, before anything of it is written.
+    fn admission(&self, spec: &JobSpec) -> Admission {
+        if spec.stages.is_empty() || !self.targets_present(&spec.command) {
+            return Admission::Absent;
+        }
+        let Command::Node(command) = &spec.command else {
+            return Admission::Go;
+        };
+        if !command.done_if_rail_off() {
+            return Admission::Go;
+        }
+        let nodes = command.nodes();
+        if nodes.iter().any(|node| self.rail_on_ahead(*node)) {
+            return Admission::Conflict;
+        }
+        // The rail says nothing about how a sequence will leave it, so
+        // with one running the plane is asked, and answers for itself.
+        if nodes.iter().any(|node| self.has_job_for(*node) || self.sequence_on(*node)) {
+            return Admission::Go;
+        }
+        if self.rail_already_off(&spec.command) {
+            return Admission::AlreadyOff;
+        }
+        Admission::Go
+    }
+
+    /// True while a job of this client holds back a stage that brings a
+    /// node's rail up: the second half of a cycle the controller runs
+    /// itself, or the node-ons behind a stagger.
+    ///
+    /// The plane knows nothing of such a stage, so it would take an off
+    /// verb and the stage would undo it. Once the last stage is on its
+    /// way the plane answers for its slot itself, and its queue keeps
+    /// the order ([`PlaneClient::send_commands`]): a `force_off` of a
+    /// safety rule then waits its turn instead of being turned down
+    /// here.
+    fn rail_on_ahead(&self, node: NodeId) -> bool {
+        self.jobs.iter().any(|job| {
+            let Command::Node(command) = &job.spec.command else {
+                return false;
+            };
+            let held_back = match job.state {
+                JobState::Sending { stage, .. } => stage + 1 < job.spec.stages.len(),
+                JobState::Holding { .. } => true,
+                _ => false,
+            };
+            held_back && command.intends_rail_on() && command.nodes().contains(&node)
+        })
+    }
+
+    /// True while the plane reports a sequence on a node's slot, or one
+    /// of its own that names no slot. Whoever started it: a controller
+    /// that has just restarted finds the sequences of its last life.
+    fn sequence_on(&self, node: NodeId) -> bool {
+        let Some((address, slot)) = node_location(node) else {
+            return false;
+        };
+        let Some(n) = granite_proto::plane_of_address(address) else {
+            return false;
+        };
+        let state = &self.planes[n as usize];
+        state.plane_sequence || state.plane.node(slot).is_some_and(|s| s.is_busy())
     }
 
     /// True for an off verb whose every node's slot reports its rail off
@@ -1203,30 +1233,28 @@ impl PlaneClient {
                     return false;
                 };
                 self.planes[n as usize].plane.node(slot).is_some_and(|s| {
-                    s.summary_ms != 0
-                        && !s.status.intersects(
-                            granite_proto::SlotStatus::ENABLED | granite_proto::SlotStatus::PGD,
-                        )
+                    matches!(s.reading(), SlotReading::Read { status, .. }
+                        if !status.intersects(SlotStatus::ENABLED | SlotStatus::PGD))
                 })
             })
     }
 
-    /// True when every node, unit and plane the job names is there.
-    fn targets_present(&self, job: &Job) -> bool {
-        for address in job.command.addresses() {
+    /// True when every node, unit and plane the command names is there.
+    fn targets_present(&self, command: &Command) -> bool {
+        for address in command.addresses() {
             let Some(n) = granite_proto::plane_of_address(address) else {
                 return false;
             };
-            if !self.planes[n as usize].present {
+            if !self.planes[n as usize].link.is_present() {
                 return false;
             }
         }
-        if let Command::Plane(super::PlaneCommand::UnitReset { address, unit }) = &job.command {
+        if let Command::Plane(super::PlaneCommand::UnitReset { address, unit }) = command {
             let Some(n) = granite_proto::plane_of_address(*address) else {
                 return false;
             };
             let state = &self.planes[n as usize];
-            if !state.present {
+            if !state.link.is_present() {
                 return false;
             }
             if !state
@@ -1238,7 +1266,7 @@ impl PlaneClient {
                 return false;
             }
         }
-        for node in job.command.nodes() {
+        for node in command.nodes() {
             let Some((address, slot)) = node_location(node) else {
                 return false;
             };
@@ -1250,271 +1278,140 @@ impl PlaneClient {
             // plane answers, and it is the plane that says "not
             // present" if the slot is empty. A node the client has read
             // and knows is absent fails here, without a write.
-            let read = state
-                .plane
-                .node(slot)
-                .is_some_and(|node| node.summary_ms != 0 || node.detail_ms != 0);
-            if read
-                && state
-                    .plane
-                    .node(slot)
-                    .is_some_and(|node| !node.is_present())
-            {
+            let absent = state.plane.node(slot).is_some_and(|node| {
+                matches!(node.reading(), SlotReading::Read { .. }) && !node.is_present()
+            });
+            if absent {
                 return false;
             }
         }
         true
     }
 
-    /// Queue every write of a job's current stage, or hold it back when
-    /// the stage asks to wait first.
-    fn start_stage(&mut self, id: JobId, now_ms: u64) {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
+    /// Hand one event to a job and do what comes of it. A job that is
+    /// gone takes no events.
+    fn feed(&mut self, id: JobId, event: JobEvent, now_ms: u64) {
+        let Some(job) = self.jobs.iter_mut().find(|j| j.spec.id == id) else {
             return;
         };
-        let stage = job.stage;
-        let Some(steps) = job.stages.get(stage).cloned() else {
-            let code = job.code;
-            let outcome = code.map_or(JobOutcome::Done, outcome_of);
-            self.finish_job(id, outcome, now_ms);
-            return;
-        };
-        // The rail cycle of a node with no front panel: the rail stays
-        // down for the cycle's off delay before the second write goes
-        // out (ADR 0004, "Nodes without a front panel").
-        let delay = job.command.stage_delay_ms(stage);
-        if delay > 0 {
-            job.outstanding = 0;
-            job.hold_until_ms = Some(now_ms.saturating_add(delay));
-            return;
-        }
-        // A cut stage asks the slot whether it is needed. The answer is
-        // in a SUMMARY newer than this moment, so the stage waits for
-        // one (ADR 0004, "`force_off` always ends with the rail down").
-        let condition = job.command.stage_condition(stage);
-        if !condition.is_always() {
-            let node = job.command.nodes().first().copied().unwrap_or(0);
-            match node_location(node) {
-                Some((address, slot)) => {
-                    let window = match condition {
-                        StageCondition::HostStillDrawing => {
-                            HOST_RUNNING_CONFIRM_MS + STAGE_WATCH_MS
-                        }
-                        _ => STAGE_WATCH_MS,
-                    };
-                    job.outstanding = 0;
-                    job.watch = Some(StageWatch {
-                        condition,
-                        address,
-                        slot,
-                        after_ms: now_ms,
-                        until_ms: now_ms.saturating_add(window),
-                        above_since_ms: None,
-                    });
-                    return;
-                }
-                // Not a node id: there is nothing to look at and
-                // nothing to cut.
-                None => {
-                    let code = job.code;
-                    let outcome = code.map_or(JobOutcome::Done, outcome_of);
-                    self.finish_job(id, outcome, now_ms);
-                    return;
+        let (state, action) = job::step(&job.spec, job.state, event);
+        job.state = state;
+        self.act(id, action, now_ms);
+    }
+
+    /// Do what a transition asked for.
+    fn act(&mut self, id: JobId, action: Option<JobAction>, now_ms: u64) {
+        match action {
+            None => {}
+            Some(JobAction::SendStage(stage) | JobAction::Cut(stage)) => {
+                self.queue_stage(id, stage);
+            }
+            Some(JobAction::ReadSlot) => {
+                let place = self
+                    .jobs
+                    .iter()
+                    .find(|j| j.spec.id == id)
+                    .and_then(|j| j.spec.place);
+                if let Some((address, slot)) = place
+                    && let Some(n) = granite_proto::plane_of_address(address)
+                {
+                    self.planes[n as usize].dirty_slot(slot);
                 }
             }
+            Some(JobAction::Finish) => self.finish_job(id, now_ms),
         }
-        self.queue_stage(id, stage, steps);
     }
 
-    /// Send the cut stage a watch decided on, and remember that the
-    /// rail came down from here.
-    fn cut_stage(&mut self, id: JobId, now_ms: u64) {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
-            return;
-        };
-        job.watch = None;
-        job.rail_cut = true;
-        let stage = job.stage;
-        let Some(steps) = job.stages.get(stage).cloned() else {
-            self.finish_job(id, JobOutcome::Done, now_ms);
-            return;
-        };
-        self.queue_stage(id, stage, steps);
-    }
-
-    /// End a job whose cut stage turned out not to be needed: the rail
-    /// is already down, or the host really did shut down.
-    fn skip_cut_stage(&mut self, id: JobId, now_ms: u64) {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
-            return;
-        };
-        job.watch = None;
-        // The outcome is the one the plane's own sequence earned: the
-        // stage that was skipped never ran, so it cannot change it.
-        let outcome = job.code.map_or(JobOutcome::Done, outcome_of);
-        self.finish_job(id, outcome, now_ms);
-    }
-
-    /// A fresh SUMMARY has arrived on plane `i`: let the cut stages
-    /// waiting on one of its slots decide.
-    ///
-    /// Three outcomes per watch, in the order they are tested: the
-    /// condition is met and the cut goes out, a reading says the cut is
-    /// not needed and the job ends, or nothing is decided yet and the
-    /// next SUMMARY is awaited (until the watch expires, see
-    /// [`PlaneClient::expire_stage_watches`]).
-    fn check_stage_watches(&mut self, i: usize, now_ms: u64) {
+    /// A block with one slot's state in it has arrived: tell the jobs
+    /// that wait for it.
+    fn slot_reported(&mut self, i: usize, slot: u8, now_ms: u64, event: fn(SlotView) -> JobEvent) {
         let address = self.planes[i].plane.address;
-        let threshold = self.host_running_dw;
-        let mut cut: Vec<JobId> = Vec::new();
-        let mut skip: Vec<JobId> = Vec::new();
-        let mut latched: Vec<(JobId, Option<SlotLatch>)> = Vec::new();
-        for job in self.jobs.iter_mut() {
-            let Some(watch) = job.watch.as_mut() else {
-                continue;
-            };
-            if watch.address != address {
-                continue;
-            }
-            let Some(node) = self.planes[i].plane.node(watch.slot) else {
-                continue;
-            };
-            // Anything the plane composed before the sequence ended
-            // says nothing about how it ended.
-            if node.summary_ms == 0 || node.summary_ms <= watch.after_ms {
-                continue;
-            }
-            let enabled = node.status.contains(granite_proto::SlotStatus::ENABLED);
-            match watch.condition {
-                StageCondition::Always => {}
-                // The plane cuts the rail itself when the host LED is
-                // still lit after the hold, so a slot that is already
-                // off needs nothing from us.
-                StageCondition::RailStillUp => {
-                    if enabled {
-                        cut.push(job.id);
-                    } else {
-                        skip.push(job.id);
-                    }
-                }
-                // A dark LED on a rail that keeps drawing is a host
-                // behind a front panel the plane cannot see. Every
-                // reading has to agree: `off` is the graceful verb.
-                StageCondition::HostStillDrawing => {
-                    let dark = matches!(node.led, granite_proto::LedMode::Off);
-                    let drawing = threshold != 0 && node.telemetry.watts > threshold;
-                    if !(enabled && dark && drawing) {
-                        skip.push(job.id);
-                        continue;
-                    }
-                    let since = *watch.above_since_ms.get_or_insert(now_ms);
-                    if now_ms.saturating_sub(since) >= HOST_RUNNING_CONFIRM_MS {
-                        cut.push(job.id);
-                    }
-                }
-                // The slot a rail-on verb asked for, on the first
-                // reading that is newer than the verb: a latch is the
-                // job's failure, under the latch's own name. The unit's
-                // hot-swap latch counts too - it holds both of its
-                // slots off and no `on` can lift it (ADR 0005
-                // decision 3).
-                StageCondition::SlotUnlatched => {
-                    let unit_held = self.planes[i]
-                        .plane
-                        .units
-                        .get(node.unit() as usize)
-                        .is_some_and(|u| {
-                            u.status
-                                .contains(granite_proto::UnitStatus::HOT_SWAP_LATCHED_OFF)
-                        });
-                    let found = if node.status.contains(granite_proto::SlotStatus::TRIPPED) {
-                        Some(SlotLatch::Tripped)
-                    } else if node
-                        .status
-                        .contains(granite_proto::SlotStatus::POWER_LIMIT_TRIPPED)
-                    {
-                        Some(SlotLatch::PowerLimitTripped)
-                    } else if unit_held {
-                        Some(SlotLatch::UnitLatchedOff)
-                    } else {
-                        None
-                    };
-                    latched.push((job.id, found));
-                }
-            }
-        }
-        for id in cut {
-            self.cut_stage(id, now_ms);
-        }
-        for id in skip {
-            self.skip_cut_stage(id, now_ms);
-        }
-        for (id, found) in latched {
-            self.finish_latch_watch(id, found, now_ms);
-        }
-    }
-
-    /// The watches nobody answered in time: `force_off` cuts anyway,
-    /// `off` leaves the rail alone (see
-    /// [`StageCondition::cuts_when_unreadable`]), and a rail-on verb
-    /// whose slot never reported ends on the plane's own result.
-    fn expire_stage_watches(&mut self, now_ms: u64) {
-        let late: Vec<(JobId, StageCondition)> = self
+        let waiting: Vec<JobId> = self
             .jobs
             .iter()
-            .filter_map(|job| {
-                job.watch
-                    .filter(|w| now_ms > w.until_ms)
-                    .map(|w| (job.id, w.condition))
+            .filter(|job| {
+                job.spec.place == Some((address, slot))
+                    && matches!(
+                        job.state,
+                        JobState::Watching { .. } | JobState::CheckingLatch { .. }
+                    )
             })
+            .map(|job| job.spec.id)
             .collect();
-        for (id, condition) in late {
-            if condition.checked_after() {
-                self.finish_latch_watch(id, None, now_ms);
-            } else if condition.cuts_when_unreadable() {
-                self.cut_stage(id, now_ms);
-            } else {
-                self.skip_cut_stage(id, now_ms);
+        if waiting.is_empty() {
+            return;
+        }
+        let Some(view) = self.slot_view(i, slot, now_ms) else {
+            return;
+        };
+        for id in waiting {
+            self.feed(id, event(view), now_ms);
+        }
+    }
+
+    /// What a slot last reported, as a job asks about it.
+    fn slot_view(&self, i: usize, slot: u8, now_ms: u64) -> Option<SlotView> {
+        let plane = &self.planes[i].plane;
+        let node = plane.node(slot)?;
+        // A block that did not carry this slot says nothing about it.
+        if node.summary_ms.max(node.detail_ms) != now_ms {
+            return None;
+        }
+        // The unit's hot-swap latch counts too: it holds both of its
+        // slots off and no `on` can lift it (ADR 0005 decision 3).
+        let latch = if node.status.contains(SlotStatus::TRIPPED) {
+            Some(SlotLatch::Tripped)
+        } else if node.status.contains(SlotStatus::POWER_LIMIT_TRIPPED) {
+            Some(SlotLatch::PowerLimitTripped)
+        } else if plane
+            .units
+            .get(node.unit() as usize)
+            .is_some_and(|u| u.is_latched_off())
+        {
+            Some(SlotLatch::UnitLatchedOff)
+        } else {
+            None
+        };
+        Some(SlotView {
+            at_ms: now_ms,
+            enabled: node.status.contains(SlotStatus::ENABLED),
+            dark: matches!(node.led, granite_proto::LedMode::Off),
+            drawing: self.host_running_dw != 0 && node.telemetry.watts > self.host_running_dw,
+            latch,
+            no_host_light: node.telemetry.cross.contains(CrossCheck::NO_LED_AFTER_CYCLE),
+        })
+    }
+
+    /// Tell every job what time it is: the holds, the watches and the
+    /// deadlines.
+    fn tick_jobs(&mut self, now_ms: u64) {
+        let mut at = 0;
+        while let Some(job) = self.jobs.get(at) {
+            let id = job.spec.id;
+            self.feed(id, JobEvent::Tick { now_ms }, now_ms);
+            // A job that ended has left the list, and the next one is in
+            // its place.
+            if self.jobs.get(at).is_some_and(|j| j.spec.id == id) {
+                at += 1;
             }
         }
     }
 
     /// Put one stage's writes on the plane queues.
-    fn queue_stage(&mut self, id: JobId, stage: usize, steps: Vec<Step>) {
-        if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
-            job.outstanding = steps.len();
-        }
-        for step in steps {
+    fn queue_stage(&mut self, id: JobId, stage: usize) {
+        let Some(job) = self.jobs.iter().find(|j| j.spec.id == id) else {
+            return;
+        };
+        for step in job.spec.stages.get(stage).into_iter().flatten() {
             let Some(n) = granite_proto::plane_of_address(step.address) else {
                 continue;
             };
             self.planes[n as usize].queue.push_back(Queued {
                 job: id,
                 stage,
-                commands: step.commands,
+                commands: step.commands.clone(),
                 awaits_result: step.awaits_result,
             });
-        }
-    }
-
-    /// Release the stages whose wait is over.
-    fn release_stages(&mut self, now_ms: u64) {
-        let due: Vec<JobId> = self
-            .jobs
-            .iter()
-            .filter(|j| j.hold_until_ms.is_some_and(|until| now_ms >= until))
-            .map(|j| j.id)
-            .collect();
-        for id in due {
-            let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
-                continue;
-            };
-            job.hold_until_ms = None;
-            let stage = job.stage;
-            let Some(steps) = job.stages.get(stage).cloned() else {
-                continue;
-            };
-            self.queue_stage(id, stage, steps);
         }
     }
 
@@ -1537,7 +1434,9 @@ impl PlaneClient {
         // a long sequence's entry were pushed out of it, a resend would
         // no longer look like a duplicate and the command would run a
         // second time. Such a job ends on its own deadline instead
-        // ([`job_timeout_ms`]), which is the harmless direction.
+        // ([`job_timeout_ms`]), which is the harmless direction - or at
+        // once, when it is a reboot that emptied the memory
+        // ([`PlaneClient::resolve_results`]).
         let stale: Vec<u8> = self.planes[i]
             .in_flight
             .iter()
@@ -1557,7 +1456,7 @@ impl PlaneClient {
             };
             let (payload, sends, job) = (pending.payload.clone(), pending.sends, pending.job);
             if sends >= MAX_SENDS {
-                self.finish_job(job, JobOutcome::LinkLost, now_ms);
+                self.feed(job, JobEvent::WriteLost { now_ms }, now_ms);
                 continue;
             }
             match self.tx.write(link, address, BLK_CTRL, &payload) {
@@ -1577,7 +1476,19 @@ impl PlaneClient {
         }
 
         while self.planes[i].in_flight.len() < MAX_IN_FLIGHT {
-            if self.planes[i].queue.is_empty() || written >= WRITES_PER_POLL {
+            let state = &self.planes[i];
+            let Some(next) = state.queue.front() else {
+                return;
+            };
+            // Two writes for one slot keep their order: until the plane
+            // has the first, a resend could put it behind the second,
+            // and an `on` would undo an `off` that had reported done.
+            let slots = slots_of(&next.commands).bits();
+            let behind = state
+                .in_flight
+                .iter()
+                .any(|p| !p.accepted && p.slots.bits() & slots != 0);
+            if behind || written >= WRITES_PER_POLL {
                 return;
             }
             if !spend(budget) {
@@ -1589,27 +1500,31 @@ impl PlaneClient {
             let mut buf = [0u8; MAX_PAYLOAD];
             let mut w = RecordWriter::new(&mut buf);
             if Ctrl::write_ctrl(&mut w, seq, &queued.commands).is_err() {
-                self.step_finished(queued.job, queued.stage, ResultCode::BadArgument, now_ms);
+                self.write_answered(queued.job, queued.stage, ResultCode::BadArgument, now_ms);
                 continue;
             }
             let payload = w.payload().to_vec();
             let address = self.planes[i].plane.address;
             match self.tx.write(link, address, BLK_CTRL, &payload) {
                 Ok(()) => {
+                    let stage = queued.stage;
+                    self.feed(queued.job, JobEvent::WriteSent { stage }, now_ms);
                     if queued.awaits_result {
                         self.planes[i].in_flight.push(Pending {
                             job: queued.job,
                             stage: queued.stage,
                             seq,
+                            slots: slots_of(&queued.commands),
                             payload,
                             sends: 1,
                             no_result: 0,
                             accepted: false,
+                            before_reboot: false,
                         });
                     } else {
                         // A reboot never reports: the plane resets
                         // before its result can be read.
-                        self.step_finished(queued.job, queued.stage, ResultCode::Ok, now_ms);
+                        self.write_answered(queued.job, queued.stage, ResultCode::Ok, now_ms);
                     }
                 }
                 Err(_) => {
@@ -1626,14 +1541,24 @@ impl PlaneClient {
     /// Match the results of a STATUS read against what is in flight.
     fn resolve_results(&mut self, i: usize, now_ms: u64, results: &[(u8, ResultCode)]) {
         let mut done: Vec<(JobId, usize, ResultCode)> = Vec::new();
+        let mut lost: Vec<JobId> = Vec::new();
         self.planes[i].in_flight.retain_mut(|pending| {
             match results.iter().find(|(seq, _)| *seq == pending.seq) {
+                // The plane rebooted after this went out and holds no
+                // result for it. Whether it ran, and how far, nobody can
+                // say any more, so the job ends here: asking again could
+                // press or cut a second time.
+                None if pending.before_reboot => {
+                    lost.push(pending.job);
+                    false
+                }
                 None => {
                     pending.no_result = pending.no_result.saturating_add(1);
                     true
                 }
                 Some((_, code)) if code.is_pending() => {
                     pending.accepted = true;
+                    pending.before_reboot = false;
                     pending.no_result = 0;
                     true
                 }
@@ -1652,133 +1577,66 @@ impl PlaneClient {
             }
         });
         for (job, stage, code) in done {
-            self.step_finished(job, stage, code, now_ms);
+            self.write_answered(job, stage, code, now_ms);
+        }
+        for job in lost {
+            self.feed(job, JobEvent::WriteLost { now_ms }, now_ms);
         }
     }
 
     /// One write of a job's stage has a final result.
-    fn step_finished(&mut self, id: JobId, stage: usize, code: ResultCode, now_ms: u64) {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
-            return;
+    fn write_answered(&mut self, id: JobId, stage: usize, code: ResultCode, now_ms: u64) {
+        let event = JobEvent::WriteResult {
+            stage,
+            code,
+            now_ms,
         };
-        if job.stage != stage {
-            return;
-        }
-        job.code = Some(match job.code {
-            Some(worst) if severity(worst) >= severity(code) => worst,
-            _ => code,
-        });
-        job.outstanding = job.outstanding.saturating_sub(1);
-        if job.outstanding > 0 {
-            return;
-        }
-        let worst = job.code.unwrap_or(ResultCode::Ok);
-        let next = job.stage + 1;
-        // `force_off`'s cut stage follows the node-off sequence whatever
-        // that answered: the verb promises the rail, not the plane's
-        // opinion of it (ADR 0004, "`force_off` always ends with the
-        // rail down"). A failure is kept as the job's own code, so a
-        // sequence that went wrong is still reported - with `rail_cut`
-        // beside it saying the node did end up off.
-        let condition = job.command.stage_condition(next);
-        if (worst.is_ok() || condition.runs_after_failure()) && next < job.stages.len() {
-            job.stage = next;
-            // A cut stage may never run at all, so the code the plane's
-            // sequence earned is kept: it is what the job reports when
-            // the cut turns out not to be needed. `severity` makes that
-            // safe - an Ok loses to anything the cut itself reports.
-            if worst.is_ok() && condition.is_always() {
-                job.code = None;
-            }
-            self.start_stage(id, now_ms);
-            return;
-        }
-        // A rail-on verb is not done because the plane took its write:
-        // a slot whose trip latch is set answers `ok` and stays dark. The
-        // job waits for the first SUMMARY newer than this moment and
-        // ends on what the slot says (ADR 0004, "As built";
-        // [`StageCondition::SlotUnlatched`]).
-        if worst.is_ok() && self.watch_for_latch(id, now_ms) {
-            return;
-        }
-        self.finish_job(id, outcome_of(worst), now_ms);
+        self.feed(id, event, now_ms);
     }
 
-    /// Hold a finished rail-on job back until the slot has reported
-    /// whether it is latched, and say whether it was held.
-    ///
-    /// Nothing is held when the verb is not one that ends with a rail
-    /// coming up ([`Command::checks_latch`]) or when the node is not a
-    /// place on the link; such a job ends as it always did.
-    fn watch_for_latch(&mut self, id: JobId, now_ms: u64) -> bool {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
-            return false;
-        };
-        if !job.command.checks_latch() {
-            return false;
-        }
-        let node = job.command.nodes().first().copied().unwrap_or(0);
-        let Some((address, slot)) = node_location(node) else {
-            return false;
-        };
-        job.outstanding = 0;
-        job.watch = Some(StageWatch {
-            condition: StageCondition::SlotUnlatched,
-            address,
-            slot,
-            after_ms: now_ms,
-            until_ms: now_ms.saturating_add(STAGE_WATCH_MS),
-            above_since_ms: None,
-        });
-        true
-    }
-
-    /// End a job whose latch watch has decided.
-    ///
-    /// A latch is a failure under the latch's own name, whatever the
-    /// plane's result said; no latch leaves the outcome the plane's
-    /// sequence earned, which is also what a watch that timed out ends
-    /// with - an unreadable slot is no proof of a latch.
-    fn finish_latch_watch(&mut self, id: JobId, latched: Option<SlotLatch>, now_ms: u64) {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else {
+    /// Take a job that is done off the list, queue its outcome and apply
+    /// what it means for the intended-OFF set.
+    fn finish_job(&mut self, id: JobId, now_ms: u64) {
+        let Some(at) = self.jobs.iter().position(|j| j.spec.id == id) else {
             return;
         };
-        job.watch = None;
-        job.latched = latched;
-        let outcome = match latched {
-            Some(_) => JobOutcome::Failed,
-            None => job.code.map_or(JobOutcome::Done, outcome_of),
-        };
-        self.finish_job(id, outcome, now_ms);
-    }
-
-    /// Take a job off the list, queue its outcome and apply what it
-    /// means for the intended-OFF set.
-    fn finish_job(&mut self, id: JobId, outcome: JobOutcome, now_ms: u64) {
-        let Some(at) = self.jobs.iter().position(|j| j.id == id) else {
+        let JobState::Done(end) = self.jobs[at].state else {
             return;
         };
-        let job = self.jobs.remove(at);
+        let JobSpec {
+            command,
+            submitted_ms,
+            ..
+        } = self.jobs.remove(at).spec;
         // Nothing of it may be on a plane any more.
         for state in &mut self.planes {
             state.in_flight.retain(|p| p.job != id);
             state.queue.retain(|q| q.job != id);
         }
-        let code = job.code;
-        self.note_intent(&job.command, outcome, job.rail_cut, now_ms);
-        self.hold_reapply(&job.command, now_ms);
+        let JobEnd {
+            outcome,
+            code,
+            rail_cut,
+            latched,
+            no_host_light,
+            already_off,
+            at_ms,
+        } = end;
+        self.note_intent(&command, outcome, rail_cut, now_ms);
+        self.hold_reapply(&command, now_ms);
         self.events
             .push_back(ClientEvent::JobFinished { id, outcome, code });
         self.finished.push_back(FinishedJob {
             id,
-            command: job.command,
+            command,
             outcome,
             code,
-            submitted_ms: job.submitted_ms,
-            finished_ms: now_ms,
-            rail_cut: job.rail_cut,
-            latched: job.latched,
-            already_off: job.already_off,
+            submitted_ms,
+            finished_ms: at_ms,
+            rail_cut,
+            latched,
+            no_host_light,
+            already_off,
         });
     }
 
@@ -1810,19 +1668,6 @@ impl PlaneClient {
                 let at = &mut self.planes[n as usize].reapplied_after[slot as usize];
                 *at = (*at).max(until);
             }
-        }
-    }
-
-    /// Give up on jobs that have run past their own deadline.
-    fn expire_jobs(&mut self, now_ms: u64) {
-        let late: Vec<JobId> = self
-            .jobs
-            .iter()
-            .filter(|j| now_ms > j.deadline_ms)
-            .map(|j| j.id)
-            .collect();
-        for id in late {
-            self.finish_job(id, JobOutcome::TimedOut, now_ms);
         }
     }
 
@@ -1914,7 +1759,7 @@ impl PlaneClient {
             };
             let (id, off) = (
                 node.id,
-                !node.status.contains(granite_proto::SlotStatus::ENABLED),
+                !node.status.contains(SlotStatus::ENABLED),
             );
             if off {
                 self.intent.insert(id);
@@ -1961,7 +1806,6 @@ impl PlaneClient {
     pub fn set_plane_config(&mut self, address: u8, config: DesiredConfig) {
         if let Some(n) = granite_proto::plane_of_address(address) {
             self.planes[n as usize].config = Some(config);
-            self.planes[n as usize].config_written = false;
         }
     }
 
@@ -1974,7 +1818,9 @@ impl PlaneClient {
     /// True when a CONFIG_W write is due for this plane.
     fn config_push_due(&self, i: usize) -> bool {
         let state = &self.planes[i];
-        if state.config_written || state.plane.info_ms == 0 {
+        // Not before the plane's waiting events are in: a `config stored`
+        // from before the push would be taken for its answer.
+        if state.plane.info_ms == 0 || state.plane.status_ms == 0 || state.events_due {
             return false;
         }
         state
@@ -1990,11 +1836,14 @@ impl PlaneClient {
             return;
         };
         let set = config.write_set();
-        config.note_push();
         let mut buf = [0u8; MAX_PAYLOAD];
         let mut w = RecordWriter::new(&mut buf);
         for record in &set {
             if record.encode(&mut w).is_err() {
+                // Longer than a write can be: no plane will ever hold it.
+                config.refuse();
+                self.events
+                    .push_back(ClientEvent::ConfigRefused { address });
                 return;
             }
         }
@@ -2002,9 +1851,13 @@ impl PlaneClient {
         match self.tx.write(link, address, BLK_CONFIG_W, &payload) {
             Ok(()) => {
                 // The block has no sequence number and no result
-                // (ADR 0003): the hash in INFO is the answer.
-                self.planes[i].config_written = true;
-                self.planes[i].info_due = true;
+                // (ADR 0003): INFO and the event are the answer.
+                let state = &mut self.planes[i];
+                let before = state.plane.config_hash;
+                if let Some(config) = state.config.as_mut() {
+                    config.note_sent(before, now_ms);
+                }
+                state.info_due = true;
             }
             Err(_) => self.after_failure(i, now_ms),
         }
@@ -2106,7 +1959,7 @@ impl PlaneClient {
     pub fn update_candidates(&self, version: Version) -> Vec<u8> {
         self.planes
             .iter()
-            .filter(|s| s.present && s.plane.firmware != version)
+            .filter(|s| s.link.is_present() && s.plane.firmware != version)
             .map(|s| s.plane.address)
             .collect()
     }
@@ -2128,7 +1981,7 @@ impl PlaneClient {
             return Err(UpdateRefused::PlaneAbsent);
         };
         let state = &self.planes[n as usize];
-        if !state.present {
+        if !state.link.is_present() {
             return Err(UpdateRefused::PlaneAbsent);
         }
         if image.size() == 0 {
@@ -2231,12 +2084,12 @@ impl PlaneClient {
 
     /// Every plane that answers, lowest address first.
     pub fn planes(&self) -> impl Iterator<Item = &Plane> {
-        self.planes.iter().filter(|s| s.present).map(|s| &s.plane)
+        self.planes.iter().filter(|s| s.link.is_present()).map(|s| &s.plane)
     }
 
     /// How many planes answer.
     pub fn present_count(&self) -> usize {
-        self.planes.iter().filter(|s| s.present).count()
+        self.planes.iter().filter(|s| s.link.is_present()).count()
     }
 
     /// The addresses that answer.
@@ -2255,7 +2108,7 @@ impl PlaneClient {
     pub fn lost_addresses(&self) -> Vec<u8> {
         self.planes
             .iter()
-            .filter(|s| s.lost && !s.present)
+            .filter(|s| s.link == Link::Lost)
             .map(|s| s.plane.address)
             .collect()
     }
@@ -2267,8 +2120,8 @@ impl PlaneClient {
     /// purpose. True when there was something to forget.
     pub fn forget_plane(&mut self, address: u8) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].lost => {
-                self.planes[n as usize].lost = false;
+            Some(n) if self.planes[n as usize].link == Link::Lost => {
+                self.planes[n as usize].link = Link::Forgotten;
                 true
             }
             _ => false,
@@ -2279,7 +2132,7 @@ impl PlaneClient {
     pub fn plane(&self, address: u8) -> Option<&Plane> {
         let n = granite_proto::plane_of_address(address)?;
         let state = &self.planes[n as usize];
-        state.present.then_some(&state.plane)
+        state.link.is_present().then_some(&state.plane)
     }
 
     /// Every node of every answering plane whose unit is on the chain
@@ -2345,6 +2198,26 @@ impl PlaneClient {
     pub fn drain_jobs(&mut self) -> Vec<FinishedJob> {
         self.finished.drain(..).collect()
     }
+}
+
+/// The slots a write is about.
+fn slots_of(commands: &[Ctrl]) -> IndexBitmap {
+    commands
+        .iter()
+        .fold(IndexBitmap::NONE, |slots, command| match *command {
+            Ctrl::Enable { slot, .. }
+            | Ctrl::ClearLatch { slot }
+            | Ctrl::PressPwr { slot, .. }
+            | Ctrl::PressRst { slot, .. }
+            | Ctrl::PowerCycle { slot, .. }
+            | Ctrl::NodeOn { slot, .. }
+            | Ctrl::NodeOff { slot, .. } => slots.plus(slot),
+            Ctrl::StaggerOn { slots: named, .. } => {
+                IndexBitmap::from_bits(slots.bits() | named.bits())
+            }
+            // Nothing else is part of a verb.
+            _ => slots,
+        })
 }
 
 /// Take one transaction off a poll's budget.

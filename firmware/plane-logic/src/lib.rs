@@ -91,12 +91,14 @@ pub mod id_guard;
 pub mod link;
 pub mod log;
 pub mod model;
+pub mod outputs;
 pub mod plane;
 pub mod poll;
 pub mod power_up_clear;
 pub mod sequencer;
 pub mod switch_on_blank;
 pub mod unit_latch;
+pub mod unit_link;
 pub mod update;
 
 #[cfg(feature = "sim")]
@@ -115,3 +117,4 @@ pub use power_up_clear::PowerUpClear;
 pub use sequencer::Button;
 pub use switch_on_blank::SwitchOnBlank;
 pub use unit_latch::UnitLatch;
+pub use unit_link::UnitLink;
