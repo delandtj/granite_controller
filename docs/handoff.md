@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-23)
+# Handoff - granite-plane (updated 2026-12-27)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -22,6 +22,129 @@ screws (no heat-set inserts), infra and end frames have flood openings,
 production prints are with the contact.**
 
 Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
+
+## 2026-12-27: units reset by the core's Fly-Buck - START HERE
+
+**Problem.** The units' TCA6424A expanders (U5) reset or go silent on the
+bench. A reset is not harmless: a slot that is on stays on, but a slot that
+is OFF comes on until the core repairs it (up to about 1 s), and a front
+panel press is let go early.
+
+**Cause, as far as shown.** U2 on the core (LM5018 Fly-Buck, the isolated
+12 V, about 745 kHz). With U2 off (R11 bridged) on 48 V: four units steady
+for 42 min, 930 of 930 SWD reads good. With U2 on, no cap: units flap or
+stay away, SWD reads fail. Not the units, not 3V3 level (3.31 V, no dips).
+
+**Fix under test.** 10 nF (1206, on short wires) from GND to LINK_GND on
+the core: lower end of C31 to lower end of C29. Noise on 3V3 at the last
+socket, 20 MHz filter, 10x probe:
+
+| | Peak to peak | Units |
+|---|---|---|
+| U2 on, no cap | 792 mV | flapping |
+| U2 on, 10 nF | 296 mV (about 1.5 V unfiltered) | mostly steady, see below |
+| U2 off | 136 mV | steady |
+
+### Resets with the cap fitted (plane log, all on 2026-12-27)
+
+| Time | Units | What was going on |
+|---|---|---|
+| 15:49:05 | 0 | user touched a coil |
+| 16:06:16, 16:08:10 | 0 and 3, same moment | user at the bench with the scope |
+| 16:15:32 | 0 1 2 3, same moment | **not known**, asked, no answer yet |
+
+16:35 to 16:40: units 0-2 with their modules on, no reset. No clean
+hands-off hour yet. **The margin is thin** (user: "a harbinger of future
+worries"), so quiet alone is not the pass mark: it has to survive touching.
+
+### Bench state at 16:46
+
+- Core UID 00270027-31355106-32363533, address 0x30, image 428a0c4, the
+  10 nF fitted, R11 blob removed. Controller granite-b52b8f at
+  192.168.64.163 (web password: docs/handoff-archive.md).
+- Four units, all with two modules, **XT60s in, all 8 modules on**, idle,
+  about 2 W each. A cold start always brings every slot up ON.
+- Units 0-2 have no cap of their own. **Unit 3, the last one, has 10 nF
+  across R30** (EXP_RSTN to GND at U5).
+- Up since 16:41:24. A watch runs until about 19:35 in the old session.
+
+### Open question: the board from the shelf
+
+A fresh board without a cap did not answer at all in last place; the capped
+board in the same place does. Two things differ, the board and the cap, so
+it is **not** shown to be bad. (Earlier the noise alone kept a good board
+away completely.) To settle it: that board in position 2, capped board last.
+Answers = board good, and the last place needs a cap.
+
+One other board really has a bad U5: silent in positions 0, 1 and 2 even
+with U2 off, while its three current monitors answer. Reflow U5's top edge.
+
+### Next, in this order
+
+1. The shelf board test above (48 V and XT60s off for every change).
+2. **Cap plug** for the open chain socket of the last unit: 10 nF pin 1 to
+   pin 7 (EXP_RSTN) and 10 nF pin 13 to pin 7 (3V3). All in the row with the
+   square pad. Not two in series (5 nF). If it holds without a cap on the
+   unit: one plug per block and the 50 units stay as they are.
+3. A hands-off hour: no scope, no stick.
+4. 10 ohm (4.7-22) in series with C13 on the core's back; repeat.
+5. **Touch test**, the pass mark: ten touches each on the core's coils, the
+   chain cable and every unit, resets counted from the log. Zero = pass.
+6. Then the cap on the first core (UID 00420047-..., 0x37), same test.
+7. All ~50 units tested four at a time before they go into a pod (U2 off,
+   3.3 V from the stick). The script is not written.
+8. Firmware: repair a reset expander faster than once a second. An idea,
+   nothing designed.
+
+### Core rev C12 (branch core-rev-c12, d4d383a, not pushed, NOT ordered)
+
+Checked out in ../granite-core-rev-c12. The user needs 12 cores and wants to
+order soon; latest order date not known. Recommendation given, not decided:
+make 2 first, the other 10 once those pass the touch test.
+
+- C36 10 nF 1 kV across the gap beside L2; R27 10R in series with C13.
+- Empty: C37 (second cap), R28 / C38 (snubber on SW2), JP2 + J4 (U2 off,
+  external 12 V, 12.5 V max), J7 (SWD on 2.54 mm: RST CLK DIO GND 3V3).
+- Layout: SW2 had a 25 mm ring on B around U2 to reach R13, gone now; C12
+  at U2's supply pins. How much this helps is not measured.
+- ERC 0, DRC the known 6, parity 0, isolation 0, 64 BOM lines in stock for
+  12 on 2026-12-27. The user has not reviewed the layout. No fab set in the
+  repo yet (pcbkit jlcfab makes it).
+- Copper: power/pp-48-fd/tools/core_c12.py on the batch 2 board after
+  fdsync.py. gensch.py core also rewrites firmware/plane-core-fd-pins.toml
+  with an old ADR0 comment: revert that file.
+- The core was open in KiCad from this checkout: close it without saving
+  before merging the branch.
+
+### Tools (tools/bench/)
+
+- `watch.py SECONDS LOGFILE`, `nodes.py`: unit states, plane log, modules
+  through the controller, read-only; password on stdin. Does not disturb the
+  bench. A power cut ends the watch's login.
+- `planelog.py`, `chan.py ELF DIR`, `slots.py ELF DIR` (DIR = tools/bench):
+  the core's RAM over the ST-LINK stick. Only with U2 off; the addresses are
+  those of image 428a0c4.
+- `v3.py`, `plot.py` with tools/sds_capture.py: the Siglent at .164.
+
+### Lessons
+
+- **Flash a core with 48 V OFF, on 3.3 V from the USB stick** (probe
+  0483:3748:37C3BF71064E57343642291843), ribbon on J6. On 48 V, U2 corrupts
+  SWD. Never both supplies. The EEmaker probe looks dead (SCK). This cost
+  three days. site/src/commissioning/flash-core.md still says otherwise:
+  **to correct**.
+- The scope's ground clip earths the chain: probe on or off only with 48 V
+  off, and expect resets while it is handled.
+- Controller D4:05:92:B4:42:68 is still empty.
+
+### Also open
+
+- **Web login: ENTER does nothing, the button works** (user, Vivaldi). The
+  page is a plain form with a submit button, no fault found in it. Guess: the
+  password list takes the key. Wanted: does it work in a private window? Do
+  not test with a headless Vivaldi, the keys go to its address bar.
+- KRT updated to v0.25.1 (was 4e4a8fb37), router built from source,
+  pcbkit krt-reroute tested on the C12 board.
 
 ## Open items carried over (details in docs/handoff-archive.md)
 
