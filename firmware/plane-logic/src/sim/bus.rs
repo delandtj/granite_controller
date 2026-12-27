@@ -107,6 +107,9 @@ impl SegmentBus for FakeBus {
                 if !auto && rest.len() > 1 {
                     return Err(DeviceError::Bus);
                 }
+                if unit.expander.refuses(base, rest) {
+                    return Err(DeviceError::Nak);
+                }
                 for (i, byte) in rest.iter().enumerate() {
                     let reg = base + i as u8;
                     let port = match reg {

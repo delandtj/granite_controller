@@ -226,10 +226,9 @@ pub struct Plane {
     /// set when it is said and cleared when the condition goes away.
     pub(crate) latched_off_noted: u8,
 
-    /// When each unit's expander configuration is read back again
-    /// \[ms\] ([`crate::expander_watch`]).
-    pub(crate) next_exp_check_ms: [u64; UNIT_COUNT],
-    /// When a PGD-driven read-back is allowed again, per unit \[ms\].
+    /// When a PGD-driven read-back of a unit's expander configuration
+    /// is allowed again, per unit \[ms\] ([`crate::expander_watch`]).
+    /// The periodic one is in [`crate::unit_link::UnitLink::Ready`].
     pub(crate) next_pgd_check_ms: [u64; UNIT_COUNT],
     /// How long each slot has been intended off while PGD reads high,
     /// with its expander's configuration intact \[ms\].
@@ -290,7 +289,6 @@ impl Plane {
             next_unit_poll_ms: 0,
             next_id_poll_ms: 0,
             latched_off_noted: 0,
-            next_exp_check_ms: [0; UNIT_COUNT],
             next_pgd_check_ms: [0; UNIT_COUNT],
             powered_while_off_ms: [0; SLOT_COUNT],
             powered_while_off_noted: 0,

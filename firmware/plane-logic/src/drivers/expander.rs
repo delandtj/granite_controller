@@ -242,8 +242,21 @@ const fn press_mask() -> [u8; 3] {
 pub struct Expander {
     /// What was last written to Output Port 0-2.
     latch: [u8; 3],
-    /// Input Port 0-2 as last read.
-    inputs: [u8; 3],
+}
+
+/// One sample of Input Port 0-2.
+///
+/// It is what [`Expander::read_inputs`] returns and the driver keeps no
+/// copy: a line level is only ever one that was read in this cycle, and
+/// a part that was just configured has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inputs([u8; 3]);
+
+impl Inputs {
+    /// True while `line` read high.
+    pub const fn get(&self, line: Line) -> bool {
+        self.0[(line >> 3) as usize] & (1 << (line & 7)) != 0
+    }
 }
 
 impl Expander {
@@ -252,18 +265,12 @@ impl Expander {
     pub const fn new() -> Self {
         Expander {
             latch: [0; 3],
-            inputs: [0; 3],
         }
     }
 
     /// The output latch this driver holds.
     pub const fn latch(&self) -> [u8; 3] {
         self.latch
-    }
-
-    /// Input Port 0-2 as last read.
-    pub const fn inputs(&self) -> [u8; 3] {
-        self.inputs
     }
 
     /// True while `line` is high in the output latch.
@@ -285,11 +292,6 @@ impl Expander {
     /// Release every output line (the hardware default).
     pub fn release_all(&mut self) {
         self.latch = [0; 3];
-    }
-
-    /// True while `line` read high in the last input sample.
-    pub const fn get_input(&self, line: Line) -> bool {
-        self.inputs[(line >> 3) as usize] & (1 << (line & 7)) != 0
     }
 
     /// Probe the part: read Input Port 0. A NAK here is "no unit"
@@ -363,16 +365,15 @@ impl Expander {
     }
 
     /// Read Input Port 0-2 in one transaction (the 20 Hz sample).
-    pub fn read_inputs<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_inputs<B: SegmentBus>(&self, bus: &mut B) -> DevResult<Inputs> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_INPUT0], &mut v)?;
-        self.inputs = v;
-        Ok(v)
+        Ok(Inputs(v))
     }
 
     /// Read Configuration Port 0-2 back, to tell a reset expander from a
     /// configured one.
-    pub fn read_config<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_config<B: SegmentBus>(&self, bus: &mut B) -> DevResult<[u8; 3]> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_CONFIG0], &mut v)?;
         Ok(v)
@@ -380,7 +381,7 @@ impl Expander {
 
     /// Read Output Port 0-2 back: what the part is driving, which after
     /// a core reset is the only record of what the plane wanted.
-    pub fn read_output<B: SegmentBus>(&mut self, bus: &mut B) -> DevResult<[u8; 3]> {
+    pub fn read_output<B: SegmentBus>(&self, bus: &mut B) -> DevResult<[u8; 3]> {
         let mut v = [0u8; 3];
         bus.read(EXP_ADDR, &[CMD_AUTO_INCREMENT | REG_OUTPUT0], &mut v)?;
         Ok(v)

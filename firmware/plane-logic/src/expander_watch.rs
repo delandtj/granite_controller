@@ -3,7 +3,7 @@
 //!
 //! Until this module the plane only ever asked whether an expander was
 //! at its hardware defaults at two moments: at discovery and after an
-//! I2C error ([`crate::discovery::Channel::needs_config`]). An expander
+//! I2C error. An expander
 //! that loses its configuration while answering normally falls through
 //! both: it keeps acknowledging, so nothing is lost and nothing is
 //! re-configured, and the plane goes on writing OFF into output
@@ -38,6 +38,7 @@ use crate::drivers::expander;
 use crate::log::{Part, level};
 use crate::model::POLL_PERIOD_MS;
 use crate::plane::Plane;
+use crate::unit_link::LinkEvent;
 
 /// How often a present unit's configuration registers are read back
 /// \[ms\].
@@ -53,8 +54,8 @@ pub const POWERED_WHILE_OFF_MS: u32 = 1_000;
 
 impl Plane {
     /// Read one unit's configuration registers back and, when they are
-    /// not what [`crate::drivers::Expander::configure`] wrote, treat it
-    /// as a unit reset: fail any press on the unit, say so, and
+    /// not what [`crate::drivers::Expander::configure`] wrote twice in a
+    /// row, treat it as a unit reset: fail any press on the unit, say so, and
     /// re-configure.
     ///
     /// True means the unit was re-configured, which makes this cycle's
@@ -68,8 +69,42 @@ impl Plane {
         dev: &mut D,
         ch: usize,
     ) -> DevResult<bool> {
-        let config = self.expanders[ch].read_config(dev.bus())?;
+        let first = self.expanders[ch].read_config(dev.bus())?;
+        if first == expander::CONFIG_BYTES {
+            self.config_read_good(ch);
+            return Ok(false);
+        }
+
+        // The same registers once more before anything is done about it:
+        // a second read that is right means the first was a bad read,
+        // not a reset, and no sequence has to end for that. A read that
+        // is not acknowledged is no answer, so it gets one more try.
+        let again = match self.expanders[ch].read_config(dev.bus()) {
+            Ok(config) => Ok(config),
+            Err(_) => self.expanders[ch].read_config(dev.bus()),
+        };
+        // A part that reset reads FFFFFF both times; anything else is
+        // worth a line of its own.
+        if first != expander::CONFIG_RESET || again != Ok(expander::CONFIG_RESET) {
+            let second = match &again {
+                Ok(bytes) => Part::Hex(bytes),
+                Err(_) => Part::Text("error"),
+            };
+            self.note_parts(
+                level::WARN,
+                &[
+                    Part::Text("unit cfg "),
+                    Part::Digit(ch as u8),
+                    Part::Text(" "),
+                    Part::Hex(&first),
+                    Part::Text(" then "),
+                    second,
+                ],
+            );
+        }
+        let config = again?;
         if config == expander::CONFIG_BYTES {
+            self.config_read_good(ch);
             return Ok(false);
         }
 
@@ -83,28 +118,6 @@ impl Plane {
             }
         }
 
-        // The same registers once more, for the log only. A part that
-        // reset reads FFFFFF both times; a second read that is right
-        // means the first was a bad read, not a reset.
-        let again = self.expanders[ch].read_config(dev.bus());
-        if config != expander::CONFIG_RESET || again != Ok(expander::CONFIG_RESET) {
-            let second = match &again {
-                Ok(bytes) => Part::Hex(bytes),
-                Err(_) => Part::Text("error"),
-            };
-            self.note_parts(
-                level::WARN,
-                &[
-                    Part::Text("unit cfg "),
-                    Part::Digit(ch as u8),
-                    Part::Text(" "),
-                    Part::Hex(&config),
-                    Part::Text(" then "),
-                    second,
-                ],
-            );
-        }
-
         // At the hardware defaults `configure_unit` recognises the case
         // itself and raises the event; any other mismatch it would take
         // for a configured part, so this is where that one gets raised.
@@ -112,28 +125,17 @@ impl Plane {
             self.units[ch].status |= UnitStatus::RESET_SEEN;
             self.raise(EventTarget::Unit(ch as u8), EventKind::UnitResetSeen);
         }
+        self.link_event(ch, LinkEvent::ConfigLost);
         self.configure_unit(dev, ch);
-
-        // The check runs once a second, so one line a second says
-        // nothing about how often the part really resets. At its
-        // defaults again this soon (milliseconds) means many a second.
-        // For the log only: the next check configures it.
-        if !self.channels[ch].needs_config
-            && self.expanders[ch].read_config(dev.bus()) == Ok(expander::CONFIG_RESET)
-        {
-            self.note(level::WARN, "unit reset again at once", Some(ch as u32));
-        }
         Ok(true)
     }
 
-    /// Whether the periodic read-back of unit `ch` is due, and claim it
-    /// if it is.
-    pub(crate) fn exp_check_due(&mut self, ch: usize) -> bool {
-        if self.now_ms < self.next_exp_check_ms[ch] {
-            return false;
+    /// The configuration read back right. Only the periodic read-back
+    /// puts the next one out: a PGD-driven one is an extra.
+    fn config_read_good(&mut self, ch: usize) {
+        if self.channels[ch].link.check_due(self.now_ms) {
+            self.link_event(ch, LinkEvent::ConfigGood);
         }
-        self.next_exp_check_ms[ch] = self.now_ms + EXP_CHECK_MS;
-        true
     }
 
     /// Whether a PGD-driven read-back of unit `ch` is allowed now, and
@@ -144,18 +146,6 @@ impl Plane {
         }
         self.next_pgd_check_ms[ch] = self.now_ms + EXP_CHECK_MS;
         true
-    }
-
-    /// Put the periodic read-back of a unit that has just been
-    /// configured a period out: its registers are known.
-    ///
-    /// The PGD-driven one is left where it is on purpose. A slot that
-    /// still reads PGD high after the plane has just written its OFF
-    /// line is new information, not a repeat, and the gate it claims
-    /// for itself is what keeps that from costing more than one read a
-    /// second.
-    pub(crate) fn defer_exp_check(&mut self, ch: usize) {
-        self.next_exp_check_ms[ch] = self.now_ms + EXP_CHECK_MS;
     }
 
     /// One cycle of a slot that is intended off and reads PGD high with

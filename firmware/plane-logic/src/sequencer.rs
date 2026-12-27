@@ -26,6 +26,7 @@ use crate::drivers::expander::{self, Out};
 use crate::log::level;
 use crate::plane::Plane;
 use crate::power_up_clear;
+use crate::unit_link::LinkEvent;
 
 /// How long a press lasts when the plane picks the duration itself (the
 /// wake press of `node on` and `power-cycle`, and the short press of
@@ -274,7 +275,7 @@ impl Plane {
         line: u8,
         on: bool,
     ) -> bool {
-        if !self.unit_present(unit) {
+        if !self.channels[unit].link.writable() {
             return false;
         }
         if let Err(e) = self.mux.select(dev.bus(), unit as u8) {
@@ -546,7 +547,7 @@ impl Plane {
     fn step_lclr_holds<D: Devices>(&mut self, dev: &mut D) {
         for slot in 0..SLOT_COUNT as u8 {
             let (unit, b) = Self::split(slot);
-            if !self.unit_present(unit) || self.channels[unit].needs_config {
+            if !self.channels[unit].link.writable() {
                 continue;
             }
             let line = expander::out_line(b, Out::Lclr);
@@ -910,7 +911,7 @@ impl Plane {
     fn step_id_faults<D: Devices>(&mut self, dev: &mut D) {
         for slot in 0..SLOT_COUNT as u8 {
             let (unit, _) = Self::split(slot);
-            if !self.unit_present(unit) || self.channels[unit].needs_config {
+            if !self.channels[unit].link.writable() {
                 continue;
             }
             if !self.slot_id[slot as usize].cut_due() || self.intended.off(slot) {
@@ -1238,6 +1239,7 @@ impl Plane {
             self.expanders[unit].release_all();
             self.units[unit].status |= UnitStatus::RESET_SEEN;
             self.raise(EventTarget::Unit(unit as u8), EventKind::UnitResetSeen);
+            self.link_event(unit, LinkEvent::ConfigLost);
             self.configure_unit(dev, unit);
         }
         ResultCode::Ok
