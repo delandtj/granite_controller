@@ -731,6 +731,29 @@ impl From<Latch> for SlotLatch {
     }
 }
 
+/// Who asked for a command (ADR 0008 component 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// A client: MQTT, the API or Modbus.
+    #[default]
+    Client,
+    /// The controller, putting an OFF back on a node that is meant to be
+    /// off after its plane lost its state.
+    Reapply,
+    /// The node's boot policy.
+    BootPolicy,
+    /// A rule.
+    Rule,
+}
+
+impl Origin {
+    /// True for a client, which is what a payload leaves out.
+    pub const fn is_client(&self) -> bool {
+        matches!(self, Origin::Client)
+    }
+}
+
 /// The typed end of a command: the three fields every carrier reports
 /// under the same names (ADR 0009 component 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

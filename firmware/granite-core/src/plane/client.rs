@@ -346,6 +346,9 @@ pub struct PlaneClient {
     tx: Transactions,
     events: VecDeque<ClientEvent>,
     finished: VecDeque<FinishedJob>,
+    /// The OFF re-applies nobody has asked about yet
+    /// ([`PlaneClient::take_reapplied`]).
+    reapplied: Vec<(JobId, NodeId)>,
     jobs: Vec<Job>,
     next_job: JobId,
     next_scan_ms: u64,
@@ -414,6 +417,7 @@ impl PlaneClient {
             tx: Transactions::new(),
             events: VecDeque::new(),
             finished: VecDeque::new(),
+            reapplied: Vec::new(),
             jobs: Vec::new(),
             next_job: 1,
             next_scan_ms: 0,
@@ -733,10 +737,22 @@ impl PlaneClient {
                     .unwrap_or(0);
                 self.planes[i].reapplied_after[slot as usize] = seen;
             }
-            self.submit(now_ms, NodeCommand::PowerOff { node: *node });
+            let job = self.submit(now_ms, NodeCommand::PowerOff { node: *node });
+            // Bounded for a caller that never asks.
+            if self.reapplied.len() >= crate::MAX_NODES {
+                self.reapplied.remove(0);
+            }
+            self.reapplied.push((job, *node));
         }
         self.events
             .push_back(ClientEvent::IntendedOffReapplied { address, nodes });
+    }
+
+    /// The OFF jobs the client has started by itself since the last
+    /// call, so the command table can give them a command
+    /// ([`crate::jobs::JobLog::adopt_reapplied`]).
+    pub fn take_reapplied(&mut self) -> Vec<(JobId, NodeId)> {
+        core::mem::take(&mut self.reapplied)
     }
 
     /// True when a node the controller wants off needs its OFF put

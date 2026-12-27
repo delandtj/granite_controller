@@ -143,6 +143,7 @@ submitted one means something else has acted on the node since; use
 | `done` | `already` | `done` | Nothing was written: the rail was already off. |
 | `done` | `hard_cut` | `rail cut, no shutdown` | The power went without a shutdown (a node with no front panel). `hard_cut: true` says the same. |
 | `done` | `intent_cleared` | `cleared` | The node is not present and the controller dropped its intended-OFF entry. No job ran. |
+| `refused` | `busy` | `too many commands are running` | At submit, HTTP 400: 64 commands are running already. Nothing was sent; submit again later. |
 | `failed` | `conflict` | `failed: conflict` | Another sequence was already running on that node. Not queued: wait until `busy` is gone and submit again if the operation is still wanted. |
 | `failed` | `busy`, `bad_argument`, `not_present`, `refused`, `failed` | `failed: <code>` | The sequence did not reach its goal; the code is the plane's own. |
 | `failed` | `no_host_light` | `failed: no_host_light` | `on` or `cycle` brought the rail up and pressed PWR, and no power LED was seen. On, not off: see below. Firmware before 2026-12-27 says `failed` here. |

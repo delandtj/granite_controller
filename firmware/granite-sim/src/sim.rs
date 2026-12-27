@@ -8,10 +8,10 @@ use std::time::Instant;
 use granite_core::api::{ApiCtx, ApiRequest, ApiResponse, AuthState, Dispatcher};
 use granite_core::boot::BootPolicyWatch;
 use granite_core::config::{Config, Secrets, Section};
-use granite_core::dispatch::{DispatchCtx, SideEffect, dispatch};
+use granite_core::dispatch::{DispatchCtx, SideEffect, dispatch_as};
 use granite_core::jobs::JobLog;
 use granite_core::msg::{
-    Command, CommandKind, EventKind, Reply, event_from_client, event_from_rule,
+    Command, CommandKind, EventKind, Origin, Reply, event_from_client, event_from_rule,
 };
 use granite_core::node::BootPolicy;
 use granite_core::observed::{Observed, ProbeObs};
@@ -178,6 +178,8 @@ impl SimCore {
                 self.events.push(published.kind);
             }
         }
+        self.jobs
+            .adopt_reapplied(&self.plane.take_reapplied(), now_ms);
         for finished in self.plane.drain_jobs() {
             // A command that fanned out over `all` is acked once, when
             // the last of its jobs has reported.
@@ -223,7 +225,7 @@ impl SimCore {
             for f in fired {
                 self.events.push(event_from_rule(&f, now_ms).kind);
                 if let Some(cmd) = f.command() {
-                    let reply = self.dispatch(&cmd);
+                    let reply = self.dispatch_as(&cmd, Origin::Rule);
                     if !reply.ok {
                         // The typed end is the submit's own: the text
                         // is the refusal's sentence, so the event says
@@ -314,7 +316,7 @@ impl SimCore {
                 BootPolicy::Off => CommandKind::Off,
             };
             let cmd = Command::new(format!("boot-{node}"), action).with_target(Target::Node(node));
-            let reply = self.dispatch(&cmd);
+            let reply = self.dispatch_as(&cmd, Origin::BootPolicy);
             if !reply.ok {
                 self.events.push(EventKind::ActionFailed {
                     id: cmd.id.clone(),
@@ -354,8 +356,9 @@ impl SimCore {
     }
 }
 
-impl Dispatcher for SimCore {
-    fn dispatch(&mut self, cmd: &Command) -> Reply {
+impl SimCore {
+    /// Dispatch one command, whoever asked for it.
+    fn dispatch_as(&mut self, cmd: &Command, origin: Origin) -> Reply {
         let mut ctx = DispatchCtx {
             now_ms: self.now_ms,
             device_id: &self.device_id,
@@ -367,7 +370,7 @@ impl Dispatcher for SimCore {
             staged: &self.staged,
             verify_sig: None,
         };
-        let mut out = dispatch(cmd, &mut ctx);
+        let mut out = dispatch_as(cmd, &mut ctx, origin);
         // `plane_log` is answered from a read taken for the command:
         // the dispatcher has no link, this does (ADR 0004, "As built").
         let mut log_read: Option<(u8, u8)> = None;
@@ -400,6 +403,12 @@ impl Dispatcher for SimCore {
         }
         self.effects.extend(out.effects);
         out.reply
+    }
+}
+
+impl Dispatcher for SimCore {
+    fn dispatch(&mut self, cmd: &Command) -> Reply {
+        self.dispatch_as(cmd, Origin::Client)
     }
 
     /// `?wait=1`: keep ticking until the plane reports this command's

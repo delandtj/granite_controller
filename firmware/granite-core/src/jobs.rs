@@ -18,30 +18,28 @@
 //! would be (ADR 0004 decision 4, "the rev C verbs keep their names and
 //! their meaning"). The log keeps one entry per *command*, so the ack
 //! goes out once, when the last of its jobs has reported, and carries
-//! the worst outcome of the group. Each node's own job still writes that
-//! node's `last_job` record.
+//! the worst outcome of the group. A node's `last_job` says how its own
+//! job of the command went.
 
 use alloc::collections::BTreeMap;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::msg::{Code, CommandKind, End, EventKind, Latch, Outcome, Reply};
+use crate::msg::{Code, CommandKind, End, EventKind, Latch, Origin, Outcome, Reply};
 use crate::node::LastJob;
 use crate::observed::Observed;
 use crate::plane::{FinishedJob, JobId, JobOutcome};
 use crate::{NodeId, Target};
 
-/// Jobs the log remembers at once.
+/// Commands that can be running at once.
 ///
 /// One per node is the worst an operator can produce by hand; the limit
 /// is there so a client that submits and never reads cannot grow the
-/// log without bound. The oldest entry is dropped first, and a job whose
-/// entry is gone still finishes - it just finishes without an ack.
+/// table without bound. A running command is never dropped, because its
+/// ack would never come: with this many the next submit is refused as
+/// `busy`.
 pub const MAX_PENDING: usize = crate::MAX_NODES;
-
-/// Last jobs the log keeps per node. One per node id.
-pub const MAX_LAST: usize = crate::MAX_NODES;
 
 /// Finished commands the log remembers for `GET /api/v1/jobs/<id>`.
 ///
@@ -64,6 +62,9 @@ pub struct JobRecord {
     pub target: Target,
     /// The nodes it acts on.
     pub nodes: Vec<NodeId>,
+    /// Who asked for it. Left out for a client.
+    #[serde(skip_serializing_if = "Origin::is_client")]
+    pub origin: Origin,
     /// The first plane job it became (what its acks carry).
     pub job: JobId,
     /// When it was accepted \[ms\].
@@ -106,15 +107,17 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
-    fn pending(p: &PendingJob) -> Self {
-        JobRecord {
-            id: p.command_id.clone(),
+    /// A command, rendered for the jobs route.
+    fn of(command: &CommandRecord) -> Self {
+        let mut record = JobRecord {
+            id: command.command_id.clone(),
             state: "pending",
-            verb: String::from(p.verb.as_str()),
-            target: p.target,
-            nodes: p.nodes.clone(),
-            job: p.job(),
-            started_ms: p.submitted_ms,
+            verb: String::from(command.verb.as_str()),
+            target: command.target,
+            nodes: command.nodes.clone(),
+            origin: command.origin,
+            job: command.job(),
+            started_ms: command.submitted_ms,
             finished_ms: None,
             ok: None,
             result: None,
@@ -125,8 +128,23 @@ impl JobRecord {
             total: None,
             failed_count: None,
             hard_cut: false,
-            rail_cut: p.rail_cut,
+            rail_cut: command.rail_cut(),
+        };
+        if let CommandState::Done(end) = &command.state {
+            let reply = end.reply(&command.command_id, command.job());
+            record.state = "done";
+            record.finished_ms = Some(end.finished_ms);
+            record.ok = Some(reply.ok);
+            record.result = reply.result;
+            record.error = reply.error;
+            record.outcome = Some(reply.outcome);
+            record.code = reply.code;
+            record.latch = reply.latch;
+            record.total = reply.total;
+            record.failed_count = reply.failed_count;
+            record.hard_cut = reply.hard_cut;
         }
+        record
     }
 }
 
@@ -148,14 +166,94 @@ impl SubmittedJob {
     }
 }
 
-/// A command that is waiting for its plane jobs.
+/// How one plane job of a command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JobReport {
+    outcome: JobOutcome,
+    /// The same with its reason, as the node's `last_job` says it.
+    end: End,
+    finished_ms: u64,
+    rail_cut: bool,
+}
+
+/// How a command ended: what its ack, its event and its record say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandEnd {
+    /// When the last of its jobs reported \[ms\].
+    pub finished_ms: u64,
+    /// The typed end: the worst of a group, or the one job's own.
+    pub end: End,
+    /// How many jobs it had, and how many of them did not end `done`.
+    pub total: u16,
+    /// See `total`.
+    pub failed: u16,
+    /// As [`Reply::hard_cut`].
+    pub hard_cut: bool,
+    /// As [`Reply::rail_cut`].
+    pub rail_cut: bool,
+}
+
+impl CommandEnd {
+    fn reply(&self, id: &str, job: JobId) -> Reply {
+        Reply::of_group(id, self.end, self.total, self.failed)
+            .with_job(job)
+            .with_hard_cut(self.hard_cut)
+            .with_rail_cut(self.rail_cut)
+    }
+
+    fn event(&self, id: &str, node: Option<NodeId>, action: CommandKind) -> EventKind {
+        let text = self.end.rendered(self.total, self.failed).to_string();
+        let id = String::from(id);
+        let End {
+            outcome,
+            code,
+            latch,
+        } = self.end;
+        let (hard_cut, rail_cut) = (self.hard_cut, self.rail_cut);
+        if outcome.is_ok() {
+            EventKind::ActionDone {
+                id,
+                node,
+                action,
+                result: text,
+                outcome,
+                code,
+                latch,
+                hard_cut,
+                rail_cut,
+            }
+        } else {
+            EventKind::ActionFailed {
+                id,
+                node,
+                action,
+                error: text,
+                outcome,
+                code,
+                latch,
+                hard_cut,
+                rail_cut,
+            }
+        }
+    }
+}
+
+/// Where a command is. Entered once each, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandState {
+    /// Jobs of it are running.
+    Pending,
+    /// The last of its jobs has reported. Never left.
+    Done(CommandEnd),
+}
+
+/// One command in the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingJob {
-    /// The plane jobs it became, in submission order. One for a single
-    /// node, one per present node for a verb on `all`.
-    pub jobs: Vec<SubmittedJob>,
-    /// The command id the client chose.
+pub struct CommandRecord {
+    /// The command id the client chose, or a generated one.
     pub command_id: String,
+    /// Who asked for it.
+    pub origin: Origin,
     /// The verb.
     pub verb: CommandKind,
     /// What it acts on.
@@ -164,53 +262,145 @@ pub struct PendingJob {
     pub nodes: Vec<NodeId>,
     /// When it was accepted \[ms\].
     pub submitted_ms: u64,
-    /// The jobs that have reported, with how they ended.
-    pub finished: Vec<(JobId, JobOutcome)>,
-    /// Any job of this command had its rail cut by the controller
-    /// ([`FinishedJob::rail_cut`]): a `force_off` on `all` says so once
-    /// for the group, however many of its nodes needed the cut.
-    pub rail_cut: bool,
+    /// Where it is.
+    pub state: CommandState,
+    /// The plane jobs it became, in submission order, with how each
+    /// ended. One for a single node, one per present node for a verb on
+    /// `all`.
+    jobs: Vec<(SubmittedJob, Option<JobReport>)>,
+    /// Its place in the order the commands were accepted in.
+    seq: u32,
 }
 
-impl PendingJob {
+impl CommandRecord {
     /// The job id the acks carry: the first of the group.
     pub fn job(&self) -> JobId {
-        self.jobs.first().map_or(0, |j| j.job)
+        self.jobs.first().map_or(0, |(j, _)| j.job)
     }
 
-    /// True when every job of this command has reported.
-    pub fn is_complete(&self) -> bool {
-        self.finished.len() >= self.jobs.len()
+    /// True while jobs of it are running.
+    pub const fn is_running(&self) -> bool {
+        matches!(self.state, CommandState::Pending)
     }
 
-    /// True when this job id belongs to the command.
-    pub fn holds(&self, job: JobId) -> bool {
-        self.jobs.iter().any(|j| j.job == job)
+    /// True when a job of the command had its rail cut by the controller
+    /// ([`FinishedJob::rail_cut`]): a `force_off` on `all` says so once
+    /// for the group, however many of its nodes needed the cut.
+    fn rail_cut(&self) -> bool {
+        self.jobs.iter().any(|(_, r)| r.is_some_and(|r| r.rail_cut))
+    }
+
+    /// The node's `last_job`, when this is the last command on it: how
+    /// the job on that node went, which in a group is not how the group
+    /// went.
+    fn last_job(&self, node: NodeId) -> Option<LastJob> {
+        let (job, report) = self.jobs.iter().find(|(j, _)| j.nodes.contains(&node))?;
+        Some(LastJob {
+            id: self.command_id.clone(),
+            origin: self.origin,
+            job: job.job,
+            verb: String::from(self.verb.as_str()),
+            started_ms: self.submitted_ms,
+            finished_ms: report.map(|r| r.finished_ms),
+            result: report.map(|r| r.end.text()),
+            outcome: report.map(|r| r.end.outcome),
+            code: report.and_then(|r| r.end.code),
+            latch: report.and_then(|r| r.end.latch),
+        })
+    }
+
+    /// The end of the command, once every job has reported.
+    fn end(&self, now_ms: u64, hard_cut: bool) -> Option<CommandEnd> {
+        let reports: Option<Vec<JobReport>> = self.jobs.iter().map(|(_, r)| *r).collect();
+        command_end(&reports?, now_ms, hard_cut)
+    }
+}
+
+/// What a command's jobs add up to: the worst outcome, how many of them
+/// failed and how many there were.
+///
+/// A group is the worst outcome of its jobs with the counts beside it
+/// and no code (ADR 0009 component 5). A single job is its own end, with
+/// `hard_cut` taking the code where the verb cut the rail and the job
+/// still ended well - a failed one keeps the reason it has.
+fn command_end(reports: &[JobReport], now_ms: u64, hard_cut: bool) -> Option<CommandEnd> {
+    let worst = reports.iter().max_by_key(|r| outcome_rank(r.outcome))?;
+    let end = if reports.len() > 1 {
+        End::of(Outcome::from(worst.outcome))
+    } else if hard_cut && worst.outcome.is_ok() {
+        End::coded(Outcome::Done, Code::HardCut)
+    } else {
+        worst.end
+    };
+    Some(CommandEnd {
+        finished_ms: now_ms,
+        end,
+        total: count(reports.len()),
+        failed: count(reports.iter().filter(|r| !r.outcome.is_ok()).count()),
+        hard_cut,
+        rail_cut: reports.iter().any(|r| r.rail_cut),
+    })
+}
+
+/// How one job ended, typed (ADR 0009 components 1 to 3).
+///
+/// A rail-on verb whose slot ended latched names the latch: the plane's
+/// own result was `ok` and would read "failed: ok" otherwise (ADR 0004,
+/// "As built").
+///
+/// This end carries `already` and nothing else on a success: a hard cut
+/// is the ack's and the job record's to report, where the text says so
+/// too (see [`command_end`]).
+fn job_end(finished: &FinishedJob) -> End {
+    match (finished.latched, finished.code) {
+        (Some(latch), _) => End::latched(Latch::from(latch)),
+        _ if finished.no_host_light => End::coded(Outcome::Failed, Code::NoHostLight),
+        (None, code) if !finished.outcome.is_ok() => End {
+            outcome: finished.outcome.into(),
+            code: code.map(Code::from),
+            latch: None,
+        },
+        _ if finished.already_off => End::coded(Outcome::Done, Code::Already),
+        _ => End::of(finished.outcome.into()),
     }
 }
 
 /// A job that ended, with everything the transports have to publish.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobDone {
-    /// The command that asked for it, once every job of it has reported
-    /// (and `None` for a job the log no longer remembers).
-    pub pending: Option<PendingJob>,
+    /// The command that has ended with it, by the job id its acks carry.
+    /// `None` while other jobs of the command run, and for a job the log
+    /// does not know.
+    pub pending: Option<JobId>,
     /// The ack to publish on `.../ack/<id>` or to return from `?wait=1`.
     /// `None` while other jobs of the same command are still running.
     pub reply: Option<Reply>,
     /// The event to publish on `.../event`, on the same condition as
     /// the ack.
     pub event: Option<EventKind>,
-    /// How this one job ended.
+    /// How this one job ended; for the last of a group, the group.
     pub outcome: JobOutcome,
 }
 
-/// The pending jobs and the last job of every node.
+/// The command table (ADR 0008 components 3 and 4).
+///
+/// Every command is in it once, running or done. What a node's
+/// `last_job`, the jobs route, an ack and an event say is worked out
+/// from there and kept nowhere else.
 #[derive(Debug, Clone, Default)]
 pub struct JobLog {
-    pending: VecDeque<PendingJob>,
-    last: BTreeMap<NodeId, LastJob>,
-    done: VecDeque<JobRecord>,
+    /// In the order they were accepted. At most [`MAX_PENDING`] running
+    /// and [`MAX_DONE`] done.
+    commands: VecDeque<CommandRecord>,
+    /// The last job of a node whose last command has left the table, and
+    /// that command's place in the order: `last_job` stays until there
+    /// is another.
+    left: BTreeMap<NodeId, (u32, LastJob)>,
+    /// The next command's place in the order.
+    next_seq: u32,
+    /// Part of the ids the log makes up.
+    boot: String,
+    reapplies: u32,
 }
 
 impl JobLog {
@@ -219,7 +409,18 @@ impl JobLog {
         Self::default()
     }
 
-    /// Record the jobs one command was submitted as.
+    /// An empty log whose own command ids carry the controller's boot
+    /// id, like the ones the API hands out: one from before a restart
+    /// can then never be taken for one from after it.
+    pub fn with_boot(boot: &str) -> Self {
+        JobLog {
+            boot: String::from(boot),
+            ..Self::default()
+        }
+    }
+
+    /// Record the jobs one command of a client was submitted as. False
+    /// when there is no room ([`JobLog::is_full`]).
     pub fn note(
         &mut self,
         command_id: &str,
@@ -227,287 +428,245 @@ impl JobLog {
         target: Target,
         jobs: &[SubmittedJob],
         now_ms: u64,
-    ) {
-        while self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
+    ) -> bool {
+        self.note_as(Origin::Client, command_id, verb, target, jobs, now_ms)
+    }
+
+    /// Record the jobs one command was submitted as, whoever asked.
+    pub fn note_as(
+        &mut self,
+        origin: Origin,
+        command_id: &str,
+        verb: CommandKind,
+        target: Target,
+        jobs: &[SubmittedJob],
+        now_ms: u64,
+    ) -> bool {
+        if self.is_full() {
+            return false;
         }
-        let mut nodes: Vec<NodeId> = Vec::new();
-        for submitted in jobs {
-            for node in &submitted.nodes {
-                if !nodes.contains(node) {
-                    nodes.push(*node);
-                }
-                self.note_last(
-                    *node,
-                    LastJob {
-                        id: String::from(command_id),
-                        job: submitted.job,
-                        verb: String::from(verb.as_str()),
-                        started_ms: now_ms,
-                        finished_ms: None,
-                        result: None,
-                        outcome: None,
-                        code: None,
-                        latch: None,
-                    },
-                );
-            }
-        }
+        let mut nodes: Vec<NodeId> = jobs.iter().flat_map(|j| j.nodes.iter().copied()).collect();
         nodes.sort_unstable();
-        self.pending.push_back(PendingJob {
-            jobs: jobs.to_vec(),
+        nodes.dedup();
+        let seq = self.take_seq();
+        self.commands.push_back(CommandRecord {
             command_id: String::from(command_id),
+            origin,
             verb,
             target,
             nodes,
             submitted_ms: now_ms,
-            finished: Vec::new(),
-            rail_cut: false,
+            state: CommandState::Pending,
+            jobs: jobs.iter().map(|j| (j.clone(), None)).collect(),
+            seq,
         });
+        true
     }
 
-    /// Take the pending entry that holds a job, if there is one.
-    pub fn take(&mut self, job: JobId) -> Option<PendingJob> {
-        let at = self.pending.iter().position(|p| p.holds(job))?;
-        self.pending.remove(at)
+    /// Give the jobs the plane client started by itself a command: the
+    /// `power_off` it puts back on a node that is meant to be off
+    /// ([`crate::plane::PlaneClient::take_reapplied`]).
+    pub fn adopt_reapplied(&mut self, jobs: &[(JobId, NodeId)], now_ms: u64) {
+        for (job, node) in jobs {
+            self.reapplies = self.reapplies.wrapping_add(1);
+            let id = if self.boot.is_empty() {
+                alloc::format!("reapply-{}", self.reapplies)
+            } else {
+                alloc::format!("reapply-{}-{}", self.boot, self.reapplies)
+            };
+            // With no room it stays a job without a command, which
+            // `finish` can do with.
+            self.note_as(
+                Origin::Reapply,
+                &id,
+                CommandKind::PowerOff,
+                Target::Node(*node),
+                &[SubmittedJob::new(*job, alloc::vec![*node])],
+                now_ms,
+            );
+        }
     }
 
-    /// The pending entry that holds a job.
-    pub fn pending(&self, job: JobId) -> Option<&PendingJob> {
-        self.pending.iter().find(|p| p.holds(job))
+    fn take_seq(&mut self) -> u32 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        seq
+    }
+
+    fn running(&self) -> impl Iterator<Item = &CommandRecord> {
+        self.commands.iter().filter(|c| c.is_running())
+    }
+
+    /// The running command that holds a job.
+    pub fn pending(&self, job: JobId) -> Option<&CommandRecord> {
+        self.running()
+            .find(|c| c.jobs.iter().any(|(j, _)| j.job == job))
     }
 
     /// The first job a command id is waiting for, if it is waiting for
     /// one: the id its acks carry.
     pub fn job_of(&self, command_id: &str) -> Option<JobId> {
-        self.pending
-            .iter()
-            .find(|p| p.command_id == command_id)
-            .map(PendingJob::job)
+        self.running()
+            .find(|c| c.command_id == command_id)
+            .map(CommandRecord::job)
     }
 
-    /// How many jobs are waiting.
+    /// How many commands are running.
     pub fn len(&self) -> usize {
-        self.pending.len()
+        self.running().count()
     }
 
-    /// True when nothing is waiting.
+    /// True when nothing is running.
     pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
+        self.running().next().is_none()
     }
 
-    /// Fold a finished job into the log: the per-node record always, and
-    /// the ack and the event once every job of its command has reported.
+    /// True when there is no room for another command until one ends.
+    pub fn is_full(&self) -> bool {
+        self.len() >= MAX_PENDING
+    }
+
+    /// Fold a finished job into its command. The ack and the event come
+    /// with the last job of it.
     pub fn finish(&mut self, finished: &FinishedJob, now_ms: u64) -> JobDone {
-        // The entry stays in the log while other jobs of the same
-        // command are still running; only the last one takes it out.
-        let at = self.pending.iter().position(|p| p.holds(finished.id));
-        if let Some(at) = at {
-            self.pending[at]
-                .finished
-                .push((finished.id, finished.outcome));
-            // One node of a group needing the cut is enough for the
-            // group's ack to say so.
-            self.pending[at].rail_cut |= finished.rail_cut;
-        }
-        // Copied out of the entry: the per-node records below need the
-        // log mutably.
-        let entry: Option<(String, CommandKind, Vec<NodeId>, bool)> = at.map(|at| {
-            let p = &self.pending[at];
-            (
-                p.command_id.clone(),
-                p.verb,
-                p.nodes.clone(),
-                p.is_complete(),
-            )
-        });
-        let verb = entry.as_ref().map(|e| e.1).or_else(|| {
-            // A job the log has forgotten (or one the client submitted
-            // itself, like the intended-OFF re-apply): the command's own
-            // verb name still identifies it.
-            CommandKind::from_str_opt(finished.command.verb())
-        });
-        let command_id = entry
-            .as_ref()
-            .map(|e| e.0.clone())
-            .unwrap_or_else(|| alloc::format!("job-{}", finished.id));
-        // How this one job ended, typed (ADR 0009 components 1 to 3).
-        // A rail-on verb whose slot ended latched names the latch: the
-        // plane's own result was `ok` and would read "failed: ok"
-        // otherwise (ADR 0004, "As built").
-        //
-        // The per-node record's end carries `already` and nothing else:
-        // a hard cut is the ack's and the job record's to report, where
-        // the text says so too (see `ack_end` below).
-        let node_end = match (finished.latched, finished.code) {
-            (Some(latch), _) => End::latched(Latch::from(latch)),
-            _ if finished.no_host_light => End::coded(Outcome::Failed, Code::NoHostLight),
-            (None, code) if !finished.outcome.is_ok() => End {
-                outcome: finished.outcome.into(),
-                code: code.map(Code::from),
-                latch: None,
-            },
-            _ if finished.already_off => End::coded(Outcome::Done, Code::Already),
-            _ => End::of(finished.outcome.into()),
+        let report = JobReport {
+            outcome: finished.outcome,
+            end: job_end(finished),
+            finished_ms: now_ms,
+            rail_cut: finished.rail_cut,
         };
-        // One renderer for every text (ADR 0009 component 7).
-        let result = node_end.text();
-        // This job's own nodes, so a fan-out writes one record per node
-        // as each of its jobs reports.
-        let mut nodes: Vec<NodeId> = finished.command.nodes();
-        if nodes.is_empty() {
-            nodes = entry.as_ref().map(|e| e.2.clone()).unwrap_or_default();
+        // A verb that took the host's power away without a shutdown says
+        // so, in the flag, in the code and in words (ADR 0004, "Nodes
+        // without a front panel"; ADR 0009 component 2).
+        let hard_cut = finished.took_power();
+        let open = |(job, report): &(SubmittedJob, Option<JobReport>)| {
+            job.job == finished.id && report.is_none()
+        };
+        let Some(command) = self.commands.iter_mut().find(|c| c.jobs.iter().any(open)) else {
+            return self.finish_unknown(finished, report, hard_cut);
+        };
+        for entry in command.jobs.iter_mut().filter(|entry| open(entry)) {
+            entry.1 = Some(report);
         }
-        for node in &nodes {
-            // Only this command's own record is finished in place. A job
-            // of another command (or one the client submitted itself,
-            // like the intended-OFF re-apply) writes a record of its own,
-            // so a caller's id never ends up next to a job number and an
-            // outcome that are not its own. A record of another command
-            // that is still running is left alone.
-            let existing = self.last.get(node);
-            if existing.is_some_and(|r| r.id != command_id && r.result.is_none()) {
-                continue;
-            }
-            let mut record = existing
-                .filter(|r| r.id == command_id)
-                .cloned()
-                .unwrap_or(LastJob {
-                    id: command_id.clone(),
-                    job: finished.id,
-                    verb: String::from(finished.command.verb()),
-                    started_ms: finished.submitted_ms,
-                    finished_ms: None,
-                    result: None,
-                    outcome: None,
-                    code: None,
-                    latch: None,
-                });
-            record.job = finished.id;
-            record.finished_ms = Some(now_ms);
-            record.result = Some(result.clone());
-            record.outcome = Some(node_end.outcome);
-            record.code = node_end.code;
-            record.latch = node_end.latch;
-            self.note_last(*node, record);
-        }
-        let complete = entry.as_ref().is_none_or(|e| e.3);
-        if !complete {
+        let Some(end) = command.end(now_ms, hard_cut) else {
             return JobDone {
                 pending: None,
                 reply: None,
                 event: None,
                 outcome: finished.outcome,
             };
-        }
-        let pending = at.and_then(|at| self.pending.remove(at));
-        let action = verb.unwrap_or(CommandKind::On);
-        // One ack per command: the worst outcome of its jobs, and the
-        // node only when the command named exactly one.
-        let (outcome, failures, total) = group_outcome(pending.as_ref(), finished);
-        let node = match pending.as_ref() {
-            Some(p) if p.jobs.len() > 1 => None,
-            _ => nodes.first().copied(),
         };
-        let job = pending.as_ref().map_or(finished.id, PendingJob::job);
-        // A verb that took the host's power away without a shutdown says
-        // so, in the flag, in the code and in words (ADR 0004, "Nodes
-        // without a front panel"; ADR 0009 component 2). A group keeps
-        // its count as its text and carries no code at all; the flag
-        // still records what happened.
-        let hard_cut = finished.took_power();
-        // What the ack, the event and the job record report. A group is
-        // the worst outcome of its jobs with the counts beside it and no
-        // code (ADR 0009 component 5); a single job is its own end, with
-        // `hard_cut` taking the code where the verb cut the rail and the
-        // job still ended well - a failed one keeps the reason it has.
-        let ack_end = if total > 1 {
-            End::of(Outcome::from(outcome))
-        } else if hard_cut && outcome.is_ok() {
-            End::coded(Outcome::Done, Code::HardCut)
-        } else {
-            node_end
+        command.state = CommandState::Done(end);
+        // The node only when the command became exactly one job.
+        let node = match command.jobs.len() {
+            1 => command.nodes.first().copied(),
+            _ => None,
         };
-        let (total_u16, failed_u16) = (count(total), count(failures));
-        let text = ack_end.rendered(total_u16, failed_u16).to_string();
-        // The controller cut a rail to finish the verb (ADR 0004,
-        // "`force_off` always ends with the rail down"). A group reports
-        // it when any of its jobs needed it.
-        let rail_cut = finished.rail_cut || pending.as_ref().is_some_and(|p| p.rail_cut);
-        let reply = Reply::of_group(&command_id, ack_end, total_u16, failed_u16)
-            .with_job(job)
-            .with_hard_cut(hard_cut)
-            .with_rail_cut(rail_cut);
-        let event = if outcome.is_ok() {
-            EventKind::ActionDone {
-                id: command_id.clone(),
-                node,
-                action,
-                result: text,
-                outcome: ack_end.outcome,
-                code: ack_end.code,
-                latch: ack_end.latch,
-                hard_cut,
-                rail_cut,
-            }
-        } else {
-            EventKind::ActionFailed {
-                id: command_id.clone(),
-                node,
-                action,
-                error: text,
-                outcome: ack_end.outcome,
-                code: ack_end.code,
-                latch: ack_end.latch,
-                hard_cut,
-                rail_cut,
-            }
-        };
-        if let Some(p) = pending.as_ref() {
-            while self.done.len() >= MAX_DONE {
-                self.done.pop_front();
-            }
-            let mut record = JobRecord::pending(p);
-            record.state = "done";
-            record.finished_ms = Some(now_ms);
-            record.ok = Some(reply.ok);
-            record.result = reply.result.clone();
-            record.error = reply.error.clone();
-            record.outcome = Some(reply.outcome);
-            record.code = reply.code;
-            record.latch = reply.latch;
-            record.total = reply.total;
-            record.failed_count = reply.failed_count;
-            record.hard_cut = reply.hard_cut;
-            record.rail_cut = reply.rail_cut;
-            self.done.push_back(record);
-        }
-        JobDone {
-            pending,
-            reply: Some(reply),
-            event: Some(event),
+        let outcome = command
+            .jobs
+            .iter()
+            .filter_map(|(_, r)| r.map(|r| r.outcome))
+            .max_by_key(|o| outcome_rank(*o))
+            .unwrap_or(finished.outcome);
+        let done = JobDone {
+            pending: Some(command.job()),
+            reply: Some(end.reply(&command.command_id, command.job())),
+            event: Some(end.event(&command.command_id, node, command.verb)),
             outcome,
+        };
+        self.evict();
+        done
+    }
+
+    /// A job no running command holds: it still writes its nodes'
+    /// `last_job`, unless a command is running there, and still gets an
+    /// ack and an event under its own number.
+    fn finish_unknown(
+        &mut self,
+        finished: &FinishedJob,
+        report: JobReport,
+        hard_cut: bool,
+    ) -> JobDone {
+        let id = alloc::format!("job-{}", finished.id);
+        let nodes = finished.command.nodes();
+        let seq = self.take_seq();
+        for node in &nodes {
+            if self.running().any(|c| c.nodes.contains(node)) {
+                continue;
+            }
+            let record = LastJob {
+                id: id.clone(),
+                origin: Origin::Client,
+                job: finished.id,
+                verb: String::from(finished.command.verb()),
+                started_ms: finished.submitted_ms,
+                finished_ms: Some(report.finished_ms),
+                result: Some(report.end.text()),
+                outcome: Some(report.end.outcome),
+                code: report.end.code,
+                latch: report.end.latch,
+            };
+            self.left.insert(*node, (seq, record));
+        }
+        let action = CommandKind::from_str_opt(finished.command.verb()).unwrap_or(CommandKind::On);
+        let end = command_end(&[report], report.finished_ms, hard_cut);
+        JobDone {
+            pending: None,
+            reply: end.map(|e| e.reply(&id, finished.id)),
+            event: end.map(|e| e.event(&id, nodes.first().copied(), action)),
+            outcome: finished.outcome,
         }
     }
 
-    /// The last job of one node.
-    pub fn last(&self, node: NodeId) -> Option<&LastJob> {
-        self.last.get(&node)
+    /// Drop the commands that ended longest ago, past [`MAX_DONE`].
+    fn evict(&mut self) {
+        while self.commands.len() - self.len() > MAX_DONE {
+            let oldest = self
+                .commands
+                .iter()
+                .enumerate()
+                .filter_map(|(at, c)| match &c.state {
+                    CommandState::Done(end) => Some((end.finished_ms, c.seq, at)),
+                    CommandState::Pending => None,
+                })
+                .min();
+            let Some(gone) = oldest.and_then(|(_, _, at)| self.commands.remove(at)) else {
+                return;
+            };
+            for node in &gone.nodes {
+                let newer = self.left.get(node).is_some_and(|(seq, _)| *seq > gone.seq);
+                if !newer && let Some(record) = gone.last_job(*node) {
+                    self.left.insert(*node, (gone.seq, record));
+                }
+            }
+        }
+    }
+
+    /// The last job of one node: of the newest command that names it.
+    pub fn last(&self, node: NodeId) -> Option<LastJob> {
+        let newest = self.commands.iter().rev().find(|c| c.nodes.contains(&node));
+        match (newest, self.left.get(&node)) {
+            (Some(command), Some((seq, left))) if *seq > command.seq => Some(left.clone()),
+            (Some(command), _) => command.last_job(node),
+            (None, left) => left.map(|(_, record)| record.clone()),
+        }
     }
 
     /// A command by id: still running, or among the last [`MAX_DONE`]
-    /// that finished.
+    /// that finished. The newest, when a client used an id twice.
     pub fn record(&self, command_id: &str) -> Option<JobRecord> {
-        if let Some(p) = self.pending.iter().find(|p| p.command_id == command_id) {
-            return Some(JobRecord::pending(p));
-        }
-        self.done.iter().rev().find(|r| r.id == command_id).cloned()
+        self.commands
+            .iter()
+            .rev()
+            .find(|c| c.command_id == command_id)
+            .map(JobRecord::of)
     }
 
-    /// Every command the log can answer for, running ones first.
+    /// Every command the log can answer for: the running ones in the
+    /// order they came in, then the finished ones, newest end first.
     pub fn records(&self) -> Vec<JobRecord> {
-        let mut out: Vec<JobRecord> = self.pending.iter().map(JobRecord::pending).collect();
-        out.extend(self.done.iter().rev().cloned());
+        let mut out: Vec<JobRecord> = self.commands.iter().map(JobRecord::of).collect();
+        out.sort_by_key(|r| r.finished_ms.map_or((false, 0), |ms| (true, u64::MAX - ms)));
         out
     }
 
@@ -516,48 +675,11 @@ impl JobLog {
     pub fn apply(&self, observed: &mut Observed) {
         observed.jobs = self.records();
         for node in observed.nodes.iter_mut() {
-            if let Some(record) = self.last.get(&node.node) {
-                node.last_job = Some(record.clone());
+            if let Some(record) = self.last(node.node) {
+                node.last_job = Some(record);
             }
         }
     }
-
-    fn note_last(&mut self, node: NodeId, record: LastJob) {
-        if self.last.len() >= MAX_LAST
-            && !self.last.contains_key(&node)
-            && let Some(oldest) = self
-                .last
-                .iter()
-                .min_by_key(|(_, r)| r.started_ms)
-                .map(|(id, _)| *id)
-        {
-            self.last.remove(&oldest);
-        }
-        self.last.insert(node, record);
-    }
-}
-
-/// What one ack reports for a command's jobs: the worst outcome, how
-/// many of them failed and how many there were.
-///
-/// A command that became one job reports that job, exactly as before the
-/// fan-out existed. A command over `all` reports the group.
-fn group_outcome(
-    pending: Option<&PendingJob>,
-    finished: &FinishedJob,
-) -> (JobOutcome, usize, usize) {
-    let Some(p) = pending else {
-        return (finished.outcome, usize::from(!finished.outcome.is_ok()), 1);
-    };
-    let total = p.jobs.len().max(1);
-    let failures = p.finished.iter().filter(|(_, o)| !o.is_ok()).count();
-    let worst = p
-        .finished
-        .iter()
-        .map(|(_, o)| *o)
-        .max_by_key(|o| outcome_rank(*o))
-        .unwrap_or(finished.outcome);
-    (worst, failures, total)
 }
 
 /// How bad an outcome is, so a group of jobs can be answered with one:
@@ -825,13 +947,54 @@ mod tests {
     }
 
     #[test]
-    fn the_log_is_bounded() {
+    fn a_running_command_is_never_dropped() {
         let mut log = JobLog::new();
-        for job in 0..(MAX_PENDING as JobId + 10) {
-            log.note("c", CommandKind::On, Target::Node(1), &one(job + 1, 1), 0);
+        for job in 1..=MAX_PENDING as JobId {
+            assert!(!log.is_full());
+            assert!(log.note("c", CommandKind::On, Target::Node(1), &one(job, 1), 0));
         }
+        assert!(log.is_full());
+        assert!(!log.note("c", CommandKind::On, Target::Node(1), &one(99, 1), 0));
         assert_eq!(log.len(), MAX_PENDING);
-        assert!(log.pending(1).is_none(), "the oldest went first");
+        assert!(log.pending(1).is_some(), "the oldest still waits");
+        // The finished ones do not take its place either.
+        log.finish(&finished_on(5, 1, JobOutcome::Done), 10);
+        assert!(!log.is_full());
+    }
+
+    /// A node's `last_job` outlives the sixteen commands the jobs route
+    /// remembers.
+    #[test]
+    fn a_last_job_stays_when_its_command_is_forgotten() {
+        let mut log = JobLog::new();
+        log.note("c-old", CommandKind::Off, Target::Node(5), &one(1000, 5), 50);
+        log.finish(&finished_on(1000, 5, JobOutcome::Failed), 60);
+        for i in 1..=MAX_DONE as u32 {
+            log.note("c", CommandKind::On, Target::Node(3), &one(i, 3), 100);
+            log.finish(&finished(i, JobOutcome::Done), 200);
+        }
+        assert!(log.record("c-old").is_none());
+        let last = log.last(5).expect("still the last on node 5");
+        assert_eq!((last.id.as_str(), last.verb.as_str()), ("c-old", "off"));
+        assert_eq!(last.outcome, Some(Outcome::Failed));
+        // Until there is a newer one.
+        log.note("c-new", CommandKind::On, Target::Node(5), &one(2000, 5), 300);
+        assert_eq!(log.last(5).expect("a last job").id, "c-new");
+    }
+
+    #[test]
+    fn a_reapply_has_a_command_and_says_who_it_is() {
+        let mut log = JobLog::with_boot("7f3a91c2");
+        log.adopt_reapplied(&[(4, 3)], 100);
+        let reapply = FinishedJob {
+            command: PlaneJobCommand::Node(NodeCommand::PowerOff { node: 3 }),
+            ..finished(4, JobOutcome::Done)
+        };
+        assert!(log.finish(&reapply, 200).event.is_some());
+        let record = log.record("reapply-7f3a91c2-1").expect("in the table");
+        assert_eq!((record.origin, record.state), (Origin::Reapply, "done"));
+        let last = log.last(3).expect("a last job");
+        assert_eq!((last.origin, last.job), (Origin::Reapply, 4));
     }
 
     #[test]

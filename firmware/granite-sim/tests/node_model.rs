@@ -976,6 +976,10 @@ fn a_leak_rule_takes_every_rail_down() {
         (1..=4).map(|n| rig.power(n)).collect::<Vec<_>>()
     );
 
+    // The command says it was a rule and not a client.
+    let command = rig.core.jobs.record("rule-1").expect("the command");
+    assert_eq!(command.origin, granite_core::msg::Origin::Rule);
+
     // And the controller keeps them off over a plane that loses its
     // intended state.
     let mut intended = rig.core.plane.intended_off().to_vec();
