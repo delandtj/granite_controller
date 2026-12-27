@@ -1724,6 +1724,16 @@
 		)
 		(uuid "1137b443-373f-54d3-a36f-2df8b28471d7")
 	)
+	(label "EXP_RSTN"
+		(at 106.68 115.57 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "9b47ffbb-27a1-5dcb-860c-31a51e13d881")
+	)
 	(text "CHAIN OUT  J301 2x7 socket, Pk = TCA9548A channel k (unit k + 1), PRESS_EN / EXP_RSTN bused"
 		(exclude_from_sim no)
 		(at 38.1 30.48 0)
@@ -1874,6 +1884,100 @@
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/2e5362cc-9e8c-5f07-aa17-f159ff484a27"
 					(reference "J301")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 106.68 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "b66bba0b-9840-527c-ade0-90797601e276")
+		(property "Reference" "R304"
+			(at 110.966 110.49 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1k"
+			(at 109.966 113.03 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
+			(at 106.68 111.76 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 106.68 111.76 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" "EXP_RSTN pull-up at the chain connector"
+			(at 106.68 111.76 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "LCSC" "C11702"
+			(at 106.68 111.76 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "e7e3b691-0fb7-575e-94a7-ba29c54ad0c4")
+		)
+		(pin "2"
+			(uuid "4cd1a9b4-8149-5995-8fbc-7ab4985790a9")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/2e5362cc-9e8c-5f07-aa17-f159ff484a27"
+					(reference "R304")
 					(unit 1)
 				)
 			)
@@ -3195,7 +3299,7 @@
 	)
 	(symbol
 		(lib_id "power:+3V3")
-		(at 114.3 58.42 0)
+		(at 106.68 107.95 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3205,6 +3309,86 @@
 		(dnp no)
 		(uuid "8d530ac2-8a14-5901-8588-d91ff3a4f42e")
 		(property "Reference" "#PWR8010"
+			(at 106.68 107.95 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 106.68 104.14 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 106.68 107.95 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 106.68 107.95 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" ""
+			(at 106.68 107.95 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "bcae838a-d071-51de-9fcb-ae40a1ab024b")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/2e5362cc-9e8c-5f07-aa17-f159ff484a27"
+					(reference "#PWR8010")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 114.3 58.42 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "0219de36-3bd9-5b56-b68f-dbb82382dede")
+		(property "Reference" "#PWR8011"
 			(at 114.3 58.42 0)
 			(hide yes)
 			(show_name no)
@@ -3262,12 +3446,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "bcae838a-d071-51de-9fcb-ae40a1ab024b")
+			(uuid "06898de5-160a-5bc8-95a1-56ad0ae8528f")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/2e5362cc-9e8c-5f07-aa17-f159ff484a27"
-					(reference "#PWR8010")
+					(reference "#PWR8011")
 					(unit 1)
 				)
 			)
@@ -3283,8 +3467,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "0219de36-3bd9-5b56-b68f-dbb82382dede")
-		(property "Reference" "#PWR8011"
+		(uuid "bb66aef7-ae27-5cd8-836a-28cad2aa78a6")
+		(property "Reference" "#PWR8012"
 			(at 121.92 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -3342,12 +3526,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "06898de5-160a-5bc8-95a1-56ad0ae8528f")
+			(uuid "65ccc244-847a-5cf6-b7e7-96cf1379ffb7")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/2e5362cc-9e8c-5f07-aa17-f159ff484a27"
-					(reference "#PWR8011")
+					(reference "#PWR8012")
 					(unit 1)
 				)
 			)

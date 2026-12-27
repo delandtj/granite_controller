@@ -89,7 +89,7 @@ R0402 = "Resistor_SMD:R_0402_1005Metric"; R0603 = "Resistor_SMD:R_0603_1608Metri
 R0805 = "Resistor_SMD:R_0805_2012Metric"; R1206 = "Resistor_SMD:R_1206_3216Metric"
 R2512 = "Resistor_SMD:R_2512_6332Metric"
 C0402 = "Capacitor_SMD:C_0402_1005Metric"; C0603 = "Capacitor_SMD:C_0603_1608Metric"
-C0805 = "Capacitor_SMD:C_0805_2012Metric"; C1210 = "Capacitor_SMD:C_1210_3225Metric"
+C0805 = "Capacitor_SMD:C_0805_2012Metric"; C1210 = "Capacitor_SMD:C_1210_3225Metric"; C1206 = "Capacitor_SMD:C_1206_3216Metric"
 LED0603 = "LED_SMD:LED_0603_1608Metric"
 
 BASIC = {   # JLC basic parts, by (value, footprint); verify in the JLC preview before ordering

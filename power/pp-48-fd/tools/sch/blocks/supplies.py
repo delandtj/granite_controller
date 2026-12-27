@@ -22,7 +22,7 @@ row's AUX_12V (Link sheet); never tied to GND: functional isolation,
 >= 1 mm gap on every layer around the island. (Was ISO_12V / LINK_GND
 to the PH 2p J4, gone with ADR 0006.)
 """
-from sch.draw import Block, R0402, R0603, R0805, C0402, C0603, C0805, C1210, LED0603
+from sch.draw import Block, R0402, R0603, R0805, C0402, C0603, C0805, C1206, C1210, LED0603
 
 G = 1.27
 
@@ -118,19 +118,35 @@ def flybuck(b, gx, gy):
     b.wire("UVLO2", [("R10", "2"), P(-36, -2), P(-26, -2), P(-26, 2), ("U2", "3")])
     b.wire("UVLO2", [P(-36, -2), ("R11", "1")])
     b.wire("RON2", [("R12", "2"), ("U2", "4")])
+    b.sym("JP2", "Jumper:SolderJumper_2_Open", "U2 OFF", "Jumper:SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm",
+          {"1": "UVLO2", "2": "GND"}, at=P(-46, 3), rot=270, bom=False, desc="solder: Fly-Buck off, 12 V from J4")
+    b.wire("UVLO2", [P(-36, -2), P(-46, -2), ("JP2", "1")])
     b.wire("GND", [P(-1, 14), P(-1, 12), P(-2, 12), ("U2", "1"), P(-2, 12), P(0, 12), ("U2", "9")])
 
     # ---------------------------------------------------------- switch node, coupled inductor
-    b.sym("C13", "Device:C", "10n 50V", C0402, {"1": "BST2", "2": "SW2"}, at=P(14, -8), desc="bootstrap")
+    b.sym("C13", "Device:C", "10n 50V", C0402, {"1": "BSTR2", "2": "SW2"}, at=P(14, -8), desc="bootstrap")
     b.sym("L2", "Device:L_Coupled_1243", "33u", "pp48:L_Coilcraft_LPD5030V",
           {"1": "SW2", "2": "VOUT1", "4": "LINK_GND", "3": "SEC2"}, at=P(42, -8), mirror="x", ref_at=(0, -6.35),
           fields={"LCSC": "C5441621", "MPN": "Coilcraft LPD5030V-333MRC"},
           desc="Fly-Buck coupled inductor 1:1, 33 uH, Isat 0.49 A (10 %), 1000 V winding to winding; L1 1-2 primary, L2 4-3 secondary (dots 1, 4)")
-    b.wire("BST2", [("U2", "7"), P(11, -4), P(11, -14), P(14, -14), ("C13", "1")])
-    b.name("BST2", at=P(11, -10), ang=90)
+    # core rev C12 (2026-12-27, bench: the switch-node edges reset the units' expanders): R27 slows the high-side
+    # turn-on, R28 / C38 is the place for an RC snubber (not fitted), C36 / C37 below close the common-mode loop
+    b.sym("R27", "Device:R", "10R", R0603, {"1": "BSTR2", "2": "BST2"}, at=P(11, -12), fields={"LCSC": "C22859"},
+          desc="boot resistor: softer SW2 rising edge", ref_at=(-6.35, -1.27), val_at=(-6.35, 1.27))
+    b.wire("BST2", [("U2", "7"), P(11, -4), ("R27", "2")])
+    b.wire("BSTR2", [("R27", "1"), P(11, -17), P(14, -17), ("C13", "1")])
+    b.name("BST2", at=P(11, -4), ang=90)
+    b.name("BSTR2", at=P(12, -17))
+    b.sym("R28", "Device:R", "22R", R0805, {"1": "SNB2", "2": "SW2"}, at=P(23, -7), dnp=True, desc="snubber on SW2, not fitted")
+    b.sym("C38", "Device:C", "100p 100V", C0805, {"1": "GND", "2": "SNB2"}, at=P(23, -17), dnp=True,
+          desc="snubber on SW2, not fitted: C x VIN^2 x fsw = 0.17 W in R28 at 48 V")
+    b.wire("SW2", [P(23, -2), ("R28", "2")])
+    b.wire("SNB2", [("R28", "1"), ("C38", "2")])
+    b.wire("GND", [P(36, -20), P(36, -22), P(23, -22), ("C38", "1")])
+    b.name("SNB2", at=P(23, -12))
     b.wire("SW2", [("U2", "8"), P(14, -2), P(36, -2), P(36, -6), ("L2", "1")])
     b.wire("SW2", [P(14, -2), ("C13", "2")])
-    b.wire("LINK_GND", [P(29, -10), ("L2", "4")])
+    b.wire("LINK_GND", [P(34, -10), ("L2", "4")])
     b.name("SW2", at=P(18, -2))
 
     # ---------------------------------------------------------- type 3 ripple, feedback, VCC
@@ -176,6 +192,13 @@ def flybuck(b, gx, gy):
     b.wire("LED12_A", [("R9", "2"), ("D5", "2")])
     b.wire("LINK_GND", [P(96, -4), ("D5", "1")])
     b.name("LED12_A", at=P(96, -14))
+    # ---------------------------------------------------------- GND to LINK_GND, external 12 V
+    b.sym("C36", "Device:C", "10n 1kV", C1206, {"1": "LINK_GND", "2": "GND"}, at=P(112, -19), fields={"LCSC": "C107192"},
+          desc="common-mode return of L2's winding capacitance, across the gap beside L2")
+    b.sym("C37", "Device:C", "10n 1kV", C1206, {"1": "LINK_GND", "2": "GND"}, at=P(126, -19), fields={"LCSC": "C107192"},
+          dnp=True, desc="second C36 on L2's other side, not fitted")
+    b.sym("J4", "Connector_Generic:Conn_01x02", "12V EXT", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+          {"1": "ISO_12V", "2": "LINK_GND"}, at=P(114, 2), dnp=True, desc="external 12 V (12.5 V max: D7) with JP2 closed, not fitted")
     b.text("ISOLATED 12 V AUX  U2 LM5018 Fly-Buck from VIN, L2 1:1, secondary on the LINK_GND island", P(-40, -30))
 
 
@@ -198,5 +221,5 @@ def block(N=2):
     # isolated 12 V aux U2: LM5018 Fly-Buck (see the docstring)
     b.power("ISO_12V", "power:+12V", value="ISO_12V")
     b.power("LINK_GND", "power:GND", value="LINK_GND")
-    flybuck(b, 51, 112)
+    flybuck(b, 62, 112)
     return b.finish()

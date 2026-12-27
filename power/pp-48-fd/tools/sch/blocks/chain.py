@@ -100,6 +100,10 @@ def block(kind):
                 b.port(net, "bidirectional", side="left", pos=end, ang=0 if end[0] > b.syms["J301"].at[0] else None)
             elif net == "EXP_RSTN":
                 b.port(net, "input", side="left", pos=stub(b, "J301", n, net), ang=0)
+        # rev C12: the units only have 10k each; 1k here holds the bused line against coupled noise (PC7 sinks 3.3 mA)
+        b.sym("R304", "Device:R", "1k", "Resistor_SMD:R_0402_1005Metric", {"1": "EXP_RSTN", "2": "+3V3"}, at=P(84, 88), rot=180,
+              desc="EXP_RSTN pull-up at the chain connector")
+        b.tie("EXP_RSTN", ("R304", "1"), 270)
         deadline(b)
         b.wire("PRESS_EN", [("J301", "2"), P(50, 34), P(50, 28), P(134, 28), P(134, 56), ("U301", "5")])   # over the top
         b.name("PRESS_EN", P(122, 56))
