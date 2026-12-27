@@ -39,19 +39,15 @@ async function api(method, path, body, opts) {
 
 let bannerTimer = null;
 
-function banner(message, kind, action) {
+// One-off messages. A staged configuration change has a bar of its own
+// (renderStaged), so neither can hide the other.
+function banner(message, kind) {
   clearTimeout(bannerTimer);
   const el = $('banner');
   el.textContent = message;
   el.className = 'banner' + (kind ? ' ' + kind : '');
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.label;
-    b.onclick = action.run;
-    el.appendChild(b);
-  }
   show(el, true);
-  if (kind === 'ok') { bannerTimer = setTimeout(() => show(el, false), 4000); }
+  if (kind === 'ok') { bannerTimer = setTimeout(clearBanner, 4000); }
 }
 
 function clearBanner() { show($('banner'), false); }
@@ -91,16 +87,17 @@ async function toApp() {
   clearBanner();
   // State first: the Nodes page lists the nodes that are present next to
   // the configured entries, so the editor needs the snapshot.
+  dirty.clear();
   await refreshStatus();
   await loadConfig();
   startPoll();
 }
 
 function startPoll() {
-  stopPoll();
+  clearInterval(poll);
   poll = setInterval(() => { if (!document.hidden) { refreshStatus(); } }, 3000);
 }
-function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+function stopPoll() { clearInterval(poll); poll = null; show($('staged'), false); }
 
 // --- first setup ------------------------------------------------------
 
@@ -149,7 +146,7 @@ for (const b of $('tabs').querySelectorAll('button')) {
     for (const tab of document.querySelectorAll('.tab')) {
       show(tab, tab.id === 'tab-' + b.dataset.tab);
     }
-    if (b.dataset.tab === 'switch') { fillSwitch(); }
+    if (b.dataset.tab === 'switch') { if (!dirty.has('switch')) { fill('switch'); } }
     if (b.dataset.tab === 'security') { loadTokens(); }
     if (b.dataset.tab === 'firmware') { loadFirmware(); }
     if (b.dataset.tab === 'maint') { loadLog(); }
@@ -457,7 +454,8 @@ async function nodeAction(node, action) {
   while (Date.now() < until) {
     await new Promise((done) => setTimeout(done, ACTION_POLL_MS));
     const s = await api('GET', '/api/v1/state', null, { quiet: true });
-    if (!s.ok) { return; }
+    if (s.status === 401) { return; }
+    if (!s.ok) { continue; }
     const n = (s.data.nodes || []).find((x) => x.node === node);
     const job = n && n.last_job;
     if (!job || job.id !== d.id) { continue; }
@@ -677,6 +675,7 @@ function renderFwSummary() {
   const t = $('fw-table').querySelector('tbody');
   t.textContent = '';
   const o = status.ota;
+  $('id-fw').textContent = 'fw ' + fwName(status.fw, status.fw_commit);
   row(t, 'running', o.running);
   row(t, 'state', o.state, o.pending_verify ? 'state-busy' : 'state-on');
   if (o.validate_left_s !== null && o.validate_left_s !== undefined) {
@@ -687,34 +686,69 @@ function renderFwSummary() {
   row(t, 'cert sha256', ident.cert_sha256);
 }
 
+let wasStaged = false;
+
 function renderStaged() {
-  if (!status.staged) { return; }
-  const left = status.staged.seconds_left;
-  banner(
-    `A configuration change (${status.staged.sections.join(', ')}) reverts in ` +
-    `${left} s unless you confirm it.`,
-    '',
-    { label: 'Confirm', run: confirmStaged });
+  const s = status.staged;
+  show($('staged'), !!s);
+  if (s) {
+    $('staged-text').textContent = `Changed, not confirmed: ${s.sections.join(', ')}. ` +
+      `Goes back to what it was in ${s.seconds_left} s.`;
+  } else if (wasStaged) {
+    loadConfig();   // confirmed or reverted: show what the controller has now
+  }
+  wasStaged = !!s;
 }
+
+$('staged-confirm').onclick = confirmStaged;
 
 async function confirmStaged() {
   const r = await api('POST', '/api/v1/config/confirm', {});
-  if (r.ok) { banner('Configuration confirmed.', 'ok'); refreshStatus(); }
+  if (r.ok) { banner('Configuration confirmed.', 'ok'); }
+  refreshStatus();
 }
 
 // --- configuration forms ---------------------------------------------
 
-async function loadConfig() {
+// The forms: where each one lives and what fills it from `config`. A form
+// with unsaved edits is `dirty` and only its own save or reload refills it.
+const FORMS = {
+  net: ['net-form', fillNet],
+  mqtt: ['mqtt-form', fillMqtt],
+  switch: ['tab-switch', fillSwitch],
+  nodes: ['tab-nodes', fillNodes],
+  rules: ['tab-rules', fillRules],
+  sec: ['login-policy-form', fillSecurity],
+  modbus: ['modbus-form', fillModbus],
+  sys: ['sys-form', fillSys],
+  fleet: ['fleet-form', () => val('fleet-pem', config.sec.fleet_recovery_pubkey_pem)],
+};
+const dirty = new Set();
+
+function touched(e) {
+  if (e.type === 'click' && !e.target.matches('[id$="-add"], .danger')) { return; }
+  for (const name in FORMS) {
+    if ($(FORMS[name][0]).contains(e.target)) { dirty.add(name); }
+  }
+}
+// Capture: a delete button takes its row out of the page when it runs.
+document.addEventListener('input', touched, true);
+document.addEventListener('click', touched, true);
+
+function fill(name) {
+  dirty.delete(name);
+  FORMS[name][1]();
+}
+
+// After a save: the form again, and the bar if it has to be confirmed.
+function saved(name) { loadConfig(name); refreshStatus(); }
+
+async function loadConfig(saved) {
   const r = await api('GET', '/api/v1/config');
   if (!r.ok) { return; }
   config = r.data;
-  fillNet();
-  fillMqtt();
-  fillSwitch();
-  fillNodes();
-  fillRules();
-  fillSecurity();
-  fillSys();
+  if (saved) { dirty.delete(saved); }
+  for (const name in FORMS) { if (!dirty.has(name)) { fill(name); } }
 }
 
 function val(id, v) {
@@ -755,9 +789,8 @@ $('net-form').onsubmit = async (e) => {
   };
   const r = await api('PUT', '/api/v1/config/net', section);
   if (r.ok) {
-    banner(`Staged. Reconnect at the new address and confirm within ` +
-      `${r.data.confirm_s} s or it reverts.`, '', { label: 'Confirm', run: confirmStaged });
-    loadConfig();
+    banner(`Reconnect at the new address and confirm within ${r.data.confirm_s} s.`, '');
+    saved('net');
   }
 };
 
@@ -792,11 +825,8 @@ $('mqtt-form').onsubmit = async (e) => {
   };
   const r = await api('PUT', '/api/v1/config/mqtt', section);
   if (r.ok) {
-    banner('Broker settings staged and applied live: the controller connects ' +
-      'with them within a few seconds. Confirm (or tick auto-confirm) before ' +
-      `${r.data.confirm_s} s or the stored settings come back. No reboot either way.`, '',
-      { label: 'Confirm', run: confirmStaged });
-    loadConfig();
+    banner('The controller connects with the new broker settings within a few seconds.', 'ok');
+    saved('mqtt');
   }
 };
 
@@ -935,8 +965,8 @@ function fillSwitch() {
   for (const p of d.ports || []) { body.appendChild(swPortRow(p)); }
 }
 
-$('sw-which').onchange = fillSwitch;
-$('sw-reload').onclick = () => { loadConfig(); };
+$('sw-which').onchange = () => fill('switch');
+$('sw-reload').onclick = () => loadConfig('switch');
 
 $('sw-port-add').onclick = () => {
   const port = Number($('sw-port-add-n').value);
@@ -1017,11 +1047,8 @@ $('sw-form').onsubmit = async (e) => {
     desired,
   });
   if (!r.ok) { return; }
-  banner(`${section} staged and applied to the switch, not saved to it. ` +
-    `Confirm within ${r.data.confirm_s} s or both the section and the ` +
-    'switch go back to what they were.', '',
-  { label: 'Confirm', run: confirmStaged });
-  loadConfig();
+  banner(`${section} applied to the switch, not saved to it until you confirm.`, 'ok');
+  saved('switch');
 };
 
 const POLICIES = ['leave', 'on', 'off'];
@@ -1152,7 +1179,7 @@ $('nodecfg-add').onclick = () => {
   clearBanner();
 };
 
-$('nodes-reload').onclick = () => { loadConfig(); };
+$('nodes-reload').onclick = () => loadConfig('nodes');
 
 function renderProbes() {
   const body = $('probe-table').querySelector('tbody');
@@ -1215,7 +1242,7 @@ $('nodes-save').onclick = async () => {
     host_running_w: Number($('nodes-host_running_w').value),
   };
   const r = await api('PUT', '/api/v1/config/nodes', section);
-  if (r.ok) { banner('Nodes saved.', 'ok'); loadConfig(); }
+  if (r.ok) { banner('Nodes saved.', 'ok'); loadConfig('nodes'); }
 };
 
 // --- rules ------------------------------------------------------------
@@ -1380,18 +1407,20 @@ $('rules-save').onclick = async () => {
     return rule;
   });
   const r = await api('PUT', '/api/v1/rules', rules);
-  if (r.ok) { banner('Rules saved.', 'ok'); loadConfig(); }
+  if (r.ok) { banner('Rules saved.', 'ok'); loadConfig('rules'); }
 };
 
 // --- security ---------------------------------------------------------
 
 function fillSecurity() {
   $('cert-sha').textContent = text(ident.cert_sha256);
-  val('fleet-pem', config.sec.fleet_recovery_pubkey_pem);
   val('sec-session_hours', config.sec.session_hours);
   val('sec-max_login_fails', config.sec.max_login_fails);
   val('sec-lockout_s', config.sec.lockout_s);
   val('sec-id_on_plain_http', config.sec.id_on_plain_http);
+}
+
+function fillModbus() {
   const m = config.sec.modbus;
   val('modbus-enabled', m.enabled);
   val('modbus-port', m.port);
@@ -1415,14 +1444,8 @@ $('login-policy-form').onsubmit = async (e) => {
   });
   const r = await api('PUT', '/api/v1/config/sec', sec);
   if (!r.ok) { return; }
-  if (r.data && r.data.staged) {
-    banner('Login policy staged. Confirm within ' +
-      `${r.data.confirm_s} s or the stored one comes back.`, '',
-    { label: 'Confirm', run: confirmStaged });
-  } else {
-    banner('Login policy saved.', 'ok');
-  }
-  loadConfig();
+  banner('Login policy applied.', 'ok');
+  saved('sec');
 };
 
 $('pw-form').onsubmit = async (e) => {
@@ -1498,14 +1521,8 @@ $('modbus-form').onsubmit = async (e) => {
     allow: list('modbus-allow'),
   });
   if (!r.ok) { return; }
-  if (r.data && r.data.staged) {
-    banner('Modbus settings staged and applied. Confirm within ' +
-      `${r.data.confirm_s} s or the stored ones come back.`, '',
-    { label: 'Confirm', run: confirmStaged });
-  } else {
-    banner('Modbus settings saved.', 'ok');
-  }
-  loadConfig();
+  banner('Modbus settings applied.', 'ok');
+  saved('modbus');
 };
 
 // --- firmware ---------------------------------------------------------
@@ -1583,7 +1600,9 @@ $('upload-form').onsubmit = (e) => {
   const file = $('upload-file').files[0];
   if (!file) { banner('Pick an image first.', 'err'); return; }
   const bar = $('upload-progress');
-  bar.value = 0; show(bar, true);
+  const go = e.target.querySelector('button');
+  const busy = (on) => { go.disabled = on; show(bar, on); };
+  bar.value = 0; busy(true);
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/v1/firmware/upload');
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -1591,7 +1610,7 @@ $('upload-form').onsubmit = (e) => {
     if (ev.lengthComputable) { bar.value = Math.round((ev.loaded / ev.total) * 100); }
   };
   xhr.onload = () => {
-    show(bar, false);
+    busy(false);
     let data = null;
     try { data = JSON.parse(xhr.responseText); } catch (err) { data = null; }
     if (xhr.status >= 200 && xhr.status < 300) {
@@ -1602,7 +1621,7 @@ $('upload-form').onsubmit = (e) => {
       banner((data && data.error) || 'Upload failed with ' + xhr.status, 'err');
     }
   };
-  xhr.onerror = () => { show(bar, false); banner('Upload failed.', 'err'); };
+  xhr.onerror = () => { busy(false); banner('Upload failed.', 'err'); };
   xhr.send(file);
 };
 
@@ -1645,7 +1664,7 @@ $('sys-form').onsubmit = async (e) => {
   if (!r.ok) { return; }
   banner('System settings saved. A changed device id or validation ' +
     'window needs a reboot; the log level is live.', 'ok');
-  loadConfig();
+  loadConfig('sys');
 };
 
 $('cfg-export').onclick = async () => {
@@ -1666,11 +1685,9 @@ $('cfg-import').onchange = async (e) => {
   const r = await api('POST', '/api/v1/config/import', body);
   e.target.value = '';
   if (r.ok) {
-    const staged = (r.data.staged || []).join(', ');
-    banner('Imported.' + (staged ? ' Staged: ' + staged + '. Confirm to keep it.' : ''),
-      staged ? '' : 'ok',
-      staged ? { label: 'Confirm', run: confirmStaged } : null);
-    loadConfig();
+    banner('Imported.', 'ok');
+    dirty.clear();
+    saved();
   }
 };
 

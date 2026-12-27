@@ -177,10 +177,10 @@ cable out for longer than the limit makes one failed ping enough to fire.
 
 - Fixed 2026-12-27: node table rebuilt under an open menu; the 4 s timer of an
   "ok" banner hid a newer message; Firmware tab without live state.
-- **T** The banner has one place for four things (error, job, staged change,
-  ok): the staged-change text overwrites errors every 3 s and stays after the
-  change expired. One `notice` with one owner.
-- **T** Saving any form reloads all forms and drops unsaved edits elsewhere.
+- Fixed 2026-12-27: a staged change has a bar of its own, driven by
+  `status.staged` only, so it cannot overwrite an error or outlive the change.
+- Fixed 2026-12-27: a form with unsaved edits is `dirty` and only its own save
+  or reload refills it.
 
 ## Not state machines, leave alone
 
