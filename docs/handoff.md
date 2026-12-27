@@ -135,12 +135,13 @@ boards are the same and any board can be last:
 - ADR 0005 decision 4 already asks for the cap at R30; the series resistor
   and the 3V3 caps are new. The core's 5 ms reset pulse is long enough.
 
-### Core rev C12 (branch core-rev-c12, NOT ordered)
+### Core rev C12 (in master since 2026-12-27, NOT ordered)
 
-Checked out in ../granite-core-rev-c12. **12 cores in one JLC order** (user,
+power/pp-48-core-fd in master is C12 now. The cores in hand are batch 2:
+fab files in fab-archive/fd-batch2, KiCad source at commit 428a0c4. **12 cores in one JLC order** (user,
 2026-12-27; for bigger orders another fab is possible, then the BOM needs
 manufacturer part numbers, it only has LCSC numbers). Order sheet with the
-checks before paying: fab-archive/core-c12/README.md on the branch.
+checks before paying: fab-archive/core-c12/README.md.
 
 - C36 10 nF 1 kV across the gap beside L2; R27 10R in series with C13.
 - R304 1k from EXP_RSTN to 3V3 at the chain connector (added 19:02): the bus
@@ -151,12 +152,12 @@ checks before paying: fab-archive/core-c12/README.md on the branch.
   at U2's supply pins. How much this helps is not measured.
 - ERC 0, DRC the known 6, parity 0, isolation 0, 64 BOM lines in stock for
   12 on 2026-12-27. The user has not reviewed the layout. The fab
-  set is on the branch, fab-archive/core-c12/.
+  set is in fab-archive/core-c12/.
 - Copper: power/pp-48-fd/tools/core_c12.py on the batch 2 board after
   fdsync.py. gensch.py core also rewrites firmware/plane-core-fd-pins.toml
   with an old ADR0 comment: revert that file.
-- The core was open in KiCad from this checkout: close it without saving
-  before merging the branch.
+- The worktree ../granite-core-rev-c12 (branch core-rev-c12) can go once the
+  user has closed it in KiCad.
 
 ### Switch supply: cheaper than the DQD50 (user, 2026-12-27, nothing ordered)
 

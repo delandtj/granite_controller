@@ -4,7 +4,7 @@
 cores whose Fly-Buck U2 resets the units' expanders. Not ordered yet.
 
 Upload from `pp-48-core-fd/`: the gerbers zip, the BOM csv and the CPL csv.
-Made with `pcbkit jlcfab` from power/pp-48-core-fd on this branch. If JLC
+Made with `pcbkit jlcfab` from power/pp-48-core-fd. If JLC
 only sells boards in steps of five: 15 boards, 12 assembled if it lets you.
 All 64 BOM lines were in stock for 15 on 2026-12-27; check again on the day.
 
