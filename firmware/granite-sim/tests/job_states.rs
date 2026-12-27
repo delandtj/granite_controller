@@ -10,9 +10,10 @@
 use granite_core::hal::{LinkError, PlaneLink};
 use granite_core::jobs::{JobLog, SubmittedJob};
 use granite_core::msg::{CommandKind, Reply};
+use granite_core::observed::Observed;
 use granite_core::plane::{
-    ClientEvent, FinishedJob, JobId, JobOutcome, NodeCommand, NodeOptions,
-    PlaneClient, PowerState, SlotLatch,
+    ClientEvent, FinishedJob, JobId, JobOutcome, NodeCommand, NodeOptions, PlaneClient, PowerState,
+    SlotLatch,
 };
 use granite_core::{NodeId, Target};
 use granite_proto::{BLK_CTRL, ResultCode, SlotStatus};
@@ -453,3 +454,24 @@ fn an_on_that_fails_on_a_tripped_slot_names_the_latch() {
     );
 }
 
+/// A plane that has just come back has said nothing about its slots yet.
+/// That is not "the slot is empty".
+#[test]
+fn a_verb_right_after_a_plane_returns_is_not_refused() {
+    let mut rig = Rig::new();
+    rig.link
+        .planes
+        .plane_mut(0x31)
+        .expect("0x31")
+        .drop_transactions(2);
+    assert!(rig.run_until(5_000, |r| r.client.plane(0x31).is_none()));
+    assert!(rig.run_until(15_000, |r| r.client.plane(0x31).is_some()));
+    // The dispatcher works from the snapshot, and lets it through too.
+    let mut observed = Observed::new();
+    observed.refresh_planes(&rig.client);
+    let plane = observed.plane(1).expect("plane 1");
+    assert_eq!(plane.ts_ms, 0, "nothing of it was read since it returned");
+    assert!(plane.info_ms != 0);
+    rig.done(NodeCommand::PowerOff { node: 9 }, 5_000);
+    assert!(!rig.rail(9));
+}

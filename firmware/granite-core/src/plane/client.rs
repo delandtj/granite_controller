@@ -62,7 +62,7 @@ use super::intent::{INTENT_SETTLE_MS, IntendedOff, REAPPLY_SETTLE_MS};
 use super::job::{self, Admission, JobAction, JobEnd, JobEvent, JobSpec, JobState, SlotView};
 use super::link::{PlaneErrors, Transactions};
 use super::log::{PlaneLogLine, PlaneLogState};
-use super::model::Plane;
+use super::model::{Plane, SlotReading};
 use super::update::{ImageSource, UpdateEnd, UpdateFailure, UpdateJob, UpdateRefused, UpdateStage};
 use super::{MAX_IN_FLIGHT, node_id, node_location};
 
@@ -205,16 +205,31 @@ struct Job {
     state: JobState,
 }
 
+/// Whether a plane answers at one address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// Nothing has answered here yet: nothing to miss.
+    NeverSeen,
+    /// A plane answers.
+    Present,
+    /// A plane answered and stopped: the controller misses it.
+    Lost,
+    /// It was lost and an operator said to stop missing it. The address
+    /// is scanned on as before.
+    Forgotten,
+}
+
+impl Link {
+    const fn is_present(self) -> bool {
+        matches!(self, Link::Present)
+    }
+}
+
 /// Everything the client knows and schedules for one address.
 #[derive(Debug, Clone)]
 struct PlaneState {
     plane: Plane,
-    /// A plane answers here.
-    present: bool,
-    /// A plane answered here and stopped: the controller is missing one
-    /// it had found. Cleared when the address answers again or when the
-    /// plane is forgotten; a fresh client has nothing to miss.
-    lost: bool,
+    link: Link,
     next_status_ms: u64,
     next_detail_ms: u64,
     next_info_ms: u64,
@@ -260,8 +275,7 @@ impl PlaneState {
     fn new(address: u8, seq: u8) -> Self {
         PlaneState {
             plane: Plane::new(address),
-            present: false,
-            lost: false,
+            link: Link::NeverSeen,
             next_status_ms: 0,
             next_detail_ms: 0,
             next_info_ms: 0,
@@ -433,7 +447,7 @@ impl PlaneClient {
         let raised = link.event_nodes();
         if raised != 0 {
             for (n, state) in self.planes.iter_mut().enumerate() {
-                if raised & (1 << n) != 0 && state.present {
+                if raised & (1 << n) != 0 && state.link.is_present() {
                     state.next_status_ms = state.next_status_ms.min(now_ms);
                 }
             }
@@ -453,7 +467,7 @@ impl PlaneClient {
                 break;
             }
             let i = (self.cursor + step) % MAX_PLANES;
-            if self.planes[i].present {
+            if self.planes[i].link.is_present() {
                 self.service(i, now_ms, link, &mut budget);
             }
         }
@@ -489,7 +503,7 @@ impl PlaneClient {
     /// INFO on every address that has no plane.
     fn scan<L: PlaneLink>(&mut self, now_ms: u64, link: &mut L, budget: &mut u32) {
         for i in 0..MAX_PLANES {
-            if self.planes[i].present {
+            if self.planes[i].link.is_present() {
                 continue;
             }
             if *budget == 0 {
@@ -505,9 +519,8 @@ impl PlaneClient {
             {
                 Ok(n) => {
                     let payload_len = n;
-                    self.planes[i].present = true;
+                    self.planes[i].link = Link::Present;
                     // It answers again: nothing is missing here.
-                    self.planes[i].lost = false;
                     self.planes[i]
                         .plane
                         .apply_info(now_ms, &self.buf[..payload_len]);
@@ -1006,7 +1019,7 @@ impl PlaneClient {
         link: &mut L,
     ) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].present => {
+            Some(n) if self.planes[n as usize].link.is_present() => {
                 self.read_log(n as usize, now_ms, link)
             }
             _ => false,
@@ -1024,7 +1037,7 @@ impl PlaneClient {
     /// address.
     pub fn request_plane_log(&mut self, address: u8) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].present => {
+            Some(n) if self.planes[n as usize].link.is_present() => {
                 self.planes[n as usize].log.request();
                 true
             }
@@ -1050,13 +1063,12 @@ impl PlaneClient {
     fn after_failure(&mut self, i: usize, now_ms: u64) {
         let address = self.planes[i].plane.address;
         self.note_collision(i);
-        if !self.tx.errors(address).is_lost() || !self.planes[i].present {
+        if !self.tx.errors(address).is_lost() || !self.planes[i].link.is_present() {
             return;
         }
-        self.planes[i].present = false;
+        self.planes[i].link = Link::Lost;
         // A plane the controller had found is missing: fault bit 0
         // stays up until it answers again (ADR 0004, Modbus map v2).
-        self.planes[i].lost = true;
         self.planes[i].plane.forget_states();
         self.planes[i].events_due = false;
         self.events.push_back(ClientEvent::PlaneLost { address });
@@ -1201,10 +1213,8 @@ impl PlaneClient {
                     return false;
                 };
                 self.planes[n as usize].plane.node(slot).is_some_and(|s| {
-                    s.summary_ms != 0
-                        && !s.status.intersects(
-                            SlotStatus::ENABLED | granite_proto::SlotStatus::PGD,
-                        )
+                    matches!(s.reading(), SlotReading::Read { status, .. }
+                        if !status.intersects(SlotStatus::ENABLED | SlotStatus::PGD))
                 })
             })
     }
@@ -1215,7 +1225,7 @@ impl PlaneClient {
             let Some(n) = granite_proto::plane_of_address(address) else {
                 return false;
             };
-            if !self.planes[n as usize].present {
+            if !self.planes[n as usize].link.is_present() {
                 return false;
             }
         }
@@ -1224,7 +1234,7 @@ impl PlaneClient {
                 return false;
             };
             let state = &self.planes[n as usize];
-            if !state.present {
+            if !state.link.is_present() {
                 return false;
             }
             if !state
@@ -1248,16 +1258,10 @@ impl PlaneClient {
             // plane answers, and it is the plane that says "not
             // present" if the slot is empty. A node the client has read
             // and knows is absent fails here, without a write.
-            let read = state
-                .plane
-                .node(slot)
-                .is_some_and(|node| node.summary_ms != 0 || node.detail_ms != 0);
-            if read
-                && state
-                    .plane
-                    .node(slot)
-                    .is_some_and(|node| !node.is_present())
-            {
+            let absent = state.plane.node(slot).is_some_and(|node| {
+                matches!(node.reading(), SlotReading::Read { .. }) && !node.is_present()
+            });
+            if absent {
                 return false;
             }
         }
@@ -1927,7 +1931,7 @@ impl PlaneClient {
     pub fn update_candidates(&self, version: Version) -> Vec<u8> {
         self.planes
             .iter()
-            .filter(|s| s.present && s.plane.firmware != version)
+            .filter(|s| s.link.is_present() && s.plane.firmware != version)
             .map(|s| s.plane.address)
             .collect()
     }
@@ -1949,7 +1953,7 @@ impl PlaneClient {
             return Err(UpdateRefused::PlaneAbsent);
         };
         let state = &self.planes[n as usize];
-        if !state.present {
+        if !state.link.is_present() {
             return Err(UpdateRefused::PlaneAbsent);
         }
         if image.size() == 0 {
@@ -2052,12 +2056,12 @@ impl PlaneClient {
 
     /// Every plane that answers, lowest address first.
     pub fn planes(&self) -> impl Iterator<Item = &Plane> {
-        self.planes.iter().filter(|s| s.present).map(|s| &s.plane)
+        self.planes.iter().filter(|s| s.link.is_present()).map(|s| &s.plane)
     }
 
     /// How many planes answer.
     pub fn present_count(&self) -> usize {
-        self.planes.iter().filter(|s| s.present).count()
+        self.planes.iter().filter(|s| s.link.is_present()).count()
     }
 
     /// The addresses that answer.
@@ -2076,7 +2080,7 @@ impl PlaneClient {
     pub fn lost_addresses(&self) -> Vec<u8> {
         self.planes
             .iter()
-            .filter(|s| s.lost && !s.present)
+            .filter(|s| s.link == Link::Lost)
             .map(|s| s.plane.address)
             .collect()
     }
@@ -2088,8 +2092,8 @@ impl PlaneClient {
     /// purpose. True when there was something to forget.
     pub fn forget_plane(&mut self, address: u8) -> bool {
         match granite_proto::plane_of_address(address) {
-            Some(n) if self.planes[n as usize].lost => {
-                self.planes[n as usize].lost = false;
+            Some(n) if self.planes[n as usize].link == Link::Lost => {
+                self.planes[n as usize].link = Link::Forgotten;
                 true
             }
             _ => false,
@@ -2100,7 +2104,7 @@ impl PlaneClient {
     pub fn plane(&self, address: u8) -> Option<&Plane> {
         let n = granite_proto::plane_of_address(address)?;
         let state = &self.planes[n as usize];
-        state.present.then_some(&state.plane)
+        state.link.is_present().then_some(&state.plane)
     }
 
     /// Every node of every answering plane whose unit is on the chain

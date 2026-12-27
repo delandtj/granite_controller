@@ -198,6 +198,24 @@ pub const POWERED_WHILE_OFF_MS: u64 = 1_000;
 /// and below any motherboard's standby draw.
 pub const DEFAULT_HOST_DETECT_DW: u16 = 30;
 
+/// What the client holds of a slot's state.
+///
+/// A slot that was not read says nothing: it is not off, not empty and
+/// not free of faults. Whoever asks about the status word goes through
+/// here, so that question cannot be skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotReading {
+    /// Nothing since the plane was found.
+    Unread,
+    /// The newest status word, from SUMMARY or from SLOT.
+    Read {
+        /// When it arrived \[ms\].
+        at_ms: u64,
+        /// The status word.
+        status: SlotStatus,
+    },
+}
+
 /// One node: a slot on a plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Node {
@@ -287,6 +305,17 @@ impl Node {
         self.slot / 2
     }
 
+    /// What the client holds of the slot's state.
+    pub fn reading(&self) -> SlotReading {
+        match self.summary_ms.max(self.detail_ms) {
+            0 => SlotReading::Unread,
+            at_ms => SlotReading::Read {
+                at_ms,
+                status: self.status,
+            },
+        }
+    }
+
     /// True for a node that exists and should appear in a state
     /// payload: its unit is on the chain and a module answered.
     pub const fn is_present(&self) -> bool {
@@ -307,6 +336,11 @@ impl Node {
         self.host_seen = false;
         self.powered_while_off_since_ms = 0;
         self.powered_while_off = false;
+        // Read by nobody since: whoever waits for a reading waits for a
+        // new one, and a limit the plane reported may be gone.
+        self.summary_ms = 0;
+        self.detail_ms = 0;
+        self.retry_limit = false;
     }
 
     /// Age the `!ENABLED` with `PGD` dwell against a status word that
@@ -845,6 +879,7 @@ impl Plane {
     /// and the last telemetry stay for a reader to look at.
     pub fn forget_states(&mut self) {
         self.flags = StatusFlags::NONE;
+        self.status_ms = 0;
         for node in &mut self.nodes {
             node.forget();
         }
@@ -962,6 +997,45 @@ mod tests {
         plane.forget_states();
         assert_eq!(plane.nodes[0].power, PowerState::Unknown);
         assert_eq!(plane.nodes[0].id, 1);
+    }
+
+    /// A plane that went away and came back starts over: what it said
+    /// before is not a reading of now, and the retry limit it reported
+    /// may be long gone.
+    #[test]
+    fn a_plane_that_was_lost_has_nothing_read() {
+        let mut plane = plane_with_unit_0();
+        plane.apply_status(90, &[]);
+        plane.apply_summary(
+            100,
+            &payload(|w| {
+                let _ = SlotSummary {
+                    slot: 0,
+                    status: SlotStatus::PRESENT,
+                    volts: 4_800,
+                    amps: 0,
+                    watts: 0,
+                    led: LedMode::Off,
+                }
+                .encode(w);
+            }),
+        );
+        plane.note_retry_limit(0);
+        assert_eq!(plane.nodes[0].power, PowerState::Fault);
+        assert_eq!(
+            plane.nodes[0].reading(),
+            SlotReading::Read {
+                at_ms: 100,
+                status: SlotStatus::PRESENT
+            }
+        );
+        assert_eq!(plane.nodes[1].reading(), SlotReading::Unread);
+
+        plane.forget_states();
+        assert_eq!(plane.nodes[0].reading(), SlotReading::Unread);
+        assert!(!plane.nodes[0].retry_limit);
+        assert_eq!(plane.status_ms, 0);
+        assert_eq!(plane.nodes[0].telemetry.volts, 4_800, "for a reader");
     }
 
     #[test]

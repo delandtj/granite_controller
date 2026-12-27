@@ -757,7 +757,10 @@ mod tests {
         to: JobState,
         action: Option<JobAction>,
     ) {
-        let what = alloc::format!("{} {from:?} {event:?} -> {to:?} {action:?}", spec.command.verb());
+        let what = alloc::format!(
+            "{} {from:?} {event:?} -> {to:?} {action:?}",
+            spec.command.verb()
+        );
         if matches!(from, JobState::Done(_)) {
             assert_eq!((to, action), (from, None), "Done was left: {what}");
             return;
@@ -792,7 +795,10 @@ mod tests {
                 assert_eq!(end.outcome, JobOutcome::Failed, "{what}");
             }
             assert!(!(end.latched.is_some() && end.no_host_light), "{what}");
-            assert!(!end.no_host_light || spec.command.waits_for_light(), "{what}");
+            assert!(
+                !end.no_host_light || spec.command.waits_for_light(),
+                "{what}"
+            );
         }
     }
 
