@@ -442,7 +442,9 @@ build requires one, still applies.
 - One heavy user at a time (ADR 0001 component 27): the pull holds the
   memory gate for its whole duration, so a second update and any block
   switch page read are refused as `busy` until it is done. A pull that
-  cannot get the gate within 20 s fails as `busy` itself.
+  cannot get the gate within 20 s is refused as `busy`: its ack says so,
+  and the event is `action_failed` with that command's id, so the update
+  that is running is not reported as failed.
 - Progress events (`kind:"ota"`): `started`, `downloading` (every 10 %
   or 256 KiB), `verified` or `failed`; after the reboot
   `pending_verify`, then `valid`, or `rolled_back` / `failed`.

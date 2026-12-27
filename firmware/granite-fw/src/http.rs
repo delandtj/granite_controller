@@ -54,7 +54,7 @@ use granite_core::api::{
     OtaSink, Platform, Rng, Store, StreamKind, UploadOutcome,
 };
 use granite_core::config::Config;
-use granite_core::msg::{Command, End, Event, EventKind, Reply};
+use granite_core::msg::{Command, Event, Reply};
 use granite_core::observed::Observed;
 
 use crate::platform::EventBus;
@@ -290,52 +290,12 @@ fn wait_outcome(completions: &Receiver<Event>, pending: &PendingWait) -> Option<
 /// The final ack carried by `event`, if that event is command `id`
 /// finishing.
 ///
-/// The same rule as the MQTT ack (`mqtt::resolve_from_event`), so both
+/// The same mapping as the MQTT ack (`granite_core::acks`), so both
 /// transports report the same outcome for the same command. A plane job
 /// reports once, when it is done (ADR 0004 decision 6), so there is no
 /// intermediate step to skip.
 fn finished_reply(event: &Event, id: &str) -> Option<Reply> {
-    match &event.kind {
-        EventKind::ActionDone {
-            id: done,
-            result,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } if done == id => Some(
-            Reply::ok(id, result.clone())
-                .with_end(End {
-                    outcome: *outcome,
-                    code: *code,
-                    latch: *latch,
-                })
-                .with_hard_cut(*hard_cut)
-                .with_rail_cut(*rail_cut),
-        ),
-        EventKind::ActionFailed {
-            id: failed,
-            error,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } if failed == id => Some(
-            Reply::err(id, error.clone())
-                .with_end(End {
-                    outcome: *outcome,
-                    code: *code,
-                    latch: *latch,
-                })
-                .with_hard_cut(*hard_cut)
-                .with_rail_cut(*rail_cut),
-        ),
-        _ => None,
-    }
+    granite_core::acks::end_of_action(&event.kind).filter(|reply| reply.id == id)
 }
 
 /// Everything the HTTP task needs. Cheap to clone: everything is an
@@ -1056,7 +1016,7 @@ fn write_response(
 mod tests {
     use super::*;
     use granite_core::api::Dispatcher as _;
-    use granite_core::msg::{CommandKind, Outcome};
+    use granite_core::msg::{CommandKind, EventKind, Outcome};
 
     fn done(id: &str, result: &str) -> Event {
         Event::new(

@@ -5,6 +5,8 @@
 //! holds everything that can be reasoned about and tested without
 //! hardware:
 //!
+//! - [`acks`]: the acks a transport still owes, whichever of reply and
+//!   completion it reads first.
 //! - [`api`]: the HTTP route table, transport-agnostic, with the traits
 //!   the platform fills in (network, identity, OTA, randomness).
 //! - [`hal`]: the traits the ESP-IDF binary (and the host simulator)
@@ -47,6 +49,7 @@
 
 extern crate alloc;
 
+pub mod acks;
 pub mod api;
 pub mod boot;
 pub mod config;

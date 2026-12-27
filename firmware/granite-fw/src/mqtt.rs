@@ -34,10 +34,12 @@
 //!
 //! An actuator action answers the dispatcher's channel immediately with
 //! `accepted`; the ADR wants the ack published when the action *finishes*.
-//! So an accepted actuator command becomes a [`Pending`] entry that is
+//! So an accepted actuator command stays in [`Pending`] until it is
 //! resolved by the matching `action_done` / `action_failed` event from the
 //! event bus. Commands that finish inside the dispatcher (`config_get`,
 //! `rule_ack`, ...) are acked straight from the reply.
+//! Which of the two is read first does not matter: the state machine is
+//! `granite_core::acks`.
 //!
 //! The entry remembers the plane job of the `accepted` reply, so the
 //! completion ack carries the same `job` (ADR 0004 decision 6, "Acks"),
@@ -153,14 +155,14 @@ use esp_idf_svc::sys::{
 use esp_idf_svc::tls::X509;
 use serde_json::Value;
 
+use granite_core::acks::{AckBook, Answer, OnAccepted};
 use granite_core::config::{Config, NodesCfg, Secrets};
 use granite_core::dispatch::ack_timeout_ms;
 use granite_core::hal::BootReason;
 use granite_core::msg::{
-    Command, CommandKind, End, Event, EventKind, LWT_PAYLOAD, Reply, State, Status, Topics,
+    Command, Event, LWT_PAYLOAD, Reply, State, Status, Topics,
 };
 use granite_core::observed::{Observed, Stamped};
-use granite_core::plane::JobId;
 
 use crate::platform::logring::LogRecord;
 
@@ -191,16 +193,15 @@ const ERROR_IDLE_PASSES: usize = 12;
 /// Longest the worker waits for the dispatcher to answer a command.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Longest the worker waits for a command that finishes by restarting
-/// the board (`ota`, `reboot`, `factory_reset`) before it gives up on
-/// the ack.
+/// Longest the worker waits for an accepted `ota` pull before it gives up
+/// on the ack. (`reboot` and `factory_reset` are acked when accepted.)
 ///
 /// An accepted *plane* job gets no fixed deadline: it gets
 /// `granite_core::dispatch::ack_timeout_ms` for the command and the
 /// node settings it was submitted with, which covers the longest
 /// sequence those settings allow (a `t_soft_off_s` of an hour included)
 /// plus the plane client's own margin.
-pub const RESTART_TIMEOUT: Duration = Duration::from_secs(600);
+pub const OTA_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Reconnect ladder, in seconds (ADR component 7: 1 s to 60 s).
 const BACKOFF_MIN_S: u64 = 1;
@@ -583,33 +584,9 @@ const fn qos_of(qos: u8) -> QoS {
 // Pending acks
 // ---------------------------------------------------------------------
 
-/// One command the worker still owes an ack for.
-struct Pending {
-    /// Command id, which is also the ack topic leaf.
-    id: String,
-    /// What was asked, for the commands whose completion is not an
-    /// actuator event (`ota`, `reboot`, `factory_reset`).
-    action: CommandKind,
-    /// The dispatcher's reply channel, until it answered.
-    reply: Option<Receiver<Reply>>,
-    /// The plane job the dispatcher accepted it as, so the completion
-    /// ack carries the same `job` the `accepted` reply did.
-    job: Option<JobId>,
-    /// Monotonic deadline.
-    deadline_ms: u64,
-    /// How long the action itself may take once it is accepted \[ms\],
-    /// from the command and the node settings it was submitted with
-    /// (`granite_core::dispatch::ack_timeout_ms`).
-    action_timeout_ms: u64,
-}
-
-impl Pending {
-    /// True once the dispatcher said "accepted" and the ack is waiting
-    /// for the action to finish.
-    const fn awaiting_completion(&self) -> bool {
-        self.reply.is_none()
-    }
-}
+/// The acks the worker owes, each with the dispatcher's reply channel
+/// (`granite_core::acks` is the state machine).
+type Pending = AckBook<Receiver<Reply>>;
 
 // ---------------------------------------------------------------------
 // The worker
@@ -702,7 +679,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     );
 
     let cmd_topic = topics.cmd();
-    let mut pending: Vec<Pending> = Vec::new();
+    let mut pending = Pending::new();
     let mut held: VecDeque<Event> = VecDeque::new();
     let mut held_dropped = 0u32;
     let mut session = false;
@@ -829,7 +806,9 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
                     if session {
                         publish_json(&mut client, &topics.event(), qos, false, &event);
                     }
-                    resolve_from_event(&event, &mut client, &topics, qos, &mut pending, session);
+                    if let Some(ack) = pending.event(&event.kind, now) {
+                        publish_ack(&mut client, &topics, qos, &ack, session);
+                    }
                     if !session {
                         if held.len() == HELD_EVENTS {
                             held.pop_front();
@@ -1148,7 +1127,7 @@ fn on_command(
     topics: &Topics,
     qos: QoS,
     commands: &mut CommandFn,
-    pending: &mut Vec<Pending>,
+    pending: &mut Pending,
     nodes: &NodesCfg,
 ) {
     let text = match core::str::from_utf8(data) {
@@ -1187,20 +1166,13 @@ fn on_command(
     // What the action may take once it is accepted comes from the
     // command and the node settings, not from a constant: a node with a
     // long soft-off window keeps its ack waiting that long.
-    let action_timeout_ms = match cmd.action {
-        CommandKind::Ota | CommandKind::Reboot | CommandKind::FactoryReset => {
-            RESTART_TIMEOUT.as_millis() as u64
-        }
-        _ => ack_timeout_ms(&cmd, nodes),
-    };
-    pending.push(Pending {
-        id: cmd.id.clone(),
-        action: cmd.action,
-        reply: Some(reply_rx),
-        job: None,
-        deadline_ms: now_ms() + REPLY_TIMEOUT.as_millis() as u64,
-        action_timeout_ms,
-    });
+    let rule = OnAccepted::of(
+        cmd.action,
+        ack_timeout_ms(&cmd, nodes),
+        OTA_TIMEOUT.as_millis() as u64,
+    );
+    let reply_ms = REPLY_TIMEOUT.as_millis() as u64;
+    pending.open(&cmd, rule, reply_ms, reply_rx, now_ms());
 }
 
 /// The `id` of a payload that did not parse as a command.
@@ -1218,166 +1190,16 @@ fn resolve_pending(
     client: &mut EspMqttClient<'static>,
     topics: &Topics,
     qos: QoS,
-    pending: &mut Vec<Pending>,
+    pending: &mut Pending,
     session: bool,
     now: u64,
 ) {
-    let mut done: Vec<Reply> = Vec::new();
-    pending.retain_mut(|p| {
-        if let Some(rx) = p.reply.as_ref() {
-            match rx.try_recv() {
-                Ok(reply) => {
-                    // "accepted" means the actuator queued it; the ack
-                    // the ADR wants goes out when the action finishes.
-                    let queued = reply.ok && reply.result.as_deref() == Some("accepted");
-                    // A reboot or a factory reset completes by restarting
-                    // the board, so "accepted" is the last word there is.
-                    if queued && matches!(p.action, CommandKind::Reboot | CommandKind::FactoryReset) {
-                        done.push(Reply::ok(&p.id, "rebooting"));
-                        return false;
-                    }
-                    // A switch verb is handed to the switch worker, which
-                    // reports through `switch_*` events and never sends
-                    // `action_done`: "accepted" is the ack (ADR 0006
-                    // component 21). A probe scan is the same: the sense
-                    // task walks the bus and the result lands in
-                    // `state.probes` and the log, with no `action_done`.
-                    if queued
-                        && (p.action.is_switch_verb() || p.action == CommandKind::ProbeScan)
-                    {
-                        done.push(reply);
-                        return false;
-                    }
-                    if queued {
-                        // Remember the job so the completion ack can
-                        // carry it, and give the action the time its
-                        // own settings ask for.
-                        p.job = reply.job;
-                        p.reply = None;
-                        p.deadline_ms = now + p.action_timeout_ms;
-                        return true;
-                    }
-                    done.push(reply);
-                    return false;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    done.push(Reply::err(&p.id, "the controller task dropped the command"));
-                    return false;
-                }
-            }
-        }
-        if now >= p.deadline_ms {
-            let why = if p.awaiting_completion() {
-                "the action did not finish in time"
-            } else {
-                "the controller task did not answer in time"
-            };
-            let reply = Reply::err(&p.id, why);
-            done.push(match p.job {
-                Some(job) => reply.with_job(job),
-                None => reply,
-            });
-            return false;
-        }
-        true
+    let due = pending.poll(now, |rx| match rx.try_recv() {
+        Ok(reply) => Answer::Reply(reply),
+        Err(TryRecvError::Empty) => Answer::Empty,
+        Err(TryRecvError::Disconnected) => Answer::Gone,
     });
-    for reply in &done {
+    for reply in &due {
         publish_ack(client, topics, qos, reply, session);
-    }
-}
-
-/// An `action_done` or `action_failed` event is the completion an
-/// accepted plane job was waiting for (ADR 0004 decision 6); an `ota`
-/// outcome is the completion of an `ota` command.
-fn resolve_from_event(
-    event: &Event,
-    client: &mut EspMqttClient<'static>,
-    topics: &Topics,
-    qos: QoS,
-    pending: &mut Vec<Pending>,
-    session: bool,
-) {
-    let reply = match &event.kind {
-        // A plane job reports once, when it is done, so there is no
-        // intermediate step to skip here.
-        EventKind::ActionDone {
-            id,
-            result,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } => Reply::ok(id, result.clone())
-            .with_end(End {
-                outcome: *outcome,
-                code: *code,
-                latch: *latch,
-            })
-            .with_hard_cut(*hard_cut)
-            .with_rail_cut(*rail_cut),
-        // A failed job carries the cut flags too: a `force_off` with
-        // escalation `none` ends `failed` with the rail down, and the
-        // ack is the only place the operator sees it (ADR 0004,
-        // "`force_off` always ends with the rail down").
-        EventKind::ActionFailed {
-            id,
-            error,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } => Reply::err(id, error.clone())
-            .with_end(End {
-                outcome: *outcome,
-                code: *code,
-                latch: *latch,
-            })
-            .with_hard_cut(*hard_cut)
-            .with_rail_cut(*rail_cut),
-        // An `ota` pull ends in `verified` (then a reboot) or `failed`;
-        // neither event carries the command id, and only one pull runs.
-        EventKind::Ota { phase, detail, .. } if phase == "verified" || phase == "failed" => {
-            let mut done: Vec<Reply> = Vec::new();
-            pending.retain(|p| {
-                if p.awaiting_completion() && p.action == CommandKind::Ota {
-                    done.push(if phase == "verified" {
-                        Reply::ok(&p.id, "verified, rebooting into the new image")
-                    } else {
-                        Reply::err(&p.id, detail.clone().unwrap_or_else(|| String::from("ota failed")))
-                    });
-                    return false;
-                }
-                true
-            });
-            for reply in &done {
-                publish_ack(client, topics, qos, reply, session);
-            }
-            return;
-        }
-        _ => return,
-    };
-    // The completion ack carries the same `job` the `accepted` reply
-    // did (ADR 0004 decision 6, "Acks"), so a client can match the two
-    // without keeping the command id.
-    let mut job = None;
-    let before = pending.len();
-    pending.retain(|p| {
-        let mine = p.awaiting_completion() && p.id == reply.id;
-        if mine {
-            job = p.job;
-        }
-        !mine
-    });
-    if pending.len() != before {
-        let reply = match job {
-            Some(job) => reply.with_job(job),
-            None => reply,
-        };
-        publish_ack(client, topics, qos, &reply, session);
     }
 }

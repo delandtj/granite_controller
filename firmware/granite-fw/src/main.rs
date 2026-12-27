@@ -750,7 +750,7 @@ fn dispatcher<L: PlaneLink>(
                             faults.fetch_and(!fault_bits::CONFIG_FALLBACK, Ordering::Relaxed);
                         }
                     }
-                    apply_effect(&platform, &cfg, effect);
+                    apply_effect(&platform, &cfg, &cmd, effect);
                 }
                 if cfg != before {
                     push_pending = true;
@@ -1123,6 +1123,7 @@ fn push_sense_cfg(cfg: &granite_core::config::Config) {
 fn apply_effect(
     platform: &Arc<Platform>,
     cfg: &granite_core::config::Config,
+    cmd: &Command,
     effect: SideEffect,
 ) {
     match effect {
@@ -1196,6 +1197,8 @@ fn apply_effect(
         },
         SideEffect::Ota { url, sha256 } => {
             let platform = Arc::clone(platform);
+            let refused = (Arc::clone(&platform), cmd.id.clone());
+            let id = cmd.id.clone();
             let spawned = platform::spawn(c"ota-pull", 10240, move || {
                 let ca = platform.config().mqtt.ca_pem;
                 // No web sessions while the image comes in (ADR 0001
@@ -1221,6 +1224,14 @@ fn apply_effect(
                         ));
                         platform::ota::reboot_into_new_image();
                     }
+                    // Turned down before it began, because another update or
+                    // a switch read holds the memory. An `ota failed` event
+                    // names no command, so it would read as the end of the
+                    // update that is running; this one goes by its id.
+                    Err(e @ platform::ota::OtaError::Busy(_)) => {
+                        log::warn!("ota pull {id} refused: {e}");
+                        platform.publish(ota_refused(&id, e.to_string()));
+                    }
                     Err(e) => {
                         log::error!("ota pull failed: {e}");
                         platform.publish(Event::new(
@@ -1236,6 +1247,8 @@ fn apply_effect(
             });
             if let Err(e) = spawned {
                 log::error!("ota: pull thread could not start: {e}");
+                let (platform, id) = refused;
+                platform.publish(ota_refused(&id, format!("the update could not start: {e}")));
             }
         }
         // The commit-confirm cycle from a transport that is not the
@@ -1708,6 +1721,24 @@ fn config_event(section: Section, change: &str, detail: Option<String>) -> Event
             section: Some(section),
             change: change.to_string(),
             detail,
+        },
+    )
+}
+
+/// An `ota` command that never started an update.
+fn ota_refused(id: &str, error: String) -> Event {
+    Event::new(
+        platform::now_ms(),
+        EventKind::ActionFailed {
+            id: String::from(id),
+            node: None,
+            action: granite_core::msg::CommandKind::Ota,
+            error,
+            outcome: granite_core::msg::Outcome::Refused,
+            code: None,
+            latch: None,
+            hard_cut: false,
+            rail_cut: false,
         },
     )
 }
