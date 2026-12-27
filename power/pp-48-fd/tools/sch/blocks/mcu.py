@@ -182,12 +182,18 @@ def block(N=2, tile=True):
     for net, xr in (("SWDIO", 192 * G), ("SWCLK", 190 * G)):     # U3 -> J5 (down) and J6 (across)
         b.wire(net, [("U3", inv[net]), (xr, pin(inv[net])[1]), ("J5", "2" if net == "SWDIO" else "4")])
         b.wire(net, [(xr, pin(inv[net])[1]), ("J6", "2" if net == "SWDIO" else "4")])
-        b.name(net, (X + 16 * G, pin(inv[net])[1]))
+        b.tie(net, (X + 16 * G, pin(inv[net])[1]), 0)          # a tie, not a name: J7 joins by label
     b.wire("NRST", [("J5", "3"), (j.pin_xy("3")[0], 132 * G)])
     b.tie("NRST", (j.pin_xy("3")[0], 132 * G), 90)
     b.wire("NRST", [("J6", "10"), (202 * G, j6.pin_xy("10")[1])])
     b.tie("NRST", (202 * G, j6.pin_xy("10")[1]), 180)
     b.tie("NRST", (118 * G, pin("10")[1]), 0)
+    # the same SWD on plain 2.54 mm holes (single wires from a stick probe), not fitted
+    b.sym("J7", "Connector_Generic:Conn_01x05", "SWD", "Connector_PinHeader_2.54mm:PinHeader_1x05_P2.54mm_Vertical",
+          {"1": "NRST", "2": "SWCLK", "3": "SWDIO", "4": "GND", "5": "+3V3"}, at=(226 * G, 150 * G), dnp=True,
+          desc="SWD on 2.54 mm: flash with 48 V off, 3.3 V from the probe")
+    for num, net in (("1", "NRST"), ("2", "SWCLK"), ("3", "SWDIO")):
+        b.tie(net, ("J7", num), 180)
 
     # ---------------------------------------------------------- signal pins: ports for the sheet's nets, labels for
     # the local ones (straps, U5's SPI), on whichever side the pin is
