@@ -134,9 +134,10 @@ boards are the same and any board can be last:
 
 ### Core rev C12 (branch core-rev-c12, NOT ordered)
 
-Checked out in ../granite-core-rev-c12. The user needs 12 cores and wants to
-order soon; latest order date not known. Recommendation given, not decided:
-make 2 first, the other 10 once those pass the touch test.
+Checked out in ../granite-core-rev-c12. **12 cores in one JLC order** (user,
+2026-12-27; for bigger orders another fab is possible, then the BOM needs
+manufacturer part numbers, it only has LCSC numbers). Order sheet with the
+checks before paying: fab-archive/core-c12/README.md on the branch.
 
 - C36 10 nF 1 kV across the gap beside L2; R27 10R in series with C13.
 - R304 1k from EXP_RSTN to 3V3 at the chain connector (added 19:02): the bus
@@ -146,8 +147,8 @@ make 2 first, the other 10 once those pass the touch test.
 - Layout: SW2 had a 25 mm ring on B around U2 to reach R13, gone now; C12
   at U2's supply pins. How much this helps is not measured.
 - ERC 0, DRC the known 6, parity 0, isolation 0, 64 BOM lines in stock for
-  12 on 2026-12-27. The user has not reviewed the layout. No fab set in the
-  repo yet (pcbkit jlcfab makes it).
+  12 on 2026-12-27. The user has not reviewed the layout. The fab
+  set is on the branch, fab-archive/core-c12/.
 - Copper: power/pp-48-fd/tools/core_c12.py on the batch 2 board after
   fdsync.py. gensch.py core also rewrites firmware/plane-core-fd-pins.toml
   with an old ADR0 comment: revert that file.
