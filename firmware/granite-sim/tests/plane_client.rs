@@ -1414,11 +1414,21 @@ fn an_expander_that_resets_mid_run_is_noticed_and_undone() {
         "and the slot is off again: {:?}",
         harness.node(3).power
     );
+    // The other slot of the unit lost nothing, so there is no `pgd_lost`
+    // to make the client fetch the log by itself: ask for it.
+    assert!(!harness.saw(|e| matches!(
+        e,
+        ClientEvent::Node {
+            kind: EventKind::PgdLost,
+            ..
+        }
+    )));
+    assert!(harness.client.request_plane_log(0x30));
     assert!(
-        harness
+        harness.run_until(5_000, |h| h
             .log_lines(0x30)
             .iter()
-            .any(|(_, text)| text == "unit reset seen 1"),
+            .any(|(_, text)| text == "unit reset seen 1")),
         "with the reason in its log: {:?}",
         harness.log_lines(0x30)
     );

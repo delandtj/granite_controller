@@ -15,7 +15,7 @@
 //!
 //! What this needs to become real: plane-boot (embassy-boot-stm32 with
 //! the IWDG fed through the swap), the memory.x split of ADR 0002
-//! decision 2, and embassy-boot's `FirmwareUpdater` behind these six
+//! decision 2, and embassy-boot's `FirmwareUpdater` behind these seven
 //! methods.
 
 use plane_logic::device::{DevResult, DeviceError, UpdateStore};
@@ -41,6 +41,10 @@ impl UpdateStore for NoUpdates {
     }
 
     fn mark_swap(&mut self) -> DevResult<()> {
+        Err(DeviceError::Storage)
+    }
+
+    fn unmark_swap(&mut self) -> DevResult<()> {
         Err(DeviceError::Storage)
     }
 

@@ -30,6 +30,9 @@
 //!   hands them to nobody here.
 //! - Bus-off: automatic, in the chip (ADR 0005 decision 8). The
 //!   transport counts the transitions and reports them in STATUS 0x1D.
+//! - A chip that loses its configuration (a brown-out of its own, a system
+//!   error) is noticed within a second and configured again
+//!   ([`plane_logic::can_link::ChipLink`]).
 
 use embassy_stm32::exti::{self, ExtiInput};
 use embassy_stm32::interrupt::typelevel::EXTI0_1;
@@ -38,10 +41,10 @@ use embassy_stm32::mode::Blocking;
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Peri, bind_interrupts};
-use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
+use embassy_time::{Delay, Duration, Instant, with_timeout};
 use embedded_hal_bus::spi::{DeviceError, ExclusiveDevice};
 use mcp2518fd::Mcp2518fd;
-use plane_logic::can_link::{CanFrames, CanLink, RawFrame, TxError};
+use plane_logic::can_link::{CanFrames, CanLink, ChipLink, RawFrame, TxError};
 
 use crate::PlaneMutex;
 use crate::pins;
@@ -63,11 +66,6 @@ const SPI_HZ: u32 = 8_000_000;
 /// polling costs a tenth of that and buys an RX FIFO that cannot sit
 /// full because one edge was missed.
 const IDLE_MS: u64 = 2;
-
-/// How long the task waits before it tries the chip again after a
-/// failed configuration (no chip fitted, a broken solder joint, a
-/// crystal that is not running).
-const RETRY_MS: u64 = 500;
 
 /// The SPI device the driver sees: SPI1 with a software nCS.
 type Device = ExclusiveDevice<Spi<'static, Blocking, Master>, Output<'static>, Delay>;
@@ -149,37 +147,8 @@ pub async fn task(plane: &'static PlaneMutex, node: u8, parts: LinkParts) {
     // keeps the line defined if R34 is ever missing.
     let mut int = ExtiInput::new(parts.int, parts.exti, Pull::Up, Irqs);
 
-    // One configuration, from the ADR: 40 MHz crystal, 500 kbit/s
-    // nominal at 80 %, 2 Mbit/s data at 75 %, TDC on, one TX and one RX
-    // FIFO, and an acceptance filter on this plane's node id.
-    loop {
-        match can.chip.init(&mcp2518fd::Config::for_node(node), &mut Delay) {
-            Ok(_variant) => {
-                defmt::info!("MCP2518FD up, node {}", node);
-                break;
-            }
-            Err(e) => {
-                // Nothing else to do: the plane runs its slots without a
-                // controller (ADR 0001), the heartbeat keeps blinking
-                // and the bus task keeps feeding the watchdog.
-                use mcp2518fd::mcp251xfd::Error as D;
-                let what = match &e {
-                    mcp2518fd::Error::Driver(D::Spi(_)) => "spi",
-                    mcp2518fd::Error::Driver(D::CommunicationCheckFailed) => "ram echo (no SPI answer)",
-                    mcp2518fd::Error::Driver(D::ClockNotReady) => "clock not ready (crystal)",
-                    mcp2518fd::Error::Driver(D::ModeChangeTimeout) => "mode change timeout",
-                    mcp2518fd::Error::Driver(D::NotInConfigMode) => "not in config mode",
-                    mcp2518fd::Error::Driver(D::InvalidConfig(_)) => "invalid config",
-                    mcp2518fd::Error::Driver(_) => "other driver error",
-                    _ => "facade error",
-                };
-                defmt::error!("MCP2518FD not configured ({}), retrying", what);
-                Timer::after(Duration::from_millis(RETRY_MS)).await;
-            }
-        }
-    }
-
     let mut link: CanLink = CanLink::new(node);
+    let mut chip = ChipLink::new(Instant::now().as_millis() as u32);
 
     loop {
         // Both arms of this yield, whatever nINT is doing (see the
@@ -191,6 +160,27 @@ pub async fn task(plane: &'static PlaneMutex, node: u8, parts: LinkParts) {
         .await;
 
         let now_ms = Instant::now().as_millis() as u32;
+        if chip.check_due(now_ms) {
+            chip = chip.step(now_ms, matches!(can.chip.is_configured(), Ok(true)));
+            if !chip.is_up() {
+                defmt::error!("MCP2518FD lost its configuration");
+                // Best effort: a chip in another mode may ignore RESET.
+                let _ = can.chip.leave_bus(&mut Delay);
+                // What was half received went with the chip's FIFO.
+                link.clear();
+            }
+        }
+        if chip.init_due(now_ms) {
+            let up = configure(&mut can, node);
+            chip = chip.step(Instant::now().as_millis() as u32, up);
+        }
+        if !chip.is_up() {
+            // The plane runs its slots without a controller (ADR 0001):
+            // the heartbeat keeps blinking and the bus task keeps
+            // feeding the watchdog.
+            continue;
+        }
+
         let mut plane = plane.lock().await;
         link.poll(now_ms, &mut plane, &mut can);
         plane.set_can_errors(link.can_errors());
@@ -198,4 +188,29 @@ pub async fn task(plane: &'static PlaneMutex, node: u8, parts: LinkParts) {
         // pattern follows an update: publish what the plane wants now.
         status::publish(&plane);
     }
+}
+
+/// Configure the chip. One configuration, from the ADR: 40 MHz crystal,
+/// 500 kbit/s nominal at 80 %, 2 Mbit/s data at 75 %, TDC on, one TX and
+/// one RX FIFO, and an acceptance filter on this plane's node id.
+fn configure(can: &mut Mcp, node: u8) -> bool {
+    use mcp2518fd::mcp251xfd::Error as D;
+    let what = match can.chip.init(&mcp2518fd::Config::for_node(node), &mut Delay) {
+        Ok(_variant) => {
+            defmt::info!("MCP2518FD up, node {}", node);
+            return true;
+        }
+        Err(mcp2518fd::Error::Driver(e)) => match e {
+            D::Spi(_) => "spi",
+            D::CommunicationCheckFailed => "ram echo (no SPI answer)",
+            D::ClockNotReady => "clock not ready (crystal)",
+            D::ModeChangeTimeout => "mode change timeout",
+            D::NotInConfigMode => "not in config mode",
+            D::InvalidConfig(_) => "invalid config",
+            _ => "other driver error",
+        },
+        Err(_) => "facade error",
+    };
+    defmt::error!("MCP2518FD not configured ({}), retrying", what);
+    false
 }

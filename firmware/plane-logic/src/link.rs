@@ -201,7 +201,7 @@ impl Plane {
                 press_if_dark,
                 led_timeout_s,
             } => self.cmd_power_cycle(dev, slot, off_delay_s, press_if_dark, led_timeout_s, cmd_seq),
-            Command::AbortSequence { slot } => self.cmd_abort(dev, slot),
+            Command::AbortSequence { slot } => self.cmd_abort(slot),
             Command::ModuleRun { slot, on } => self.cmd_module_run(dev, slot, on),
             Command::UnitHotSwapReset { unit } => self.cmd_unit_reset(dev, unit, cmd_seq),
             Command::StaggerOn { slots, delay_ms } => {
@@ -307,32 +307,22 @@ impl Plane {
     fn exec_fw<D: Devices>(&mut self, dev: &mut D, payload: &[u8]) {
         let before = self.update.state();
         for record in Fw::records(payload) {
-            match record {
-                Ok(Fw::Begin(begin)) => {
-                    self.note(level::INFO, "fw begin", Some(begin.size));
-                    self.update.begin(dev.update_store(), begin);
+            let Ok(record) = record else {
+                self.link_errors.bad_length = self.link_errors.bad_length.saturating_add(1);
+                continue;
+            };
+            let ok = self.update.step(dev.update_store(), record);
+            match (record, ok) {
+                (Fw::Begin(begin), true) => self.note(level::INFO, "fw begin", Some(begin.size)),
+                (Fw::Begin(_), false) => self.note(level::ERROR, "fw begin refused", None),
+                (Fw::Commit { .. }, true) => self.note(level::INFO, "fw ready", None),
+                (Fw::Commit { .. }, false) => self.note(level::ERROR, "fw commit failed", None),
+                (Fw::Confirm, true) => {
+                    self.note(level::INFO, "image confirmed", None);
+                    self.raise(EventTarget::Plane, EventKind::ImageConfirmed);
                 }
-                Ok(Fw::Data(data)) => {
-                    self.update.data(dev.update_store(), data);
-                }
-                Ok(Fw::Commit { crc32 }) => {
-                    if self.update.commit(dev.update_store(), crc32) {
-                        self.note(level::INFO, "fw ready", None);
-                    } else {
-                        self.note(level::ERROR, "fw commit failed", None);
-                    }
-                }
-                Ok(Fw::Confirm) => {
-                    if self.update.confirm(dev.update_store()) {
-                        self.note(level::INFO, "image confirmed", None);
-                        self.raise(EventTarget::Plane, EventKind::ImageConfirmed);
-                    }
-                }
-                Ok(Fw::Abort) => self.update.abort(),
-                Err(_) => {
-                    self.link_errors.bad_length =
-                        self.link_errors.bad_length.saturating_add(1);
-                }
+                (Fw::Abort, false) => self.note(level::ERROR, "fw abort refused", None),
+                (Fw::Data(_) | Fw::Confirm | Fw::Abort, _) => {}
             }
         }
         if self.update.state() != before {
@@ -449,7 +439,7 @@ impl Plane {
             return;
         }
         let _ = Slot::Status(model.status).encode(w);
-        let _ = Slot::RetryCount(model.retry_count).encode(w);
+        let _ = Slot::RetryCount(model.retry.count()).encode(w);
         let _ = Slot::ModuleClass(model.module_class).encode(w);
         let _ = Slot::ModuleIdRaw(model.module_id_raw).encode(w);
         let _ = Slot::Volts(model.volts).encode(w);

@@ -142,6 +142,102 @@ pub trait CanFrames {
     fn is_bus_off(&mut self) -> Result<bool, Self::Error>;
 }
 
+/// How often a chip that would not configure is tried again (none
+/// fitted, a broken joint, a crystal that does not run).
+pub const CHIP_RETRY_MS: u32 = 500;
+
+/// How often a configured chip is asked whether it still is.
+pub const CHIP_CHECK_MS: u32 = 500;
+
+/// How soon a bad answer to that is checked again.
+pub const CHIP_RECHECK_MS: u32 = 50;
+
+/// An external CAN controller as the link task knows it: one that may
+/// lose its configuration on its own, because it has its own supply pin
+/// and its own idea of a fault.
+///
+/// ```text
+/// Down --init ok--> Up <--good-- Doubtful
+///  ^ |               |---bad-------^  |
+///  |-init failed     <----------------|
+///  |_________________________bad______|
+/// ```
+///
+/// Bus-off is not one of these: the chip recovers from it by itself
+/// (ADR 0005 decision 8) and keeps its configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipLink {
+    /// Not configured; try at `retry_at_ms`.
+    Down {
+        /// When \[wrapping ms\].
+        retry_at_ms: u32,
+    },
+    /// On the bus.
+    Up {
+        /// When to ask again \[wrapping ms\].
+        check_at_ms: u32,
+    },
+    /// On the bus as far as anybody knows, but the last answer was bad.
+    /// One is a disturbed SPI read; two are a chip that lost it.
+    Doubtful {
+        /// When to ask again \[wrapping ms\].
+        check_at_ms: u32,
+    },
+}
+
+impl ChipLink {
+    /// Not configured yet, due at once.
+    pub const fn new(now_ms: u32) -> Self {
+        ChipLink::Down {
+            retry_at_ms: now_ms,
+        }
+    }
+
+    /// True when it is time to configure the chip.
+    pub const fn init_due(self, now_ms: u32) -> bool {
+        matches!(self, ChipLink::Down { retry_at_ms } if reached(now_ms, retry_at_ms))
+    }
+
+    /// True when it is time to ask the chip how it is.
+    pub const fn check_due(self, now_ms: u32) -> bool {
+        match self {
+            ChipLink::Down { .. } => false,
+            ChipLink::Up { check_at_ms } | ChipLink::Doubtful { check_at_ms } => {
+                reached(now_ms, check_at_ms)
+            }
+        }
+    }
+
+    /// True while there is a chip to exchange frames with.
+    pub const fn is_up(self) -> bool {
+        !matches!(self, ChipLink::Down { .. })
+    }
+
+    /// The outcome of what was due: a configuration when down, a check
+    /// otherwise.
+    pub const fn step(self, now_ms: u32, good: bool) -> Self {
+        match (self, good) {
+            (_, true) => ChipLink::Up {
+                check_at_ms: now_ms.wrapping_add(CHIP_CHECK_MS),
+            },
+            (ChipLink::Down { .. }, false) => ChipLink::Down {
+                retry_at_ms: now_ms.wrapping_add(CHIP_RETRY_MS),
+            },
+            (ChipLink::Up { .. }, false) => ChipLink::Doubtful {
+                check_at_ms: now_ms.wrapping_add(CHIP_RECHECK_MS),
+            },
+            (ChipLink::Doubtful { .. }, false) => ChipLink::Down {
+                retry_at_ms: now_ms,
+            },
+        }
+    }
+}
+
+/// True once the wrapping clock has reached `at_ms`.
+const fn reached(now_ms: u32, at_ms: u32) -> bool {
+    now_ms.wrapping_sub(at_ms) as i32 >= 0
+}
+
 /// What the transport has seen since boot. Every counter saturates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counters {

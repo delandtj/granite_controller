@@ -245,3 +245,23 @@ fn dlc_and_length_table() {
         can.release().done();
     }
 }
+
+/// `is_configured` tells the mode `init` leaves the chip in from a chip
+/// that was reset, one in Restricted Operation and one that is not there.
+#[test]
+fn is_configured_only_in_normal_fd_mode() {
+    /// `C1CON`; OPMOD is bits 23:21, ISOCRCEN bit 5.
+    const CON: u16 = 0x000;
+    for (con, configured) in [
+        (0x0000_0020u32, true),
+        (0x0498_0760, false),
+        (0b111 << 21 | 0x20, false),
+        (0xFFFF_FFFF, false),
+        (0, false),
+    ] {
+        let expected = rram(CON, con.to_le_bytes().to_vec());
+        let mut can = Mcp2518fd::new(Mock::new(&expected));
+        assert_eq!(can.is_configured().unwrap(), configured, "{con:08x}");
+        can.release().done();
+    }
+}

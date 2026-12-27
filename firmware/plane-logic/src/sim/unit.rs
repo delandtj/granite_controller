@@ -38,6 +38,14 @@ pub struct FakeExpander {
     /// This many more configurations are lost again right after they
     /// were written: a part that resets many times a second.
     pub relapses: u8,
+    /// This many more writes are not acknowledged and change nothing:
+    /// "fail the next write". Which writes count is
+    /// [`FakeExpander::refuse_lines`]'s to say.
+    pub refuse_writes: u16,
+    /// The output lines [`FakeExpander::refuse_writes`] is about, bit
+    /// per line: a latch write is refused only when it would change one
+    /// of them. [`u32::MAX`], the default, is every write to the part.
+    pub refuse_lines: u32,
 }
 
 impl Default for FakeExpander {
@@ -57,7 +65,38 @@ impl FakeExpander {
             silent: false,
             misreads: 0,
             relapses: 0,
+            refuse_writes: 0,
+            refuse_lines: u32::MAX,
         }
+    }
+
+    /// Whether this write is one [`FakeExpander::refuse_writes`] asked
+    /// to fail, and count it if it is. `base` is the first register and
+    /// `bytes` what goes into it.
+    pub fn refuses(&mut self, base: u8, bytes: &[u8]) -> bool {
+        if self.refuse_writes == 0 {
+            return false;
+        }
+        if self.refuse_lines != u32::MAX {
+            if base != expander::REG_OUTPUT0 {
+                return false;
+            }
+            let mut changed = 0u32;
+            for (port, byte) in bytes.iter().enumerate().take(3) {
+                changed |= ((self.output[port] ^ byte) as u32) << (8 * port);
+            }
+            if changed & self.refuse_lines == 0 {
+                return false;
+            }
+        }
+        self.refuse_writes -= 1;
+        true
+    }
+
+    /// Refuse the next `count` latch writes that would change `line`.
+    pub fn refuse_line(&mut self, line: u8, count: u16) {
+        self.refuse_lines = 1 << line;
+        self.refuse_writes = count;
     }
 
     /// True while the part has been configured by the core.

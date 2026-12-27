@@ -24,11 +24,12 @@
 use granite_proto::{CrossCheck, EventKind, EventTarget, SEGMENT_CHANNELS, SlotStatus};
 
 use crate::device::Devices;
-use crate::drivers::expander::{self, In, Out};
+use crate::drivers::expander::{self, In, Inputs, Out};
 use crate::drivers::ina::DIAG_POL;
 use crate::log::level;
-use crate::model::RetryOutcome;
+use crate::model::RetryWindow;
 use crate::plane::Plane;
+use crate::unit_link::LinkEvent;
 
 /// The unit input monitor's period \[ms\] (2 Hz).
 pub const UNIT_POLL_MS: u64 = 500;
@@ -49,11 +50,11 @@ impl Plane {
         }
 
         for ch in 0..SEGMENT_CHANNELS {
-            if !self.unit_present(ch) {
+            if self.channels[ch].link.configure_due(self.now_ms) {
+                self.configure_unit(dev, ch);
                 continue;
             }
-            if self.channels[ch].needs_config {
-                self.configure_unit(dev, ch);
+            if !self.channels[ch].link.writable() {
                 continue;
             }
             if let Err(e) = self.mux.select(dev.bus(), ch as u8) {
@@ -63,7 +64,7 @@ impl Plane {
             if let Err(e) = self.poll_unit(dev, ch, unit_due, ids_due) {
                 self.segment_error(dev, ch, e);
             } else {
-                self.channels[ch].naks = 0;
+                self.link_event(ch, LinkEvent::Polled);
             }
         }
     }
@@ -80,20 +81,33 @@ impl Plane {
         // the configuration the plane gave it: one short read a second
         // ([`crate::expander_watch`]). A unit that had to be
         // re-configured has no usable samples this cycle.
-        if self.exp_check_due(ch) && self.check_unit_config(dev, ch)? {
+        if self.channels[ch].link.check_due(self.now_ms) && self.check_unit_config(dev, ch)? {
             return Ok(());
         }
 
-        let mut expander = self.expanders[ch];
-        expander.read_inputs(dev.bus())?;
-        self.expanders[ch] = expander;
+        let inputs = self.expanders[ch].read_inputs(dev.bus())?;
+
+        // A slot the plane holds off whose rail is up: the symptom an
+        // expander that lost its configuration leaves behind, because
+        // its OFF line is an input again and falls to its pull-down
+        // (bench, 2026-12-01). The configuration registers are read
+        // back at once rather than at the next periodic check, at most
+        // once a second per unit, and before this sample is used for
+        // anything: a repair makes it void for both slots.
+        let up_while_off = (0..2usize).any(|half| {
+            self.intended.off((2 * ch + half) as u8)
+                && inputs.get(expander::in_line(half == 1, In::Pgd))
+        });
+        if up_while_off && self.pgd_check_allowed(ch) && self.check_unit_config(dev, ch)? {
+            return Ok(());
+        }
 
         // The unit's own hot-swap, from P27. The LM5069-2 retries by
         // itself for ever, so the latch is the firmware's
         // ([`crate::unit_latch`], ADR 0005 decision 3): U_PGD low with
         // the bus in range is a unit fault and the core holds U_OFF
         // high, U_PGD low with the bus out of range is the bus.
-        let u_pgd = expander.get_input(expander::LINE_U_PGD);
+        let u_pgd = inputs.get(expander::LINE_U_PGD);
         self.judge_unit_hot_swap(dev, ch, u_pgd);
         self.units[ch].status = self.unit_hot_swap_status(ch, u_pgd);
 
@@ -107,7 +121,7 @@ impl Plane {
         }
 
         for half in 0..2usize {
-            self.poll_slot(dev, ch, half)?;
+            self.poll_slot(dev, ch, half, inputs)?;
         }
 
         if unit_due {
@@ -129,37 +143,28 @@ impl Plane {
         dev: &mut D,
         ch: usize,
         half: usize,
+        inputs: Inputs,
     ) -> crate::device::DevResult<()> {
         let slot = 2 * ch + half;
         let b = half == 1;
         let exp = self.expanders[ch];
 
-        let pgd = exp.get_input(expander::in_line(b, In::Pgd));
-        let pg = exp.get_input(expander::in_line(b, In::Pg));
-        let lq = exp.get_input(expander::in_line(b, In::Lq));
-        let ovk = exp.get_input(expander::in_line(b, In::Ovk));
+        let pgd = inputs.get(expander::in_line(b, In::Pgd));
+        let pg = inputs.get(expander::in_line(b, In::Pg));
+        let lq = inputs.get(expander::in_line(b, In::Lq));
+        let ovk = inputs.get(expander::in_line(b, In::Ovk));
         // The opto pulls the line low while the host's LED is lit
         // (unit.py U8).
-        let lit = !exp.get_input(expander::in_line(b, In::Led));
+        let lit = !inputs.get(expander::in_line(b, In::Led));
 
         let was = self.slots[slot].status;
         let enabled = !self.intended.off(slot as u8);
 
-        // A slot the plane holds off whose rail is up: the symptom an
-        // expander that lost its configuration leaves behind, because
-        // its OFF line is an input again and falls to its pull-down
-        // (bench, 2026-12-01). The configuration registers are read
-        // back at once rather than at the next periodic check, at most
-        // once a second per unit, and a unit that had to be
-        // re-configured has no usable samples this cycle.
         if !enabled && pgd {
-            if self.pgd_check_allowed(ch) && self.check_unit_config(dev, ch)? {
-                return Ok(());
-            }
-            // The read-back found the configuration intact, or found it
-            // intact inside the last second: the lost configuration is
-            // not the explanation and something else carries the rail.
-            // The ring says so once.
+            // The read-back in `poll_unit` found the configuration
+            // intact, now or inside the last second: the lost
+            // configuration is not the explanation and something else
+            // carries the rail. The ring says so once.
             self.powered_while_off(slot);
         } else {
             self.clear_powered_while_off(slot);
@@ -170,9 +175,10 @@ impl Plane {
         // counts.
         if was.contains(SlotStatus::PGD) && !pgd && enabled && !lq {
             let policy = self.config.retry[slot];
-            let outcome = self.slots[slot].count_retry(self.now_ms, &policy);
+            let retry = self.slots[slot].retry.drop_seen(self.now_ms, &policy);
+            self.slots[slot].retry = retry;
             self.raise(EventTarget::Slot(slot as u8), EventKind::PgdLost);
-            if outcome == RetryOutcome::LimitReached {
+            if matches!(retry, RetryWindow::Tripped { .. }) {
                 self.note(level::ERROR, "retry limit, slot off", Some(slot as u32));
                 self.raise(EventTarget::Slot(slot as u8), EventKind::RetryLimitReached);
                 self.set_slot_off(dev, slot as u8, true);
@@ -228,7 +234,7 @@ impl Plane {
         // have been set a few lines up, by this very cycle's DIAG_ALRT,
         // and PRESENT and ID_FAULT come from the ID ADC on its own 1 Hz
         // schedule (ADR 0002 decisions 5 and 7e).
-        let retrying = self.slots[slot].retry_count > 0 && !pgd && enabled;
+        let retrying = self.slots[slot].retry.count() > 0 && !pgd && enabled;
         let keep = self.slots[slot].status.bits()
             & (SlotStatus::PRESENT | SlotStatus::POWER_LIMIT_TRIPPED | SlotStatus::ID_FAULT).bits();
         self.slots[slot].status = SlotStatus::from_bits(keep)
