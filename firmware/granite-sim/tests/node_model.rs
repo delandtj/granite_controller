@@ -935,16 +935,13 @@ fn unplug_every_front_panel(rig: &mut Rig) {
     }
 }
 
-/// The documented action of the leak and over-temperature rules:
-/// `force_off` on `all`, through the dispatcher with `force` set. Every
-/// rail ends down even though no host answers its button.
-#[test]
-fn a_leak_rule_takes_every_rail_down() {
+/// A leak float on dry input 1 that forces everything off.
+fn leak_config() -> Config {
     use granite_core::rules::{Op, Rule, RuleAction, Source};
 
     let mut config = Config::default();
     config.rules.rules.push(Rule {
-        id: 1,
+        id: 9, // the defaults hold 1 to 3
         enabled: true,
         name: "leak float closed".into(),
         source: Source::DryIn { n: 1 },
@@ -956,6 +953,15 @@ fn a_leak_rule_takes_every_rail_down() {
         target: Target::All,
         ..Rule::default()
     });
+    config
+}
+
+/// The documented action of the leak and over-temperature rules:
+/// `force_off` on `all`, through the dispatcher with `force` set. Every
+/// rail ends down even though no host answers its button.
+#[test]
+fn a_leak_rule_takes_every_rail_down() {
+    let config = leak_config();
     let mut rig = Rig::with_scenario(scenario(), config);
     unplug_every_front_panel(&mut rig);
 
@@ -977,7 +983,7 @@ fn a_leak_rule_takes_every_rail_down() {
     );
 
     // The command says it was a rule and not a client.
-    let command = rig.core.jobs.record("rule-1").expect("the command");
+    let command = rig.core.jobs.record("rule-9").expect("the command");
     assert_eq!(command.origin, granite_core::msg::Origin::Rule);
 
     // And the controller keeps them off over a plane that loses its
@@ -991,6 +997,24 @@ fn a_leak_rule_takes_every_rail_down() {
             EventKind::ActionDone { rail_cut: true, .. }
         )),
         "no action_done said the controller cut a rail"
+    );
+}
+
+/// The float closes while a node is in the off phase of a cycle: its
+/// `force_off` is accepted and then ends `failed: conflict`, and the cycle
+/// brings the rail back. The rule has to hear of it and ask again.
+#[test]
+fn a_leak_during_a_cycle_still_takes_every_rail_down() {
+    let mut rig = Rig::with_scenario(scenario(), leak_config());
+    assert!(rig.verb("c-on", CommandKind::OnAll, Target::All).ok);
+    rig.run(20_000);
+    assert!(rig.verb("c-cycle", CommandKind::Cycle, Target::Node(1)).ok);
+    rig.run(2_000);
+    rig.core.sensors.set_dry(1, true);
+    rig.run(90_000);
+    assert_eq!(
+        (1..=4).map(|n| rig.power(n)).collect::<Vec<_>>(),
+        vec![PowerState::Off; 4]
     );
 }
 

@@ -34,10 +34,12 @@
 //!
 //! An actuator action answers the dispatcher's channel immediately with
 //! `accepted`; the ADR wants the ack published when the action *finishes*.
-//! So an accepted actuator command becomes a [`Pending`] entry that is
+//! So an accepted actuator command stays in [`Pending`] until it is
 //! resolved by the matching `action_done` / `action_failed` event from the
 //! event bus. Commands that finish inside the dispatcher (`config_get`,
 //! `rule_ack`, ...) are acked straight from the reply.
+//! Which of the two is read first does not matter: the state machine is
+//! `granite_core::acks`.
 //!
 //! The entry remembers the plane job of the `accepted` reply, so the
 //! completion ack carries the same `job` (ADR 0004 decision 6, "Acks"),
@@ -69,8 +71,8 @@
 //! not, which is what gives a staged broker a real connection attempt
 //! inside its confirm window. Two consequences worth knowing:
 //!
-//! - With `mqtt.auto_confirm_on_connect` set, a session that comes up
-//!   while the section is staged confirms it through
+//! - With `mqtt.auto_confirm_on_connect` set, a session that was
+//!   built from the staged section confirms it through
 //!   [`MqttCtx::confirm_staged`] - the same promote the API's `confirm`
 //!   does, for the `mqtt` section only (ADR component 6).
 //! - Without it, the config-watch thread puts the stored section back when
@@ -121,12 +123,14 @@
 //!     device_id: platform.device_id().to_string(),
 //!     fw_version: platform::FW_VERSION.to_string(),
 //!     on_connect: Some(Box::new(platform::ota::mark_broker)),
-//!     confirm_staged: Some(Box::new({
+//!     staged_generation: Box::new({
 //!         let p = Arc::clone(&platform);
-//!         move || {
-//!             platform::api_impl::auto_confirm_mqtt(&p);
-//!         }
-//!     })),
+//!         move |cfg| platform::api_impl::mqtt_generation(&p, cfg)
+//!     }),
+//!     confirm_staged: Box::new({
+//!         let p = Arc::clone(&platform);
+//!         move |generation| platform::api_impl::auto_confirm_mqtt(&p, generation)
+//!     }),
 //! })?;
 //! ```
 //!
@@ -153,14 +157,15 @@ use esp_idf_svc::sys::{
 use esp_idf_svc::tls::X509;
 use serde_json::Value;
 
+use granite_core::acks::{AckBook, Answer, OnAccepted};
 use granite_core::config::{Config, NodesCfg, Secrets};
 use granite_core::dispatch::ack_timeout_ms;
 use granite_core::hal::BootReason;
 use granite_core::msg::{
-    Command, CommandKind, End, Event, EventKind, LWT_PAYLOAD, Reply, State, Status, Topics,
+    Command, Event, LWT_PAYLOAD, Reply, State, Status, Topics,
 };
 use granite_core::observed::{Observed, Stamped};
-use granite_core::plane::JobId;
+use granite_core::session::{self, BACKOFF_MAX_S, Session, SessionAction, SessionLatch};
 
 use crate::platform::logring::LogRecord;
 
@@ -191,20 +196,15 @@ const ERROR_IDLE_PASSES: usize = 12;
 /// Longest the worker waits for the dispatcher to answer a command.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Longest the worker waits for a command that finishes by restarting
-/// the board (`ota`, `reboot`, `factory_reset`) before it gives up on
-/// the ack.
+/// Longest the worker waits for an accepted `ota` pull before it gives up
+/// on the ack. (`reboot` and `factory_reset` are acked when accepted.)
 ///
 /// An accepted *plane* job gets no fixed deadline: it gets
 /// `granite_core::dispatch::ack_timeout_ms` for the command and the
 /// node settings it was submitted with, which covers the longest
 /// sequence those settings allow (a `t_soft_off_s` of an hour included)
 /// plus the plane client's own margin.
-pub const RESTART_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// Reconnect ladder, in seconds (ADR component 7: 1 s to 60 s).
-const BACKOFF_MIN_S: u64 = 1;
-const BACKOFF_MAX_S: u64 = 60;
+pub const OTA_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Depth of the channel between the esp-mqtt callback and the worker.
 const WIRE_DEPTH: usize = 16;
@@ -304,6 +304,13 @@ pub type CommandFn = Box<dyn FnMut(Command, Sender<Reply>) -> bool + Send>;
 /// `platform::ota::mark_broker` (probation step 2a); it is idempotent.
 pub type ConnectHook = Box<dyn Fn() + Send>;
 
+/// Which staging of the `mqtt` section a configuration is, when it is the
+/// staged one.
+pub type GenerationFn = Box<dyn Fn(&Config) -> Option<u32> + Send>;
+
+/// Confirms that staging.
+pub type ConfirmFn = Box<dyn Fn(u32) + Send>;
+
 /// What the `status` payload needs and the MQTT worker cannot see itself.
 #[derive(Debug, Clone)]
 pub struct HostStatus {
@@ -357,12 +364,14 @@ pub struct MqttCtx {
     pub fw_version: String,
     /// Called on every successful connect.
     pub on_connect: Option<ConnectHook>,
-    /// Called when the session comes up while
+    /// Which staging of the `mqtt` section a configuration is; `None` when
+    /// it is not the staged one.
+    pub staged_generation: GenerationFn,
+    /// Called with that number when a session built from it comes up while
     /// `mqtt.auto_confirm_on_connect` is set: the platform promotes the
     /// staged `mqtt` section, which is the confirm the API would have done
-    /// (ADR component 6). It does nothing when nothing is staged, so the
-    /// worker does not have to know what commit-confirm is.
-    pub confirm_staged: Option<ConnectHook>,
+    /// (ADR component 6). A session of the broker before it does not count.
+    pub confirm_staged: ConfirmFn,
 }
 
 /// The running worker. Dropping it stops the thread, so `main` keeps it.
@@ -524,10 +533,9 @@ fn idle(ctx: &mut MqttCtx, stop: &AtomicBool) {
 /// What the esp-mqtt callback hands the worker. Owned, because the event
 /// it comes from borrows esp-mqtt's buffer.
 enum Wire {
-    /// The session is up.
-    Connected,
-    /// The session is down; esp-mqtt will retry by itself as well.
-    Disconnected,
+    /// The session came or went: look at the latch. Losing one of these
+    /// costs a tick, not the session.
+    Look,
     /// A message on a subscribed topic.
     Message {
         /// Topic, empty when esp-mqtt did not give one.
@@ -537,8 +545,6 @@ enum Wire {
         /// True when this was the whole message.
         complete: bool,
     },
-    /// Transport or protocol error.
-    Error,
 }
 
 /// The broker URL. `mqtts://` is the default; plain `mqtt://` is allowed
@@ -583,33 +589,9 @@ const fn qos_of(qos: u8) -> QoS {
 // Pending acks
 // ---------------------------------------------------------------------
 
-/// One command the worker still owes an ack for.
-struct Pending {
-    /// Command id, which is also the ack topic leaf.
-    id: String,
-    /// What was asked, for the commands whose completion is not an
-    /// actuator event (`ota`, `reboot`, `factory_reset`).
-    action: CommandKind,
-    /// The dispatcher's reply channel, until it answered.
-    reply: Option<Receiver<Reply>>,
-    /// The plane job the dispatcher accepted it as, so the completion
-    /// ack carries the same `job` the `accepted` reply did.
-    job: Option<JobId>,
-    /// Monotonic deadline.
-    deadline_ms: u64,
-    /// How long the action itself may take once it is accepted \[ms\],
-    /// from the command and the node settings it was submitted with
-    /// (`granite_core::dispatch::ack_timeout_ms`).
-    action_timeout_ms: u64,
-}
-
-impl Pending {
-    /// True once the dispatcher said "accepted" and the ack is waiting
-    /// for the action to finish.
-    const fn awaiting_completion(&self) -> bool {
-        self.reply.is_none()
-    }
-}
+/// The acks the worker owes, each with the dispatcher's reply channel
+/// (`granite_core::acks` is the state machine).
+type Pending = AckBook<Receiver<Reply>>;
 
 // ---------------------------------------------------------------------
 // The worker
@@ -623,6 +605,7 @@ impl Pending {
 #[allow(clippy::too_many_lines)]
 fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     let mut cfg = (ctx.config)();
+    let mut generation = (ctx.staged_generation)(&cfg);
     let secrets = (ctx.secrets)();
     let device_id = ctx.device_id.clone();
     let client_id = if cfg.mqtt.client_id.trim().is_empty() {
@@ -692,8 +675,10 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 
     let (wire_tx, wire_rx) = sync_channel::<Wire>(WIRE_DEPTH);
     let callback_tx = wire_tx.clone();
+    let latch = Arc::new(SessionLatch::new());
+    let callback_latch = Arc::clone(&latch);
     let mut client = EspMqttClient::new_cb(&url, &conf, move |event| {
-        forward(&callback_tx, event.payload());
+        forward(&callback_tx, &callback_latch, event.payload());
     })?;
     log::info!(
         "mqtt worker up: {url} as {client_id}, topics under {}, qos {}",
@@ -702,12 +687,10 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
     );
 
     let cmd_topic = topics.cmd();
-    let mut pending: Vec<Pending> = Vec::new();
+    let mut pending = Pending::new();
     let mut held: VecDeque<Event> = VecDeque::new();
     let mut held_dropped = 0u32;
-    let mut session = false;
-    let mut backoff_s = BACKOFF_MIN_S;
-    let mut retry_at: Option<u64> = None;
+    let mut link = Session::default();
     let mut next_status = 0u64;
     let mut next_state = 0u64;
     let mut next_config = now_ms() + CONFIG_REFRESH.as_millis() as u64;
@@ -725,97 +708,111 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 
         // 1. The wire. recv_timeout is the loop's only sleep, so a
         //    connect or a command is acted on as soon as it lands.
-        match wire_rx.recv_timeout(TICK) {
-            Ok(first) => {
-                let mut wire = Some(first);
-                while let Some(event) = wire {
-                    match event {
-                        Wire::Connected => {
-                            session = true;
-                            backoff_s = BACKOFF_MIN_S;
-                            retry_at = None;
-                            CONNECTED.store(true, Ordering::Relaxed);
-                            note_connected(&ctx.observed, true);
-                            // A broker session is also proof of
-                            // reachability for the static-config dead-man
-                            // (ADR component 6).
-                            crate::platform::net::note_connection();
-                            if let Err(e) = client.subscribe(&cmd_topic, qos) {
-                                log::error!("mqtt: cannot subscribe to {cmd_topic}: {e}");
-                            }
-                            log::info!("mqtt: connected to {url}");
-                            if let Some(hook) = ctx.on_connect.as_ref() {
-                                hook();
-                            }
-                            // A session on the staged section is the
-                            // confirmation the ADR asks for, when the
-                            // operator ticked the box.
-                            if cfg.mqtt.auto_confirm_on_connect
-                                && let Some(confirm) = ctx.confirm_staged.as_ref()
-                            {
-                                confirm();
-                            }
-                            // What happened while there was no session
-                            // (boot events included), oldest first.
-                            if held_dropped > 0 {
-                                log::warn!(
-                                    "mqtt: {held_dropped} event(s) were dropped while disconnected"
-                                );
-                                held_dropped = 0;
-                            }
-                            while let Some(event) = held.pop_front() {
-                                publish_json(&mut client, &topics.event(), qos, false, &event);
-                            }
-                            // Retained status, state and crash record,
-                            // straight away.
-                            next_status = 0;
-                            next_state = 0;
-                            crash_due = true;
-                            last_state = None;
-                        }
-                        Wire::Disconnected | Wire::Error => {
-                            if session {
-                                log::warn!("mqtt: disconnected from {url}");
-                            }
-                            session = false;
-                            CONNECTED.store(false, Ordering::Relaxed);
-                            note_connected(&ctx.observed, false);
-                            if retry_at.is_none() {
-                                retry_at = Some(now_ms() + backoff_s * 1000);
-                            }
-                        }
-                        Wire::Message {
-                            topic,
-                            data,
-                            complete,
-                        } => {
-                            if !complete {
-                                log::warn!(
-                                    "mqtt: a {} byte message on {topic} arrived in chunks and was dropped; commands must fit in {IN_BUFFER} bytes",
-                                    data.len()
-                                );
-                            } else if topic == cmd_topic || topic.is_empty() {
-                                on_command(
-                                    &data,
-                                    &mut client,
-                                    &topics,
-                                    qos,
-                                    &mut ctx.commands,
-                                    &mut pending,
-                                    &cfg.nodes,
-                                );
-                            } else {
-                                log::debug!("mqtt: ignoring a message on {topic}");
-                            }
-                        }
-                    }
-                    wire = wire_rx.try_recv().ok();
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        let mut wire = match wire_rx.recv_timeout(TICK) {
+            Ok(first) => Some(first),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 anyhow::bail!("the esp-mqtt callback channel is gone");
             }
+        };
+
+        // 1a. The session, before any message that came with it. The
+        //     ladder asks for an earlier attempt than esp-mqtt's own 60 s
+        //     timer and doubles the wait.
+        let (next, action) = session::step(link, latch.get(), now_ms());
+        link = next;
+        match action {
+            Some(SessionAction::Opened) => {
+                CONNECTED.store(true, Ordering::Relaxed);
+                note_connected(&ctx.observed, true);
+                // A broker session is also proof of
+                // reachability for the static-config dead-man
+                // (ADR component 6).
+                crate::platform::net::note_connection();
+                if let Err(e) = client.subscribe(&cmd_topic, qos) {
+                    log::error!("mqtt: cannot subscribe to {cmd_topic}: {e}");
+                }
+                log::info!("mqtt: connected to {url}");
+                if let Some(hook) = ctx.on_connect.as_ref() {
+                    hook();
+                }
+                // A session on the staged section is the
+                // confirmation the ADR asks for, when the
+                // operator ticked the box.
+                if cfg.mqtt.auto_confirm_on_connect
+                    && let Some(generation) = generation
+                {
+                    (ctx.confirm_staged)(generation);
+                }
+                // What happened while there was no session
+                // (boot events included), oldest first.
+                if held_dropped > 0 {
+                    log::warn!(
+                        "mqtt: {held_dropped} event(s) were dropped while disconnected"
+                    );
+                    held_dropped = 0;
+                }
+                while let Some(event) = held.pop_front() {
+                    publish_json(&mut client, &topics.event(), qos, false, &event);
+                }
+                // Retained status, state and crash record,
+                // straight away.
+                next_status = 0;
+                next_state = 0;
+                crash_due = true;
+                last_state = None;
+            }
+            Some(SessionAction::Lost) => {
+                log::warn!("mqtt: no session with {url}");
+                CONNECTED.store(false, Ordering::Relaxed);
+                note_connected(&ctx.observed, false);
+            }
+            Some(SessionAction::Reconnect) => {
+                log::info!(
+                    "mqtt: reconnecting, next attempt in {} s if this one fails",
+                    link.backoff_s
+                );
+                // Safe: the handle is alive for as long as `client` is, and
+                // this is not the esp-mqtt event task.
+                let err = unsafe { esp_mqtt_client_reconnect(client.handle()) };
+                if err != esp_idf_svc::sys::ESP_OK {
+                    log::debug!("mqtt: esp_mqtt_client_reconnect returned {err}");
+                }
+            }
+            None => {}
+        }
+        let session = link.is_up();
+
+        // 1b. The messages.
+        while let Some(event) = wire {
+            match event {
+                Wire::Look => {}
+                Wire::Message {
+                    topic,
+                    data,
+                    complete,
+                } => {
+                    if !complete {
+                        log::warn!(
+                            "mqtt: a {} byte message on {topic} arrived in chunks and was dropped; commands must fit in {IN_BUFFER} bytes",
+                            data.len()
+                        );
+                    } else if topic == cmd_topic || topic.is_empty() {
+                        on_command(
+                            &data,
+                            &mut client,
+                            &topics,
+                            qos,
+                            &mut ctx.commands,
+                            &mut pending,
+                            &cfg.nodes,
+                        );
+                    } else {
+                        log::debug!("mqtt: ignoring a message on {topic}");
+                    }
+                }
+            }
+            wire = wire_rx.try_recv().ok();
         }
 
         let now = now_ms();
@@ -829,7 +826,9 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
                     if session {
                         publish_json(&mut client, &topics.event(), qos, false, &event);
                     }
-                    resolve_from_event(&event, &mut client, &topics, qos, &mut pending, session);
+                    if let Some(ack) = pending.event(&event.kind, now) {
+                        publish_ack(&mut client, &topics, qos, &ack, session);
+                    }
                     if !session {
                         if held.len() == HELD_EVENTS {
                             held.pop_front();
@@ -945,24 +944,7 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
             }
         }
 
-        // 7. The reconnect ladder. esp-mqtt retries on its own 60 s timer;
-        //    this asks for an earlier attempt and doubles the wait.
-        if !session
-            && let Some(at) = retry_at
-            && now >= at
-        {
-            backoff_s = (backoff_s * 2).min(BACKOFF_MAX_S);
-            retry_at = Some(now + backoff_s * 1000);
-            log::info!("mqtt: reconnecting, next attempt in {backoff_s} s if this one fails");
-            // Safe: the handle is alive for as long as `client` is, and
-            // this is not the esp-mqtt event task.
-            let err = unsafe { esp_mqtt_client_reconnect(client.handle()) };
-            if err != esp_idf_svc::sys::ESP_OK {
-                log::debug!("mqtt: esp_mqtt_client_reconnect returned {err}");
-            }
-        }
-
-        // 8. The parts of the configuration that can change under us.
+        // 7. The parts of the configuration that can change under us.
         if now >= next_config {
             next_config = now + CONFIG_REFRESH.as_millis() as u64;
             let next = (ctx.config)();
@@ -993,13 +975,15 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
             log_level = next.sys.log_level;
             t_state = Duration::from_secs(u64::from(next.mqtt.t_state_s.max(1)));
             cfg = next;
+            // Staged without a new client: this one is it, then.
+            generation = (ctx.staged_generation)(&cfg);
         }
     }
 
     // A clean stop is not a crash, and neither is a reconfigure: say so on
     // the retained topic of the broker being left rather than leaving the
     // last will to do it.
-    if session {
+    if link.is_up() {
         publish(
             &mut client,
             &status_topic,
@@ -1014,13 +998,23 @@ fn run(ctx: &mut MqttCtx, stop: &AtomicBool) -> anyhow::Result<Outcome> {
 }
 
 /// The esp-mqtt callback: copy and hand over, never block. A full channel
-/// means the worker is behind, and a dropped wire event is recoverable
-/// (the next tick republishes status and state anyway).
-fn forward(tx: &SyncSender<Wire>, payload: EventPayload<'_, esp_idf_svc::sys::EspError>) {
+/// means the worker is behind: a message is lost then, the state of the
+/// session is not, because that goes into the latch.
+fn forward(
+    tx: &SyncSender<Wire>,
+    latch: &SessionLatch,
+    payload: EventPayload<'_, esp_idf_svc::sys::EspError>,
+) {
     let wire = match payload {
-        EventPayload::Connected(_) => Wire::Connected,
-        EventPayload::Disconnected => Wire::Disconnected,
-        EventPayload::Error(_) => Wire::Error,
+        EventPayload::Connected(_) => {
+            latch.up();
+            Wire::Look
+        }
+        // Also what ends a failed attempt.
+        EventPayload::Disconnected => {
+            latch.down();
+            Wire::Look
+        }
         EventPayload::Received {
             topic,
             data,
@@ -1032,7 +1026,8 @@ fn forward(tx: &SyncSender<Wire>, payload: EventPayload<'_, esp_idf_svc::sys::Es
             complete: matches!(details, Details::Complete),
         },
         // BeforeConnect, Subscribed, Unsubscribed, Published, Deleted:
-        // bookkeeping the worker does not need.
+        // bookkeeping the worker does not need. Error: one that ends the
+        // session is followed by Disconnected.
         _ => return,
     };
     if tx.try_send(wire).is_err() {
@@ -1148,7 +1143,7 @@ fn on_command(
     topics: &Topics,
     qos: QoS,
     commands: &mut CommandFn,
-    pending: &mut Vec<Pending>,
+    pending: &mut Pending,
     nodes: &NodesCfg,
 ) {
     let text = match core::str::from_utf8(data) {
@@ -1187,20 +1182,13 @@ fn on_command(
     // What the action may take once it is accepted comes from the
     // command and the node settings, not from a constant: a node with a
     // long soft-off window keeps its ack waiting that long.
-    let action_timeout_ms = match cmd.action {
-        CommandKind::Ota | CommandKind::Reboot | CommandKind::FactoryReset => {
-            RESTART_TIMEOUT.as_millis() as u64
-        }
-        _ => ack_timeout_ms(&cmd, nodes),
-    };
-    pending.push(Pending {
-        id: cmd.id.clone(),
-        action: cmd.action,
-        reply: Some(reply_rx),
-        job: None,
-        deadline_ms: now_ms() + REPLY_TIMEOUT.as_millis() as u64,
-        action_timeout_ms,
-    });
+    let rule = OnAccepted::of(
+        cmd.action,
+        ack_timeout_ms(&cmd, nodes),
+        OTA_TIMEOUT.as_millis() as u64,
+    );
+    let reply_ms = REPLY_TIMEOUT.as_millis() as u64;
+    pending.open(&cmd, rule, reply_ms, reply_rx, now_ms());
 }
 
 /// The `id` of a payload that did not parse as a command.
@@ -1218,166 +1206,16 @@ fn resolve_pending(
     client: &mut EspMqttClient<'static>,
     topics: &Topics,
     qos: QoS,
-    pending: &mut Vec<Pending>,
+    pending: &mut Pending,
     session: bool,
     now: u64,
 ) {
-    let mut done: Vec<Reply> = Vec::new();
-    pending.retain_mut(|p| {
-        if let Some(rx) = p.reply.as_ref() {
-            match rx.try_recv() {
-                Ok(reply) => {
-                    // "accepted" means the actuator queued it; the ack
-                    // the ADR wants goes out when the action finishes.
-                    let queued = reply.ok && reply.result.as_deref() == Some("accepted");
-                    // A reboot or a factory reset completes by restarting
-                    // the board, so "accepted" is the last word there is.
-                    if queued && matches!(p.action, CommandKind::Reboot | CommandKind::FactoryReset) {
-                        done.push(Reply::ok(&p.id, "rebooting"));
-                        return false;
-                    }
-                    // A switch verb is handed to the switch worker, which
-                    // reports through `switch_*` events and never sends
-                    // `action_done`: "accepted" is the ack (ADR 0006
-                    // component 21). A probe scan is the same: the sense
-                    // task walks the bus and the result lands in
-                    // `state.probes` and the log, with no `action_done`.
-                    if queued
-                        && (p.action.is_switch_verb() || p.action == CommandKind::ProbeScan)
-                    {
-                        done.push(reply);
-                        return false;
-                    }
-                    if queued {
-                        // Remember the job so the completion ack can
-                        // carry it, and give the action the time its
-                        // own settings ask for.
-                        p.job = reply.job;
-                        p.reply = None;
-                        p.deadline_ms = now + p.action_timeout_ms;
-                        return true;
-                    }
-                    done.push(reply);
-                    return false;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    done.push(Reply::err(&p.id, "the controller task dropped the command"));
-                    return false;
-                }
-            }
-        }
-        if now >= p.deadline_ms {
-            let why = if p.awaiting_completion() {
-                "the action did not finish in time"
-            } else {
-                "the controller task did not answer in time"
-            };
-            let reply = Reply::err(&p.id, why);
-            done.push(match p.job {
-                Some(job) => reply.with_job(job),
-                None => reply,
-            });
-            return false;
-        }
-        true
+    let due = pending.poll(now, |rx| match rx.try_recv() {
+        Ok(reply) => Answer::Reply(reply),
+        Err(TryRecvError::Empty) => Answer::Empty,
+        Err(TryRecvError::Disconnected) => Answer::Gone,
     });
-    for reply in &done {
+    for reply in &due {
         publish_ack(client, topics, qos, reply, session);
-    }
-}
-
-/// An `action_done` or `action_failed` event is the completion an
-/// accepted plane job was waiting for (ADR 0004 decision 6); an `ota`
-/// outcome is the completion of an `ota` command.
-fn resolve_from_event(
-    event: &Event,
-    client: &mut EspMqttClient<'static>,
-    topics: &Topics,
-    qos: QoS,
-    pending: &mut Vec<Pending>,
-    session: bool,
-) {
-    let reply = match &event.kind {
-        // A plane job reports once, when it is done, so there is no
-        // intermediate step to skip here.
-        EventKind::ActionDone {
-            id,
-            result,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } => Reply::ok(id, result.clone())
-            .with_end(End {
-                outcome: *outcome,
-                code: *code,
-                latch: *latch,
-            })
-            .with_hard_cut(*hard_cut)
-            .with_rail_cut(*rail_cut),
-        // A failed job carries the cut flags too: a `force_off` with
-        // escalation `none` ends `failed` with the rail down, and the
-        // ack is the only place the operator sees it (ADR 0004,
-        // "`force_off` always ends with the rail down").
-        EventKind::ActionFailed {
-            id,
-            error,
-            outcome,
-            code,
-            latch,
-            hard_cut,
-            rail_cut,
-            ..
-        } => Reply::err(id, error.clone())
-            .with_end(End {
-                outcome: *outcome,
-                code: *code,
-                latch: *latch,
-            })
-            .with_hard_cut(*hard_cut)
-            .with_rail_cut(*rail_cut),
-        // An `ota` pull ends in `verified` (then a reboot) or `failed`;
-        // neither event carries the command id, and only one pull runs.
-        EventKind::Ota { phase, detail, .. } if phase == "verified" || phase == "failed" => {
-            let mut done: Vec<Reply> = Vec::new();
-            pending.retain(|p| {
-                if p.awaiting_completion() && p.action == CommandKind::Ota {
-                    done.push(if phase == "verified" {
-                        Reply::ok(&p.id, "verified, rebooting into the new image")
-                    } else {
-                        Reply::err(&p.id, detail.clone().unwrap_or_else(|| String::from("ota failed")))
-                    });
-                    return false;
-                }
-                true
-            });
-            for reply in &done {
-                publish_ack(client, topics, qos, reply, session);
-            }
-            return;
-        }
-        _ => return,
-    };
-    // The completion ack carries the same `job` the `accepted` reply
-    // did (ADR 0004 decision 6, "Acks"), so a client can match the two
-    // without keeping the command id.
-    let mut job = None;
-    let before = pending.len();
-    pending.retain(|p| {
-        let mine = p.awaiting_completion() && p.id == reply.id;
-        if mine {
-            job = p.job;
-        }
-        !mine
-    });
-    if pending.len() != before {
-        let reply = match job {
-            Some(job) => reply.with_job(job),
-            None => reply,
-        };
-        publish_ack(client, topics, qos, &reply, session);
     }
 }

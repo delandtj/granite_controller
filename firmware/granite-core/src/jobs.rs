@@ -380,6 +380,11 @@ pub struct JobDone {
     pub event: Option<EventKind>,
     /// How this one job ended; for the last of a group, the group.
     pub outcome: JobOutcome,
+    /// The rule whose command ended without doing what it was asked, for
+    /// [`crate::rules::RuleEngine::acted`]: accepted is not done, and a
+    /// `force_off` that met a busy slot ends `failed: conflict` later.
+    /// Not for nodes that are gone, where asking again changes nothing.
+    pub failed_rule: Option<u8>,
 }
 
 /// The command table (ADR 0008 components 3 and 4).
@@ -442,7 +447,7 @@ impl JobLog {
         jobs: &[SubmittedJob],
         now_ms: u64,
     ) -> bool {
-        if self.is_full() {
+        if !self.has_room(origin) {
             return false;
         }
         let mut nodes: Vec<NodeId> = jobs.iter().flat_map(|j| j.nodes.iter().copied()).collect();
@@ -526,6 +531,13 @@ impl JobLog {
         self.len() >= MAX_PENDING
     }
 
+    /// Whether a command from `origin` can be taken. A rule always can: it
+    /// may be the one that shuts a leaking block off, and there are only a
+    /// few rules, each asking at most every few seconds.
+    pub fn has_room(&self, origin: Origin) -> bool {
+        origin == Origin::Rule || !self.is_full()
+    }
+
     /// Fold a finished job into its command. The ack and the event come
     /// with the last job of it.
     pub fn finish(&mut self, finished: &FinishedJob, now_ms: u64) -> JobDone {
@@ -554,6 +566,7 @@ impl JobLog {
                 reply: None,
                 event: None,
                 outcome: finished.outcome,
+                failed_rule: None,
             };
         };
         command.state = CommandState::Done(end);
@@ -573,6 +586,10 @@ impl JobLog {
             reply: Some(end.reply(&command.command_id, command.job())),
             event: Some(end.event(&command.command_id, node, command.verb)),
             outcome,
+            failed_rule: (command.origin == Origin::Rule
+                && !matches!(outcome, JobOutcome::Done | JobOutcome::Absent))
+            .then(|| command.command_id.strip_prefix("rule-")?.parse().ok())
+            .flatten(),
         };
         self.evict();
         done
@@ -615,6 +632,7 @@ impl JobLog {
             reply: end.map(|e| e.reply(&id, finished.id)),
             event: end.map(|e| e.event(&id, nodes.first().copied(), action)),
             outcome: finished.outcome,
+            failed_rule: None,
         }
     }
 
@@ -957,6 +975,7 @@ mod tests {
         assert!(!log.note("c", CommandKind::On, Target::Node(1), &one(99, 1), 0));
         assert_eq!(log.len(), MAX_PENDING);
         assert!(log.pending(1).is_some(), "the oldest still waits");
+        assert!(!log.has_room(Origin::Client) && log.has_room(Origin::Rule));
         // The finished ones do not take its place either.
         log.finish(&finished_on(5, 1, JobOutcome::Done), 10);
         assert!(!log.is_full());

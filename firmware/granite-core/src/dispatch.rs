@@ -616,7 +616,7 @@ fn submit(cmd: &Command, ctx: &mut DispatchCtx<'_>, origin: Origin) -> Dispatche
     }
     // Before anything is written: a command the log has no room for
     // would run and never be answered.
-    if ctx.jobs.is_full() {
+    if !ctx.jobs.has_room(origin) {
         return done(Reply::refused(&cmd.id, &Refusal::busy()), Vec::new());
     }
     let mut submitted: Vec<SubmittedJob> = Vec::new();

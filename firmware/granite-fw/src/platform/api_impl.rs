@@ -17,20 +17,21 @@
 //! why [`Platform::mqtt`] exists as a separate mutex and why
 //! [`NetControl::stage_and_apply`] works from the JSON it is handed
 //! rather than from the live config. It is also why a revert does not put
-//! the stored section back itself: [`revert_sections`] queues it with
-//! [`queue_restore`] and the config-watch thread, which holds no guard,
-//! carries it out.
+//! the stored section back itself: the book remembers that it is owed,
+//! [`tick`] hands it out, and the config-watch thread, which holds no
+//! guard, carries it out.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use granite_core::api::{
     Identity as ApiIdentity, MqttStatus, NetControl, NetStatus as ApiNetStatus, OtaStatus,
     Platform as ApiPlatform, Rng, StagedInfo, Store as ApiStore,
 };
-use granite_core::image::SlotState;
-use granite_core::config::{Section, Secrets, SwitchId};
+use granite_core::config::{Config, Section, Secrets, SwitchId};
+use granite_core::confirm::{self, ConfirmAction, ConfirmBook, ConfirmEvent, Stage, Why};
 use granite_core::dispatch::{SwitchRequest, SwitchVerb};
 use granite_core::hal::BootReason;
+use granite_core::image::SlotState;
 use granite_core::msg::{Event, EventKind};
 
 use super::store::{RECOVERY_TOKEN_KEY, TOKEN_SHOWN_KEY};
@@ -228,269 +229,277 @@ impl ApiIdentity for IdentityApi {
 }
 
 // ---------------------------------------------------------------------
-// Staged sections: one registry, one deadline (ADR component 6)
+// Staged sections: one book, one deadline (ADR component 6)
 // ---------------------------------------------------------------------
 
-/// What reverting a staged section costs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Revert {
-    /// `net`: the live interface was already changed, so the only way back
-    /// is a reboot into the stored configuration.
-    Reboot,
-    /// `mqtt` and `sec`: their owners (the MQTT worker, the Modbus
-    /// supervisor) re-read the live configuration, so putting the stored
-    /// section back into it is enough. No reboot.
-    RestoreLive,
-}
-
-impl Revert {
-    /// How `section` goes back to its stored value.
-    pub const fn of(section: Section) -> Self {
-        match section {
-            Section::Net => Revert::Reboot,
-            _ => Revert::RestoreLive,
-        }
-    }
-}
-
-/// The staged sections and the single deadline they share.
+/// Every section that is not on its stored value, for the whole firmware
+/// (`granite_core::confirm` is the state machine).
 ///
-/// Pure bookkeeping on an injected clock, so the policy is testable
-/// without a board: `now_ms` is always a parameter and nothing in here
-/// touches NVS, the network or the config.
-#[derive(Debug, Default)]
-struct Staged {
-    sections: Vec<Section>,
-    deadline_ms: u64,
-    /// Sections whose *live* value still has to be restored from the
-    /// store. Carried out by the config-watch thread, never here: this
-    /// file may not take the config guard (see the locking note above).
-    restore: Vec<Section>,
-    /// Why those sections are restored, for the `reverted` event's
-    /// detail: the window ran out, or someone asked for the revert.
-    restore_why: &'static str,
-}
-
-/// `reverted` event detail when the confirm window ran out.
-pub const WHY_TIMEOUT: &str = "not confirmed in time";
-/// `reverted` event detail when `config_revert` (MQTT, API) asked for it.
-pub const WHY_ASKED: &str = "reverted on request";
-
-impl Staged {
-    const fn new() -> Self {
-        Staged {
-            sections: Vec::new(),
-            deadline_ms: 0,
-            restore: Vec::new(),
-            restore_why: WHY_TIMEOUT,
-        }
-    }
-
-    /// Record a staged section. One timer for all of them: the newest
-    /// window wins, so a second change is not handed a deadline that is
-    /// about to pass.
-    fn stage(&mut self, section: Section, now_ms: u64, window_s: u32) {
-        self.sections.retain(|s| *s != section);
-        self.sections.push(section);
-        self.deadline_ms = now_ms + u64::from(window_s) * 1000;
-    }
-
-    /// Everything staged, and nothing is staged afterwards.
-    fn take(&mut self) -> Vec<Section> {
-        self.deadline_ms = 0;
-        core::mem::take(&mut self.sections)
-    }
-
-    /// True once the window has passed with something still staged.
-    fn due(&self, now_ms: u64) -> bool {
-        !self.sections.is_empty() && self.deadline_ms > 0 && now_ms >= self.deadline_ms
-    }
-
-    fn seconds_left(&self, now_ms: u64) -> u32 {
-        (self.deadline_ms.saturating_sub(now_ms) / 1000) as u32
-    }
-}
-
-/// Staged sections for the whole firmware.
+/// It is global because three paths stage (the HTTP API, a `config_set`
+/// through the dispatcher, an import) and four more read: the config-watch
+/// thread that enforces the deadline, the network thread that watches over
+/// it, the MQTT worker on `auto_confirm_on_connect` and the switch worker.
 ///
-/// It is global because three paths stage and two more read: the HTTP API
-/// ([`NetControlApi`]), a `config_set` command through the dispatcher, the
-/// config-watch thread that enforces the deadline, and the MQTT worker on
-/// `auto_confirm_on_connect`. Each HTTP request builds its own
-/// [`NetControlApi`], so a per-instance list could not survive one.
-static STAGED: Mutex<Staged> = Mutex::new(Staged::new());
+/// Lock order: the store first, then this, and nothing else is taken while
+/// this is held. A step that goes with a write to the staging slot is made
+/// under the store lock, so the slot and the book cannot disagree.
+static BOOK: Mutex<ConfirmBook> = Mutex::new(ConfirmBook::new());
 
-/// Run `f` against the registry. `None` when the mutex is poisoned, which
-/// only a panic while holding it can do.
-fn with_staged<T>(f: impl FnOnce(&mut Staged) -> T) -> Option<T> {
-    STAGED.lock().ok().map(|mut s| f(&mut s))
+fn with_book<T>(f: impl FnOnce(&mut ConfirmBook) -> T) -> T {
+    // Nothing in the machine panics half way, so a poisoned book is whole.
+    f(&mut BOOK.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Record that `section` is staged and start (or restart) the one window.
-pub fn note_staged(section: Section, window_s: u32) {
+fn feed(event: ConfirmEvent) -> Vec<ConfirmAction> {
     let now = super::now_ms();
-    with_staged(|s| s.stage(section, now, window_s));
+    with_book(|book| {
+        let (next, actions) = confirm::step(core::mem::take(book), event, now);
+        *book = next;
+        actions
+    })
+}
+
+/// Write `json` into the staging slot of `section` and start (or restart)
+/// the one window. On an error nothing is staged and the caller must not
+/// make the value live.
+pub fn stage(
+    platform: &Platform,
+    section: Section,
+    json: &str,
+    window_s: u32,
+) -> Result<(), String> {
+    let mut store = platform.store.lock().map_err(|_| "the store is locked")?;
+    store
+        .set_str(super::store::STAGE_NAMESPACE, section.key(), json)
+        .map_err(|e| e.to_string())?;
+    feed(ConfirmEvent::Staged { section, window_s });
+    Ok(())
 }
 
 /// True while `section` is staged and unconfirmed.
 pub fn is_staged(section: Section) -> bool {
-    with_staged(|s| s.sections.contains(&section)).unwrap_or(false)
+    with_book(|book| book.generation(section).is_some())
+}
+
+/// True while the live value of `section` is not the confirmed one: it is
+/// staged, or it was given up and the stored value is not back yet.
+pub fn is_unsettled(section: Section) -> bool {
+    with_book(|book| book.stage(section).is_some())
 }
 
 /// Everything that is staged, in staging order.
 ///
 /// What the dispatcher is handed, so `config_confirm` and
 /// `config_revert` can answer "nothing is staged" without reaching into
-/// this registry themselves (ADR 0001 component 6).
+/// this book themselves (ADR 0001 component 6).
 pub fn staged_sections() -> Vec<Section> {
-    with_staged(|s| s.sections.clone()).unwrap_or_default()
+    with_book(|book| book.staged())
 }
 
 /// What is staged, for the status page.
 pub fn staged_info() -> Option<StagedInfo> {
     let now = super::now_ms();
-    with_staged(|s| {
-        if s.sections.is_empty() {
-            return None;
-        }
-        Some(StagedInfo {
-            sections: s.sections.clone(),
-            seconds_left: s.seconds_left(now),
+    with_book(|book| {
+        let sections = book.staged();
+        (!sections.is_empty()).then(|| StagedInfo {
+            sections,
+            seconds_left: book.seconds_left(now),
         })
     })
-    .flatten()
 }
 
-/// Take every staged section (a confirm or an explicit revert).
-pub fn take_staged() -> Vec<Section> {
-    with_staged(Staged::take).unwrap_or_default()
-}
-
-/// Take every staged section, but only once the window has passed.
-pub fn take_due_staged(now_ms: u64) -> Vec<Section> {
-    with_staged(|s| {
-        if s.due(now_ms) {
-            s.take()
-        } else {
-            Vec::new()
-        }
+/// Seconds left to confirm a staged `net` section, for the network status.
+pub fn net_confirm_left_s() -> Option<u32> {
+    let now = super::now_ms();
+    with_book(|book| {
+        book.generation(Section::Net)
+            .map(|_| book.seconds_left(now))
     })
-    .unwrap_or_default()
 }
 
-/// Ask the config-watch thread to put the stored value of these sections
-/// back into the live configuration.
-pub fn queue_restore(sections: &[Section], why: &'static str) {
-    with_staged(|s| {
-        s.restore_why = why;
-        for section in sections {
-            if !s.restore.contains(section) {
-                s.restore.push(*section);
-            }
-        }
-    });
+/// True when a `net` change is past its deadline and still live: the
+/// network thread restarts by itself then.
+pub fn net_overdue() -> bool {
+    let now = super::now_ms();
+    with_book(|book| book.net_overdue(now))
 }
 
-/// The restores the config-watch thread still owes.
-pub fn take_restore() -> (Vec<Section>, &'static str) {
-    with_staged(|s| (core::mem::take(&mut s.restore), s.restore_why))
-        .unwrap_or((Vec::new(), WHY_TIMEOUT))
+/// Confirm everything staged. False when nothing was; an error names what
+/// could not be stored, which is still staged.
+pub fn confirm_staged(platform: &Platform) -> Result<bool, String> {
+    let actions = feed(ConfirmEvent::Confirm);
+    if actions.is_empty() {
+        return Ok(false);
+    }
+    promote(platform, &actions).map(|()| true)
 }
 
-/// Promote staged sections into the stored configuration.
+/// Move staged sections into the stored configuration and report each.
 ///
-/// This *is* the confirm: the HTTP API's `confirm` calls it for everything
-/// staged, and the MQTT worker calls it through [`auto_confirm_mqtt`] for
+/// This *is* the confirm: the HTTP API and the dispatcher get here for
+/// everything staged, the MQTT worker through [`auto_confirm_mqtt`] for
 /// the broker section alone.
-pub fn promote(platform: &Platform, sections: &[Section]) -> bool {
-    let mut promoted = false;
-    if let Ok(mut store) = platform.store.lock() {
-        for section in sections {
-            match store.promote_staged(*section) {
-                Ok(true) => {
-                    promoted = true;
-                    log::warn!("{section} confirmed and stored");
+fn promote(platform: &Platform, actions: &[ConfirmAction]) -> Result<(), String> {
+    let mut failed: Vec<String> = Vec::new();
+    for action in actions {
+        let ConfirmAction::Promote {
+            section,
+            generation,
+        } = *action
+        else {
+            continue;
+        };
+        let event = |ok| ConfirmEvent::Stored {
+            section,
+            generation,
+            ok,
+        };
+        let stored = match platform.store.lock() {
+            Ok(mut store) => {
+                if with_book(|b| b.stage(section) != Some(Stage::Promoting { generation })) {
+                    // Staged again meanwhile: the slot holds a value
+                    // nobody has confirmed.
+                    failed.push(format!("{section}: it was changed again"));
+                    continue;
                 }
-                Ok(false) => log::warn!("{section} had nothing staged to promote"),
-                Err(e) => log::error!("{section} could not be promoted: {e}"),
+                let stored = match store.promote_staged(section) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(String::from("the staging slot is empty")),
+                    Err(e) => Err(e.to_string()),
+                };
+                feed(event(stored.is_ok()));
+                stored
             }
-        }
-    }
-    if sections.contains(&Section::Net) {
-        platform.net.confirm();
-    }
-    for which in SwitchId::ALL {
-        if !sections.contains(&which.section()) {
+            Err(_) => {
+                feed(event(false));
+                Err(String::from("the store is locked"))
+            }
+        };
+        if let Err(e) = stored {
+            log::error!("{section} could not be stored: {e}; it is still staged");
+            failed.push(format!("{section}: {e}"));
             continue;
         }
+        log::warn!("{section} confirmed and stored");
         // The switch holds the change in its running configuration and
         // nothing has been written to its flash yet; this is the one
         // place that lets the worker save it (ADR 0006 component 18).
-        if !crate::switch::submit(SwitchRequest::new(which, SwitchVerb::Confirmed)) {
+        if let Some(which) = SwitchId::of_section(section)
+            && !crate::switch::submit(SwitchRequest::new(which, SwitchVerb::Confirmed))
+        {
             log::error!(
                 "{which}: the worker is not running, so the confirmed switch configuration was \
                  not saved to the switch's flash"
             );
         }
     }
-    with_staged(|s| s.sections.retain(|s| !sections.contains(s)));
-    promoted
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "not confirmed, could not be stored: {}",
+            failed.join("; ")
+        ))
+    }
 }
 
-/// Put the staged sections back in their stored state.
-///
-/// `net` reboots (the live interface was changed under the session);
-/// `mqtt` and `sec` only need their stored section back in the live
-/// configuration, which the config-watch thread does on its next pass.
-pub fn revert_sections(platform: &Platform, sections: &[Section], why: &'static str) {
-    if let Ok(mut store) = platform.store.lock() {
-        for section in sections {
-            if let Err(e) = store.clear_staged(*section) {
-                log::error!("staging slot for {section} could not be cleared: {e}");
-            }
-        }
-    }
-    for which in SwitchId::ALL {
-        if !sections.contains(&which.section()) {
-            continue;
-        }
-        // The switch needs more than its stored section back in the
-        // live config: what was applied to it has to be undone there
-        // too. The worker plans from the switch's current state back to
-        // the snapshot it took, and reboots the switch when that cannot
-        // be done (ADR 0006 component 18).
-        if !crate::switch::submit(SwitchRequest::new(which, SwitchVerb::Revert)) {
-            log::error!(
-                "{which}: the worker is not running, so the unconfirmed switch change was not \
-                 undone; power-cycling the switch restores its saved configuration"
-            );
-        }
-    }
-    let live: Vec<Section> = sections
+/// Give up everything staged. False when nothing was.
+pub fn revert_staged(platform: &Platform) -> bool {
+    let actions = feed(ConfirmEvent::Revert);
+    carry_out(platform, &actions);
+    !actions.is_empty()
+}
+
+/// One pass of the deadline, for the config-watch thread. Returns the
+/// sections whose stored value has to go back into the live configuration:
+/// that takes the config guard, which this file may not (see the locking
+/// note above). Each is asked for again until [`restored`] says it is done.
+pub fn tick(platform: &Platform) -> Vec<(Section, Why)> {
+    let actions = feed(ConfirmEvent::Tick);
+    carry_out(platform, &actions);
+    actions
         .iter()
-        .copied()
-        .filter(|s| Revert::of(*s) == Revert::RestoreLive)
-        .collect();
-    if !live.is_empty() {
-        queue_restore(&live, why);
+        .filter_map(|action| match action {
+            ConfirmAction::Restore { section, why } => Some((*section, *why)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// True while `section` still has to be restored: it was not staged again
+/// in the meantime. To be asked with the config guard held.
+pub fn is_restoring(section: Section) -> bool {
+    with_book(|book| matches!(book.stage(section), Some(Stage::Restoring { .. })))
+}
+
+/// The stored value of `section` is live again.
+pub fn restored(section: Section) {
+    feed(ConfirmEvent::Restored { section });
+}
+
+/// The undo half of a revert.
+///
+/// `net` reboots (the live interface was changed under the session); the
+/// others only need their stored section back in the live configuration.
+fn carry_out(platform: &Platform, actions: &[ConfirmAction]) {
+    for action in actions {
+        match *action {
+            ConfirmAction::Undo { section, why } => {
+                log::error!("config: {section} {}; back to the stored value", why.as_str());
+                if let Ok(mut store) = platform.store.lock()
+                    && is_restoring(section)
+                    && let Err(e) = store.clear_staged(section)
+                {
+                    log::error!("staging slot for {section} could not be cleared: {e}");
+                }
+                // The switch needs more than its stored section back in the
+                // live config: what was applied to it has to be undone there
+                // too. The worker plans from the switch's current state back
+                // to the last confirmed one, and reboots the switch when that
+                // cannot be done (ADR 0006 component 18).
+                if let Some(which) = SwitchId::of_section(section)
+                    && !crate::switch::submit(SwitchRequest::new(which, SwitchVerb::Revert))
+                {
+                    log::error!(
+                        "{which}: the worker is not running, so the unconfirmed switch change \
+                         was not undone; power-cycling the switch restores its saved \
+                         configuration"
+                    );
+                }
+            }
+            ConfirmAction::Reboot => platform.net.revert(),
+            ConfirmAction::Promote { .. } | ConfirmAction::Restore { .. } => {}
+        }
     }
-    if sections.iter().any(|s| Revert::of(*s) == Revert::Reboot) {
-        // net.revert reboots into the stored configuration, which is the
-        // only way to be sure the live interface matches it again.
-        platform.net.revert();
-    }
+}
+
+/// Which staging of the `mqtt` section `cfg` is, when it is the staged one.
+///
+/// The slot is compared and not only the book asked: a section is in the
+/// book a moment before it is live, and a session built in that moment is
+/// one with the old broker.
+pub fn mqtt_generation(platform: &Platform, cfg: &Config) -> Option<u32> {
+    with_book(|book| book.generation(Section::Mqtt))?;
+    let json = cfg.section_json(Section::Mqtt).ok()?;
+    let mut store = platform.store.lock().ok()?;
+    let slot = store.staged_section(Section::Mqtt).ok()??;
+    (slot == json)
+        .then(|| with_book(|book| book.generation(Section::Mqtt)))
+        .flatten()
 }
 
 /// `mqtt.auto_confirm_on_connect`: a broker session on the staged section
-/// is the confirmation (ADR component 6). Only `mqtt` is promoted - the
-/// ADR ties auto-confirm to the broker change, so a `net` or `sec` change
-/// staged at the same time still waits for its own confirm.
-pub fn auto_confirm_mqtt(platform: &Platform) -> bool {
-    if !is_staged(Section::Mqtt) {
-        return false;
-    }
-    if !promote(platform, &[Section::Mqtt]) {
-        return false;
+/// is the confirmation (ADR component 6), `generation` being the staging
+/// that session was built from. Only `mqtt` is promoted - the ADR ties
+/// auto-confirm to the broker change, so a `net` or `sec` change staged at
+/// the same time still waits for its own confirm.
+pub fn auto_confirm_mqtt(platform: &Platform, generation: u32) {
+    let actions = feed(ConfirmEvent::ConfirmOne {
+        section: Section::Mqtt,
+        generation,
+    });
+    if actions.is_empty() || promote(platform, &actions).is_err() {
+        return;
     }
     log::warn!("mqtt: the broker connected and auto_confirm_on_connect is set; section confirmed");
     platform.publish(Event::new(
@@ -501,7 +510,6 @@ pub fn auto_confirm_mqtt(platform: &Platform) -> bool {
             detail: Some(String::from("auto_confirm_on_connect")),
         },
     ));
-    true
 }
 
 // ---------------------------------------------------------------------
@@ -513,7 +521,7 @@ pub fn auto_confirm_mqtt(platform: &Platform) -> bool {
 /// `cfg` in NVS keeps the value that is running until a confirm promotes
 /// the staging slot, so an unconfirmed change is undone by a reboot and
 /// nothing has to remember a "previous" copy. The staged list itself lives
-/// in [`STAGED`], not here: a request builds a fresh `NetControlApi`, and
+/// in [`BOOK`], not here: a request builds a fresh `NetControlApi`, and
 /// the deadline has to outlive it.
 pub struct NetControlApi {
     platform: Arc<Platform>,
@@ -532,35 +540,23 @@ impl NetControl for NetControlApi {
         // The window comes from the staged net section when that is what
         // is changing, so a client that shortens t_confirm_s gets the
         // short window it asked for on the very change that sets it.
-        let mut window = 300u32;
-        let mut new_net = None;
-        if section == Section::Net {
+        let window = confirm::window_s(section, json);
+        let new_net = if section == Section::Net {
             let cfg: granite_core::config::NetCfg =
                 serde_json::from_str(json).map_err(|e| format!("net section: {e}"))?;
-            if cfg.t_confirm_s > 0 {
-                window = cfg.t_confirm_s;
-            }
-            new_net = Some(cfg);
-        }
-
-        {
-            let mut store = self.platform.store.lock().map_err(|_| "the store is locked")?;
-            store
-                .set_str(
-                    super::store::STAGE_NAMESPACE,
-                    section.key(),
-                    json,
-                )
-                .map_err(|e| e.to_string())?;
-        }
+            Some(cfg)
+        } else {
+            None
+        };
+        stage(&self.platform, section, json, window)?;
 
         match new_net {
-            Some(cfg) => self.platform.net.apply(&cfg, window),
+            Some(cfg) => self.platform.net.apply(&cfg),
             // `mqtt` and `sec` are applied live by the tasks that own
             // them: the MQTT worker rebuilds its client when the live
             // section differs and the config watcher pushes `sec.modbus`
-            // into the Modbus supervisor. `put_section` has already
-            // written the staged value into the live config, so both pick
+            // into the Modbus supervisor. `put_section` writes the staged
+            // value into the live config next, so both pick
             // it up within their refresh period, and the deadline in the
             // config-watch thread puts the stored value back if no confirm
             // arrives. The exception is a new device certificate: ESP-IDF's
@@ -586,26 +582,15 @@ impl NetControl for NetControlApi {
             }
         }
 
-        note_staged(section, window);
         Ok(window)
     }
 
-    fn confirm(&mut self) -> bool {
-        let sections = take_staged();
-        if sections.is_empty() {
-            return false;
-        }
-        promote(&self.platform, &sections);
-        true
+    fn confirm(&mut self) -> Result<bool, String> {
+        confirm_staged(&self.platform)
     }
 
     fn revert(&mut self) -> bool {
-        let sections = take_staged();
-        if sections.is_empty() {
-            return false;
-        }
-        revert_sections(&self.platform, &sections, WHY_ASKED);
-        true
+        revert_staged(&self.platform)
     }
 
     fn staged(&self) -> Option<StagedInfo> {
@@ -685,90 +670,3 @@ pub fn http_ctx(platform: &Arc<Platform>) -> HttpCtx {
 /// The command channel every transport shares. Re-exported so `main.rs`
 /// does not have to reach into `http`.
 pub type Commands = Arc<CommandChannel>;
-
-// ---------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------
-
-// The staged bookkeeping is the one piece of this file with no ESP-IDF in
-// it, so it is the one piece that can be asserted. granite-fw only builds
-// for the board, so these run with
-// `cargo test --target riscv32imac-esp-espidf` on a devboard; a host
-// `cargo test` never sees them. They are type-checked by
-// `cargo clippy --all-targets`.
-#[cfg(test)]
-mod tests {
-    use super::{Revert, Staged};
-    use granite_core::config::Section;
-
-    #[test]
-    fn one_deadline_covers_every_staged_section() {
-        let mut s = Staged::new();
-        s.stage(Section::Net, 1_000, 300);
-        assert_eq!(s.sections, vec![Section::Net]);
-        assert_eq!(s.seconds_left(1_000), 300);
-        assert!(!s.due(1_000));
-        assert!(!s.due(300_999));
-        assert!(s.due(301_000));
-
-        // A second staged section restarts the one window rather than
-        // inheriting a deadline that is about to pass.
-        s.stage(Section::Mqtt, 300_000, 60);
-        assert_eq!(s.sections, vec![Section::Net, Section::Mqtt]);
-        assert!(!s.due(301_000));
-        assert!(s.due(360_000));
-
-        // Staging the same section again moves it to the end once, not
-        // twice.
-        s.stage(Section::Mqtt, 360_000, 60);
-        assert_eq!(s.sections, vec![Section::Net, Section::Mqtt]);
-    }
-
-    #[test]
-    fn nothing_staged_is_never_due() {
-        let mut s = Staged::new();
-        assert!(!s.due(u64::MAX));
-        s.stage(Section::Mqtt, 0, 5);
-        assert!(s.due(5_000));
-        assert_eq!(s.take(), vec![Section::Mqtt]);
-        assert!(!s.due(u64::MAX), "a taken section cannot fire twice");
-        assert_eq!(s.seconds_left(0), 0);
-        assert!(s.take().is_empty());
-    }
-
-    #[test]
-    fn a_passed_deadline_does_not_underflow_the_countdown() {
-        let mut s = Staged::new();
-        s.stage(Section::Sec, 10_000, 30);
-        assert_eq!(s.seconds_left(10_000), 30);
-        assert_eq!(s.seconds_left(39_500), 0, "rounded down, not negative");
-        assert_eq!(s.seconds_left(u64::MAX), 0);
-    }
-
-    #[test]
-    fn only_net_reverts_by_rebooting() {
-        assert_eq!(Revert::of(Section::Net), Revert::Reboot);
-        assert_eq!(Revert::of(Section::Mqtt), Revert::RestoreLive);
-        assert_eq!(Revert::of(Section::Sec), Revert::RestoreLive);
-        // The other three are never staged (Section::affects_reachability),
-        // but the policy must still be the harmless one.
-        for section in [Section::Nodes, Section::Rules, Section::Sys] {
-            assert_eq!(Revert::of(section), Revert::RestoreLive);
-        }
-    }
-
-    #[test]
-    fn the_restore_queue_does_not_repeat_a_section() {
-        let mut s = Staged::new();
-        s.restore.push(Section::Mqtt);
-        let mut queue = |section: Section| {
-            if !s.restore.contains(&section) {
-                s.restore.push(section);
-            }
-        };
-        queue(Section::Mqtt);
-        queue(Section::Sec);
-        assert_eq!(s.restore, vec![Section::Mqtt, Section::Sec]);
-    }
-}
-

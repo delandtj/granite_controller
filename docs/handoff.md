@@ -23,12 +23,14 @@ production prints are with the contact.**
 
 Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
 
-**Firmware audit for implicit state machines (2026-12-27)?** Read
-firmware/docs/state-machine-audit.md: findings only, nothing of it is built.
-P1 there matters for the unit resets below: a reset can count a retry against
-the healthy neighbour slot. Branch fw-slots-and-node-menu has the new node
-menu and the Firmware tab with both slots; tried in the simulator, **not
-flashed on a controller yet**.
+**Firmware state machines (2026-12-27).** Branch sm-integration, worktree
+../granite-sm: node menu and Firmware tab, and every implicit state machine of
+firmware/docs/state-machine-audit.md made explicit, in the controller and in
+the plane core. Host tests pass, both images build, **neither is flashed yet**:
+the audit file lists what to try on the bench. For the unit resets below it
+matters because a reset no longer counts a retry against the healthy slot
+beside it, and a repair that did not hold is repeated on the next cycle.
+Not merged to master, not pushed.
 
 ## 2026-12-27: units reset by the core's Fly-Buck - START HERE
 

@@ -622,8 +622,10 @@ pub trait NetControl {
     /// Returns the window in seconds.
     fn stage_and_apply(&mut self, section: Section, json: &str) -> Result<u32, String>;
 
-    /// Confirm whatever is staged. False when nothing was staged.
-    fn confirm(&mut self) -> bool;
+    /// Confirm whatever is staged. False when nothing was staged, an
+    /// error when it could not be stored: it is still staged then, and the
+    /// deadline still counts.
+    fn confirm(&mut self) -> Result<bool, String>;
 
     /// Drop the staged configuration and restore the previous one.
     fn revert(&mut self) -> bool;
@@ -1395,15 +1397,17 @@ fn dispatch_route(route: Route, req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiRe
         (Route::ConfigExport, Get | Head) => export_config(ctx),
         (Route::ConfigImport, Post) => import_config(req, ctx),
         (Route::ConfigConfirm, Post) => {
-            if ctx.net.confirm() {
-                ctx.platform.event(EventKind::Config {
-                    section: None,
-                    change: String::from("confirmed"),
-                    detail: None,
-                });
-                ApiResponse::ok(json!({"ok": true, "confirmed": true}))
-            } else {
-                ApiResponse::error(409, "nothing is staged")
+            match ctx.net.confirm() {
+                Ok(true) => {
+                    ctx.platform.event(EventKind::Config {
+                        section: None,
+                        change: String::from("confirmed"),
+                        detail: None,
+                    });
+                    ApiResponse::ok(json!({"ok": true, "confirmed": true}))
+                }
+                Ok(false) => ApiResponse::error(409, "nothing is staged"),
+                Err(e) => ApiResponse::error(500, e),
             }
         }
         (Route::ConfigRevert, Post) => {
@@ -2016,12 +2020,17 @@ fn import_config(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
                     confirm_s = confirm_s.max(secs);
                     staged.push(section);
                 }
-                Err(e) => return ApiResponse::error(500, e),
+                Err(e) => return ApiResponse::error(500, import_stopped(section, &e, &staged)),
             }
         } else if let Err(e) = ctx.store.save_section(section, &json) {
-            return ApiResponse::error(500, e);
+            return ApiResponse::error(500, import_stopped(section, &e, &staged));
         } else {
             saved.push(section);
+        }
+        // One at a time: what is staged or saved is live, also when a
+        // later section fails.
+        if let Err(e) = ctx.config.set_section_json(section, &json) {
+            return ApiResponse::error(500, e.to_string());
         }
     }
     *ctx.config = next;
@@ -2036,6 +2045,19 @@ fn import_config(req: &ApiRequest, ctx: &mut ApiCtx<'_>) -> ApiResponse {
         "staged": staged,
         "confirm_s": confirm_s,
     }))
+}
+
+/// The error of an import that stopped at `section`.
+fn import_stopped(section: Section, why: &str, staged: &[Section]) -> String {
+    let mut text = format!("{section}: {why}; the import stopped there");
+    if !staged.is_empty() {
+        let keys: Vec<&str> = staged.iter().map(|s| s.key()).collect();
+        text.push_str(&format!(
+            ". Staged before it, and waiting for a confirm: {}",
+            keys.join(", ")
+        ));
+    }
+    text
 }
 
 /// `PUT /api/v1/config/<section>`.

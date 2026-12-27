@@ -1,8 +1,66 @@
 # Implicit state machines in the firmware (audit, 2026-12-27)
 
-Places where a state is spread over bools, Options, timestamps and
+Places where a state was spread over bools, Options, timestamps and
 if-chains. Three read-only passes over granite-core, granite-fw, granite-sim,
-plane-logic, plane-fd and web/app.js. Nothing here is fixed unless it says so.
+plane-logic, plane-fd and web/app.js.
+
+**Built on 2026-12-27**: every item below, on branch sm-integration. The item
+texts describe the code *before* that. Host tests only: nothing ran on a
+board yet.
+
+| Item | Now lives in |
+|---|---|
+| P1 | plane-logic `unit_link.rs` |
+| P2 | plane-logic `outputs.rs` |
+| P3 | plane-logic `sequencer.rs`, `Phase::WaitStagger` |
+| P4 | plane-logic `update.rs`, `model.rs` (`RetryWindow`), `can_link.rs` (`ChipLink`) |
+| C1, C2 | granite-core `plane/job.rs`, `jobs.rs`; ADR 0008, ADR 0009 |
+| C3 | granite-core `plane/model.rs` (`Link`, `SlotReading`) |
+| C4 | granite-core `rule_stage.rs` |
+| C5 | granite-core `plane/config.rs`, `modbus_map.rs` |
+| F1 | granite-core `confirm.rs`, used by firmware and simulator |
+| F2, F3 | granite-core `switch/window.rs`, `switch/reach.rs` |
+| F4, F5 | granite-core `acks.rs`, `deadman.rs` |
+| F6 | granite-core `probation.rs`, `servers.rs`, `session.rs` |
+
+## To try on the bench
+
+- Unit reset with the first slot off and the second on: no `pgd_lost`, no
+  retry on the second.
+- `force_off` on a loaded slot: PGD has to be low within 3 s of the cut, else
+  the verb ends failed. Check with the slowest rail.
+- Interrupt the MCP2518FD's supply: the plane is back in about 1 s.
+- A bad `net` change with the cable out has to revert by itself.
+- Auto-confirm on a new broker while the old one reconnects.
+- Block switch: address change followed and undone, session expiry.
+- A second `ota` during a pull. Stack margin of the config-watch thread.
+
+## Behaviour that changed on purpose
+
+- An off verb on a node in a cycle's off phase or waiting in a stagger ends
+  `failed: conflict`; before, it said done and the node came back on.
+- A rule's off verb that is refused, or accepted and then ends failed, is
+  asked for again every 5 s while the condition holds. A rule is never turned
+  away because too many commands run.
+- A unit gone for more than 3 s during a cycle or stagger leaves its slot off
+  and the verb failed; before, the rail came up when the unit returned.
+- Modbus result: latched, link lost, timed out and "n of m failed" read 4
+  (failed); before 3 (refused).
+- Staging a second section extends the one shared deadline, `net` included.
+
+## Found while building, not fixed
+
+- An `on` accepted while an `off` or `force_off` still watches the rail can be
+  cut by that older job.
+- `net` and a switch section timing out together: the controller restarts
+  before the switch is put back.
+- The dispatcher pushes its whole configuration copy: a `config_set` within
+  about 50 ms of another change can overwrite it.
+- A failed flash write of `nodes`, `rules` or `sys` is still answered `saved`.
+- Over HTTP every section but `net` gets a 300 s window, docs/mqtt.md says
+  `t_confirm_s`.
+
+## The audit
 
 Evidence: **R** = traced by the audit and read again by a second reader,
 **T** = traced once in the source, **S** = suspected. Nothing was reproduced

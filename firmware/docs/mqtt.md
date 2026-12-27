@@ -448,7 +448,9 @@ build requires one, still applies.
 - One heavy user at a time (ADR 0001 component 27): the pull holds the
   memory gate for its whole duration, so a second update and any block
   switch page read are refused as `busy` until it is done. A pull that
-  cannot get the gate within 20 s fails as `busy` itself.
+  cannot get the gate within 20 s is refused as `busy`: its ack says so,
+  and the event is `action_failed` with that command's id, so the update
+  that is running is not reported as failed.
 - Progress events (`kind:"ota"`): `started`, `downloading` (every 10 %
   or 256 KiB), `verified` or `failed`; after the reboot
   `pending_verify`, then `valid`, or `rolled_back` / `failed`.
@@ -484,7 +486,7 @@ broker**: it comes back on DHCP with the setup page in first-setup mode.
 |---|---|---|
 | `config_get` | `section` (optional) | `data` = that section as it runs now (a staged change included), or without `section` the whole exportable configuration (no secrets). |
 | `config_set` | `section` + `config`, or `config` alone | Section 7. Ack `saved` or `staged`, or `ok:false` with every validation problem joined by `; `. Nothing changes on a refusal. |
-| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is. |
+| `config_confirm` | - | Promote every staged section. Ack `confirmed`, `data` = the sections, e.g. `["net"]`. `nothing is staged` when nothing is; an error naming the section when the flash write failed: it is still staged then, and the window still runs. |
 | `config_revert` | - | Put every staged section back now. Ack `reverted`, `data` = the sections. With `net` among them the controller reboots into its stored network configuration. |
 
 Section names: `net`, `mqtt`, `switch`, `switch2`, `nodes`, `rules`,
@@ -585,7 +587,7 @@ Lists whose absence deletes:
 | Section | On `config_set` | Undo |
 |---|---|---|
 | `nodes`, `rules`, `sys` | saved to flash at once, ack `saved`, event `config` `set` | none: send the old section back |
-| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged`, event `config` `staged` | automatic unless confirmed |
+| `net`, `mqtt`, `sec`, `switch`, `switch2` | applied live and staged, ack `staged` (an error when it could not be staged: it is not applied then), event `config` `staged` | automatic unless confirmed |
 
 The staged cycle:
 
@@ -726,7 +728,7 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 | `enabled` | `false` | |
 | `name` | `""` | Label, copied into `rule_fired`. |
 | `source` + its index | `probe_max` | What to read (table below). |
-| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one; `hold_s` and `hysteresis` do not apply). |
+| `op` | `">"` | `">"`, `"<"`, `"=="`, `"changed"` (true for one tick when the value differs from the last one there was; `hold_s` and `hysteresis` do not apply). |
 | `threshold` | `0` | In the source's unit. |
 | `hysteresis` | `0` | How far back past the threshold the value must come before an `auto` rule re-arms. |
 | `hold_s` | `0` | The condition must hold this long. |
@@ -738,7 +740,9 @@ or not. More than 16: the extra are dropped silently. Leaving out the
 A rule's `force_off` carries `force`, which (section 5) changes
 nothing today: an absent node is still refused. A rule's command id is
 `rule-<id>`; when it cannot act, an `action_failed` event with that id
-says why.
+says why. For `off`, `force_off`, `power_off` and `force_power_off` the
+controller then asks again every 5 s for as long as the condition holds,
+without further events; any other verb is asked for once.
 
 Sources (thresholds in the unit shown):
 

@@ -37,7 +37,9 @@
 //!   address rather than running alongside it: `esp_netif_dhcpc_start`
 //!   clears the address first and esp_netif has no second-address mode
 //!   (see the TODO at the firing site). The static address comes back on
-//!   the next reboot, because it is what `cfg` still holds.
+//!   the next reboot, because it is what `cfg` still holds, or with the
+//!   next net configuration that is applied. The state machine is
+//!   `granite_core::deadman`.
 //!
 //! With the `wifi-dev` feature the thread brings up the Wi-Fi station
 //! interface **instead of** the W5500 ([`super::wifi_dev`]) and
@@ -74,6 +76,9 @@ use esp_idf_svc::sys::{
     sntp_get_sync_status, sntp_sync_status_t_SNTP_SYNC_STATUS_COMPLETED, timeval,
 };
 use granite_core::config::{IpMode, NetCfg};
+use granite_core::deadman::{
+    self, DeadMan, DeadManAction, DeadManEvent, Disarmed, Rule, Seen,
+};
 
 /// W5500 SPI clock. The datasheet allows 33 MHz; start conservative.
 const SPI_BAUDRATE: Hertz = Hertz(20_000_000);
@@ -86,8 +91,6 @@ const LINK_TIMEOUT: Duration = Duration::from_secs(10);
 const IP_TIMEOUT: Duration = Duration::from_secs(35);
 /// Monitor tick.
 const TICK: Duration = Duration::from_secs(1);
-/// How often the dead-man probes the gateway.
-const DEADMAN_PROBE: Duration = Duration::from_secs(60);
 /// At most one DHCP restart per this long when AutoIP displaced a lease.
 const LEASE_KICK_GAP: Duration = Duration::from_secs(30);
 /// mDNS service ports.
@@ -247,12 +250,9 @@ pub fn time_synced() -> bool {
 
 /// Commands the network thread accepts.
 enum NetCmd {
-    /// Apply a net config live and start the commit-confirm timer.
-    Apply { cfg: Box<NetCfg>, confirm_s: u32 },
-    /// The client reached us through the new config.
-    Confirm,
-    /// Drop the staged config and go back to the stored one without a
-    /// reboot (used when a confirm window is cancelled explicitly).
+    /// Apply a net config live.
+    Apply { cfg: Box<NetCfg> },
+    /// The change was given up: restart into the stored configuration.
     Revert,
 }
 
@@ -276,24 +276,19 @@ impl Net {
         Arc::clone(&self.status)
     }
 
-    /// Apply a staged net config live and start `t_confirm`.
+    /// Apply a staged net config live.
     ///
-    /// The caller must already have written the new section to the staging
-    /// slot (`Store::stage_section`) and left the old one in `cfg`, so a
-    /// reboot reverts. On timeout this module reboots.
-    pub fn apply(&self, cfg: &NetCfg, confirm_s: u32) {
+    /// The caller must already have staged the new section
+    /// (`api_impl::stage`) and left the old one in `cfg`, so a reboot
+    /// reverts. The deadline is the one of the staged section.
+    pub fn apply(&self, cfg: &NetCfg) {
         let _ = self.tx.send(NetCmd::Apply {
             cfg: Box::new(cfg.clone()),
-            confirm_s,
         });
     }
 
-    /// Confirm the applied change. The caller promotes the staging slot.
-    pub fn confirm(&self) {
-        let _ = self.tx.send(NetCmd::Confirm);
-    }
-
-    /// Cancel a pending confirm window without rebooting.
+    /// The change was given up, or its window ran out: restart into the
+    /// stored configuration.
     pub fn revert(&self) {
         let _ = self.tx.send(NetCmd::Revert);
     }
@@ -344,10 +339,6 @@ pub fn hostname_of(cfg: &NetCfg, device_id: &str) -> String {
 // ---------------------------------------------------------------------------
 // The thread
 // ---------------------------------------------------------------------------
-
-struct Confirm {
-    deadline_ms: u64,
-}
 
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -415,14 +406,7 @@ fn run(
 
     let mut ip6_done = false;
     let mut mdns = None;
-    let mut confirm: Option<Confirm> = None;
-    let mut last_probe_ms = 0u64;
-    let mut last_alive_ms = super::now_ms();
-    // The dead-man needs a gateway to probe. Logged once per applied net
-    // config so an operator who left the field empty finds out why the
-    // timer never fires, instead of wondering.
-    let mut deadman_logged = false;
-    let mut deadman_fired = false;
+    let mut deadman = DeadMan::new();
     let mut last_kick_ms: Option<u64> = None;
     #[cfg(feature = "wifi-dev")]
     let mut last_retry_ms = super::now_ms();
@@ -430,10 +414,7 @@ fn run(
     loop {
         // -- commands ----------------------------------------------------
         match rx.recv_timeout(TICK) {
-            Ok(NetCmd::Apply {
-                cfg: new_cfg,
-                confirm_s,
-            }) => {
+            Ok(NetCmd::Apply { cfg: new_cfg }) => {
                 cfg = *new_cfg;
                 let hostname = hostname_of(&cfg, &device_id);
                 if !netif_handle.is_null()
@@ -441,32 +422,19 @@ fn run(
                 {
                     log::error!("applying the staged net config failed: {e}");
                 }
-                let window = if confirm_s == 0 { 300 } else { confirm_s };
-                confirm = Some(Confirm {
-                    deadline_ms: super::now_ms() + u64::from(window) * 1000,
-                });
                 log::warn!(
-                    "net config applied, {window} s to confirm through the new address or this \
-                     board reboots into the previous one"
+                    "net config applied; confirm it through the new address or this board \
+                     restarts with the previous one"
                 );
                 // The hostname and the mDNS name may have changed.
                 mdns = None;
                 ip6_done = false;
-                // A new config may have added or removed the gateway.
-                deadman_logged = false;
-            }
-            Ok(NetCmd::Confirm) => {
-                if confirm.take().is_some() {
-                    log::warn!("net config confirmed");
-                } else {
-                    log::info!("net confirm with nothing pending, ignored");
-                }
+                // A fired dead-man belongs to the old address.
+                deadman = deadman::step(deadman, DeadManEvent::Config, super::now_ms()).0;
             }
             Ok(NetCmd::Revert) => {
-                if confirm.take().is_some() {
-                    log::warn!("net config confirm window cancelled; rebooting into the stored config");
-                    super::planned_reboot("net_revert");
-                }
+                log::warn!("net config given up; restarting with the stored one");
+                super::planned_reboot("net_revert");
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -497,7 +465,7 @@ fn run(
             AddrMode::None
         } else if is_link_local(ip) {
             AddrMode::AutoIp
-        } else if cfg.ip_mode == IpMode::Static && !deadman_fired {
+        } else if cfg.ip_mode == IpMode::Static && !deadman.fired() {
             AddrMode::Static
         } else {
             AddrMode::Dhcp
@@ -512,7 +480,7 @@ fn run(
         // server that just answered. Only when a lease was actually seen:
         // a board that never had one stays on AutoIP undisturbed (direct
         // cable commissioning), with lwIP's own DHCP retries underneath.
-        let dhcp_wanted = cfg.ip_mode == IpMode::Dhcp || deadman_fired;
+        let dhcp_wanted = cfg.ip_mode == IpMode::Dhcp || deadman.fired();
         let lease = LAST_LEASE.load(Ordering::Relaxed);
         if dhcp_wanted
             && link_up
@@ -589,32 +557,23 @@ fn run(
             s.hostname = hostname_of(&cfg, &device_id);
             s.mdns = mdns.is_some();
             s.time_synced = TIME_SYNCED.load(Ordering::Relaxed);
-            s.deadman_fired = deadman_fired;
+            s.deadman_fired = deadman.fired();
             s.ipv6_linklocal = if netif_handle.is_null() {
                 String::new()
             } else {
                 ip6_linklocal(netif_handle)
             };
-            match confirm.as_ref() {
-                Some(c) => {
-                    s.confirm_pending = true;
-                    s.confirm_left_s =
-                        (c.deadline_ms.saturating_sub(super::now_ms()) / 1000) as u32;
-                }
-                None => {
-                    s.confirm_pending = false;
-                    s.confirm_left_s = 0;
-                }
-            }
+            let left_s = super::api_impl::net_confirm_left_s();
+            s.confirm_pending = left_s.is_some();
+            s.confirm_left_s = left_s.unwrap_or(0);
         }
 
         // -- commit-confirm deadline -------------------------------------
-        if let Some(c) = confirm.as_ref()
-            && super::now_ms() >= c.deadline_ms
-        {
-            log::error!(
-                "net config was not confirmed in time; rebooting into the stored configuration"
-            );
+        // The config-watch thread enforces it and sends `Revert`. This is
+        // for when that did not happen: a board that cut itself off has
+        // to come back whatever else is stuck.
+        if super::api_impl::net_overdue() {
+            log::error!("net config was not confirmed in time; restarting with the stored one");
             super::planned_reboot("net_confirm_timeout");
         }
 
@@ -631,48 +590,29 @@ fn run(
         // logged in for an hour, drop the address", which is the opposite
         // of a safety net. So an empty gateway disarms it, and says so.
         let gateway = gateway_of(&cfg);
-        if cfg.t_deadman_s > 0
-            && cfg.ip_mode == IpMode::Static
-            && gateway.is_none()
-            && !deadman_logged
-        {
-            deadman_logged = true;
+        let conn_s = LAST_CONN_S.load(Ordering::Relaxed);
+        let seen = Seen {
+            rule: Rule::of(&cfg, gateway.is_some()),
+            online: link_up && has_ip,
+            conn_ms: (conn_s > 0).then(|| u64::from(conn_s) * 1000),
+        };
+        let was = deadman;
+        let (next, action) = deadman::step(deadman, DeadManEvent::Tick(seen), super::now_ms());
+        deadman = next;
+        if deadman == DeadMan::Disarmed(Disarmed::NoGateway) && was != deadman {
             log::warn!(
                 "net.gateway is empty, so the static-config dead-man has nothing to probe and \
                  stays disarmed; set a gateway, or t_deadman_s = 0 to mean it"
             );
         }
-        if cfg.t_deadman_s > 0
-            && cfg.ip_mode == IpMode::Static
-            && gateway.is_some()
-            && link_up
-            && has_ip
-            && !deadman_fired
-        {
-            let now = super::now_ms();
-            let last_conn_ms = u64::from(LAST_CONN_S.load(Ordering::Relaxed)) * 1000;
-            if last_conn_ms > 0
-                && now.saturating_sub(last_conn_ms) < DEADMAN_PROBE.as_millis() as u64
-            {
-                last_alive_ms = now;
-            } else if now.saturating_sub(last_probe_ms) >= DEADMAN_PROBE.as_millis() as u64 {
-                last_probe_ms = now;
-                if let (Some(index), Some(gw)) = (netif_index, gateway) {
-                    let mut ping = EspPing::new(index);
-                    let conf = PingConfiguration {
-                        count: 2,
-                        timeout: Duration::from_secs(1),
-                        ..PingConfiguration::default()
-                    };
-                    match ping.ping(gw, &conf) {
-                        Ok(summary) if summary.received > 0 => last_alive_ms = now,
-                        Ok(_) => log::warn!("dead-man: gateway {gw} did not answer"),
-                        Err(e) => log::warn!("dead-man: gateway probe failed: {e}"),
-                    }
-                }
+        match action {
+            None => {}
+            Some(DeadManAction::Probe) => {
+                let answered = probe_gateway(netif_index, gateway);
+                deadman =
+                    deadman::step(deadman, DeadManEvent::Probed { answered }, super::now_ms()).0;
             }
-            if now.saturating_sub(last_alive_ms) >= u64::from(cfg.t_deadman_s) * 1000 {
-                deadman_fired = true;
+            Some(DeadManAction::StartDhcp) => {
                 log::error!(
                     "dead-man: {} s without a gateway answer or an accepted connection on a \
                      static address; asking for DHCP",
@@ -699,6 +639,29 @@ unsafe extern "C" {
     /// components/granite_lwip: take AutoIP's ACD off the list and stop
     /// AutoIP. Must run on the tcpip thread; `ctx` is the lwIP `struct netif`.
     fn granite_autoip_yield(ctx: *mut core::ffi::c_void) -> esp_idf_svc::sys::esp_err_t;
+}
+
+/// Ping the gateway for the dead-man. Up to two seconds.
+fn probe_gateway(netif_index: Option<u32>, gateway: Option<Ipv4Addr>) -> bool {
+    let (Some(index), Some(gw)) = (netif_index, gateway) else {
+        return false;
+    };
+    let conf = PingConfiguration {
+        count: 2,
+        timeout: Duration::from_secs(1),
+        ..PingConfiguration::default()
+    };
+    match EspPing::new(index).ping(gw, &conf) {
+        Ok(summary) if summary.received > 0 => true,
+        Ok(_) => {
+            log::warn!("dead-man: gateway {gw} did not answer");
+            false
+        }
+        Err(e) => {
+            log::warn!("dead-man: gateway probe failed: {e}");
+            false
+        }
+    }
 }
 
 fn is_link_local(ip: ipv4::Ipv4Addr) -> bool {

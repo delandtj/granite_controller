@@ -202,10 +202,17 @@ async fn first_boot_then_power_a_node_on() {
     }
 
     // An action event was recorded.
-    let (status, log) = s
-        .call(reqwest::Method::GET, "/api/v1/log/tail?lines=200", None)
-        .await;
-    assert_eq!(status, 200);
+    // The host is up a moment before the plane reports the sequence.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut log = String::new();
+    while !log.contains("action_done") && Instant::now() < deadline {
+        let (status, tail) = s
+            .call(reqwest::Method::GET, "/api/v1/log/tail?lines=200", None)
+            .await;
+        assert_eq!(status, 200);
+        log = tail.to_string();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(log.contains("action_done"), "log was: {log}");
 
     // The job's ack came back on the simulator's ack topic.

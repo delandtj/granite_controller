@@ -8,6 +8,7 @@ use std::time::Instant;
 use granite_core::api::{ApiCtx, ApiRequest, ApiResponse, AuthState, Dispatcher};
 use granite_core::boot::BootPolicyWatch;
 use granite_core::config::{Config, Secrets, Section};
+use granite_core::confirm::{ConfirmAction, ConfirmEvent, Stage};
 use granite_core::dispatch::{DispatchCtx, SideEffect, dispatch_as};
 use granite_core::jobs::JobLog;
 use granite_core::msg::{
@@ -184,6 +185,9 @@ impl SimCore {
             // A command that fanned out over `all` is acked once, when
             // the last of its jobs has reported.
             let done = self.jobs.finish(&finished, now_ms);
+            if let Some(rule) = done.failed_rule {
+                self.rules.acted(rule, false, now_ms);
+            }
             if let Some(event) = done.event {
                 self.events.push(event);
             }
@@ -223,10 +227,14 @@ impl SimCore {
         if now_ms.is_multiple_of(1_000) {
             let fired = self.rules.tick(now_ms, &self.observed);
             for f in fired {
-                self.events.push(event_from_rule(&f, now_ms).kind);
+                if !f.retry {
+                    self.events.push(event_from_rule(&f, now_ms).kind);
+                }
                 if let Some(cmd) = f.command() {
                     let reply = self.dispatch_as(&cmd, Origin::Rule);
-                    if !reply.ok {
+                    self.rules.acted(f.rule_id, reply.ok, now_ms);
+                    // Said once, however often it is asked again.
+                    if !reply.ok && !f.retry {
                         // The typed end is the submit's own: the text
                         // is the refusal's sentence, so the event says
                         // `refused` with its code rather than a
@@ -503,7 +511,7 @@ impl Sim {
             store: SimStore::default(),
             platform: SimPlatform::new(&scenario),
             identity: SimIdentity::new(&scenario, cert_pem, key_pem),
-            net: SimNet::new(config.net.t_confirm_s),
+            net: SimNet::default(),
             ota: SimOta::default(),
             rng: SimRng,
             core: SimCore::new(&scenario, &config),
@@ -546,7 +554,7 @@ impl Sim {
         self.net.now_ms = self.now_ms;
         // What the commit-confirm view holds, so a `config_confirm`
         // dispatched during this tick sees it.
-        self.core.staged = self.net.staged.iter().map(|(section, _)| *section).collect();
+        self.core.staged = self.net.book.staged();
         // The core ticks the planes itself: they run on their own clock
         // and the controller sees whatever they have got to by now.
         self.core.tick(self.now_ms);
@@ -613,7 +621,7 @@ impl Sim {
                 // the HTTP routes use, so `resolve_staged` finishes it
                 // exactly as it does for the setup page.
                 SideEffect::ConfirmStaged => {
-                    if granite_core::api::NetControl::confirm(&mut self.net) {
+                    if granite_core::api::NetControl::confirm(&mut self.net) == Ok(true) {
                         self.platform
                             .log_line("info", "configuration confirmed over the command channel");
                     }
@@ -652,43 +660,71 @@ impl Sim {
         }
     }
 
-    /// Persist a confirmed change, or put the previous configuration back
-    /// when the confirm window ran out.
+    /// The deadline, and what the commit-confirm machine asks for: what
+    /// the firmware spreads over the confirm, the config-watch thread and
+    /// a restart.
     fn resolve_staged(&mut self) {
-        if self.net.confirmed {
-            self.net.confirmed = false;
-            let staged: Vec<(Section, String)> = self.net.staged.clone();
-            for (section, json) in staged {
-                let _ = granite_core::api::Store::save_section(&mut self.store, section, &json);
-            }
-            self.net.clear();
-            self.platform.log_line("info", "configuration confirmed");
-            self.core.reconfigure(&self.config.clone());
+        self.net.feed(ConfirmEvent::Tick);
+        let actions = std::mem::take(&mut self.net.actions);
+        if actions.is_empty() {
             return;
         }
-        if self.net.reverted || self.net.expired() {
-            if self.net.staged.is_empty() {
-                self.net.reverted = false;
-                return;
+        for action in actions {
+            match action {
+                ConfirmAction::Promote {
+                    section,
+                    generation,
+                } => {
+                    let json = self.net.slots.remove(&section);
+                    let ok = json.is_some_and(|json| {
+                        granite_core::api::Store::save_section(&mut self.store, section, &json)
+                            .is_ok()
+                    });
+                    self.net.feed(ConfirmEvent::Stored {
+                        section,
+                        generation,
+                        ok,
+                    });
+                    self.platform
+                        .log_line("info", format!("{section} confirmed and stored"));
+                }
+                ConfirmAction::Undo { section, why } => {
+                    self.net.slots.remove(&section);
+                    self.platform
+                        .log_line("warn", format!("{section} {}", why.as_str()));
+                }
+                ConfirmAction::Restore { section, why } => {
+                    self.restore(section);
+                    self.platform.push_event(EventKind::Config {
+                        section: Some(section),
+                        change: String::from("reverted"),
+                        detail: Some(String::from(why.as_str())),
+                    });
+                }
+                // The board restarts into the stored configuration; here
+                // only the section goes back, and the page stays up.
+                ConfirmAction::Reboot => self.restore(Section::Net),
             }
-            let why = if self.net.reverted {
-                "reverted on request"
-            } else {
-                "confirm window expired, reverting"
-            };
-            self.net.reverted = false;
-            if let Some(previous) = self.net.previous.clone() {
-                self.config = previous;
-            }
-            self.net.clear();
-            self.platform.log_line("warn", why);
-            self.platform.push_event(EventKind::Config {
-                section: None,
-                change: String::from("reverted"),
-                detail: Some(String::from(why)),
-            });
-            self.core.reconfigure(&self.config.clone());
         }
+        self.core.reconfigure(&self.config.clone());
+    }
+
+    /// The stored value of `section`, or its defaults, live again.
+    fn restore(&mut self, section: Section) {
+        if !matches!(self.net.book.stage(section), Some(Stage::Restoring { .. })) {
+            return;
+        }
+        let stored = self
+            .store
+            .sections
+            .get(&section)
+            .map_or("{}", String::as_str);
+        if let Err(e) = self.config.set_section_json(section, stored) {
+            self.platform
+                .log_line("error", format!("{section} could not be restored: {e}"));
+        }
+        self.config.normalise();
+        self.net.feed(ConfirmEvent::Restored { section });
     }
 
     fn save_section(&mut self, section: Section) {
@@ -793,8 +829,6 @@ impl Sim {
     pub fn handle(&mut self, req: ApiRequest) -> ApiResponse {
         self.tick();
         self.core.config = self.config.clone();
-        let before_staged = self.net.staged.is_empty();
-        let snapshot = self.config.clone();
         let response = {
             let mut ctx = ApiCtx {
                 now_ms: self.now_ms,
@@ -811,11 +845,6 @@ impl Sim {
             };
             granite_core::api::handle(req, &mut ctx)
         };
-        // A staged change needs the configuration as it was, so the
-        // automatic revert has something to go back to.
-        if before_staged && !self.net.staged.is_empty() {
-            self.net.previous = Some(snapshot);
-        }
         if let Some(done) = self.ota.finished.take() {
             if let Some(slot) = self
                 .platform

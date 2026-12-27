@@ -5,6 +5,8 @@
 //! holds everything that can be reasoned about and tested without
 //! hardware:
 //!
+//! - [`acks`]: the acks a transport still owes, whichever of reply and
+//!   completion it reads first.
 //! - [`api`]: the HTTP route table, transport-agnostic, with the traits
 //!   the platform fills in (network, identity, OTA, randomness).
 //! - [`hal`]: the traits the ESP-IDF binary (and the host simulator)
@@ -22,11 +24,18 @@
 //! - [`observed`]: the single sensor snapshot every reader works from.
 //! - [`jobs`]: the plane jobs a command produced, so the ack that
 //!   follows the plane's result can find the command id again.
+//! - [`probation`], [`servers`], [`session`]: whether the running image is
+//!   kept, the web servers, the broker session.
+//! - [`rule_stage`]: where one of those rules is: armed, holding, fired,
+//!   or asking again.
 //! - [`rules`]: up to 16 standalone rules evaluated against the snapshot.
 //! - [`config`]: one `Config`, serialised per section, secrets separate.
+//! - [`confirm`]: commit-confirm of a configuration change, one deadline.
 //! - [`crash`]: the crash record of ADR 0007: why the last unplanned
 //!   restart happened, what was running, when, and whether anybody has
 //!   acknowledged it.
+//! - [`deadman`]: when a static address nobody can reach gives way to
+//!   DHCP.
 //! - [`msg`]: the command/reply/event vocabulary shared by MQTT, HTTP and
 //!   Modbus.
 //! - [`modbus_map`]: the register table as data, both mapping directions
@@ -47,10 +56,13 @@
 
 extern crate alloc;
 
+pub mod acks;
 pub mod api;
 pub mod boot;
 pub mod config;
+pub mod confirm;
 pub mod crash;
+pub mod deadman;
 pub mod dispatch;
 pub mod hal;
 pub mod heap;
@@ -63,7 +75,11 @@ pub mod msg;
 pub mod node;
 pub mod observed;
 pub mod plane;
+pub mod probation;
+pub mod rule_stage;
 pub mod rules;
+pub mod servers;
+pub mod session;
 pub mod switch;
 
 /// Nodes a controller can serve: 8 planes of 8 slots (ADR 0004
