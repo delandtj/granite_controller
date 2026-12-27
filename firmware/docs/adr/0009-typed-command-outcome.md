@@ -109,6 +109,7 @@ depends on the outcome:
 | `failed` | `conflict` | Another sequence was running on the node. Not queued. | `failed: conflict` |
 | `failed` | `busy`, `bad_argument`, `not_present`, `refused`, `failed` | The plane's result code, unchanged. | `failed: <code>` |
 | `failed` | `latched` | A rail-on verb ended with the slot latched; see `latch`. | `slot latched: <latch>` |
+| `failed` | `no_host_light` | `on` or `cycle`: the rail is up, PWR was pressed and the host's power LED never lit (the plane reports `NO_LED_AFTER_CYCLE`). Added 2026-12-27; read `failed` before. | `failed: no_host_light` |
 | `absent` | `not_present`, `plane_not_present`, `unit_not_present` | What was gone. | `absent: <code>` |
 | `link_lost`, `timed_out` | (none) | | `link_lost`, `timed_out` |
 

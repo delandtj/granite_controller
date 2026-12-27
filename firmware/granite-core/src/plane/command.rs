@@ -1286,6 +1286,11 @@ pub struct FinishedJob {
     /// latch's name as its text, however well the plane's own result
     /// read: a command the plane accepted is not a rail that is up.
     pub latched: Option<SlotLatch>,
+    /// The verb failed because the host's light never came: the plane
+    /// brought the rail up, pressed PWR once and reports
+    /// `NO_LED_AFTER_CYCLE` for the slot. `code` keeps the plane's own
+    /// answer, which is only `failed`.
+    pub no_host_light: bool,
     /// The verb asked for the rail off and the slot already reported it
     /// off when the job started, so no write went out. Such a job ends
     /// `done` and is never a hard cut: nothing was taken away.

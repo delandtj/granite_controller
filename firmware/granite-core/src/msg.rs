@@ -615,6 +615,10 @@ pub enum Code {
     /// `failed`: a rail-on verb ended with the slot latched; see
     /// [`Latch`].
     Latched,
+    /// `failed`: the rail came up and PWR was pressed, and the host's
+    /// power LED never lit ([`crate::plane::FinishedJob::no_host_light`]).
+    /// No board, no front-panel cable, or a host that does not start.
+    NoHostLight,
 }
 
 impl Code {
@@ -639,6 +643,7 @@ impl Code {
             Code::Ok => "ok",
             Code::Accepted => "accepted",
             Code::Latched => "latched",
+            Code::NoHostLight => "no_host_light",
         }
     }
 }

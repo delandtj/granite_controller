@@ -551,6 +551,7 @@ fn a_finished_job_becomes_an_ack_and_an_event() {
         finished_ms: 900,
         rail_cut: false,
         latched: None,
+        no_host_light: false,
         already_off: false,
     };
     let done = log.finish(&finished, 900);

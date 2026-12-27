@@ -159,7 +159,7 @@ mosquitto_sub -h 127.0.0.1 -C 1 -t "$T/crash" | jq .
   `already`, `hard_cut`, `intent_cleared`, `not_present`,
   `plane_not_present`, `unit_not_present`, `none_present`,
   `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`,
-  `refused`, `failed`, `latched`. Left out when there is none, and
+  `refused`, `failed`, `latched`, `no_host_light`. Left out when there is none, and
   never set on a command over several nodes, which carries `total` and
   `failed_count` instead. A code a client does not know is read as "no
   code"; a code never changes meaning. A command that is not a node
@@ -372,6 +372,12 @@ ends the job `failed` with the latch's name instead:
 | `slot latched: tripped` | The slot's trip latch is set: most often a short or an overload on the node port (the module dropped PGOOD), otherwise the power limit (`power_limit` is set as well) or a real overvoltage from the module's OV_KILL, which looks the same to the plane. `clear_latch` on the node, then `on` again. If it trips again, the fault is real: `plane_log` (section 6.8) has the plane's account. |
 | `slot latched: power_limit_tripped` | The slot drew more than `nodes[].power_limit_w`. `clear_latch` clears the trip with the latch. |
 | `slot latched: unit_latched_off` | The unit's own hot-swap is held off by the plane and no node verb can lift it: `unit_reset` on `planeN.unitU`. |
+
+An `on` or a `cycle` that the plane itself calls failed is looked at the
+same way, for the reason: a latch as above, or
+`failed: no_host_light` when the rail came up, PWR was pressed and the
+host's power LED never lit. Only when the slot does not say within 3 s
+is it a bare `failed: failed`.
 
 A slot that is clean reports as it always did; the check costs the job
 the wait for one telemetry reading. `on_all` is not checked this way -
@@ -1119,7 +1125,7 @@ to `valid`. How to build the `.bin`: `README.md`, "Making the .bin".
 | `node N is not present` / `plane N is not present` | Not in `state`. Check the plane cable and `plane_lost` events. |
 | `this action needs a plane target` / `a unit target` / `needs a single node target` | Wrong target kind for the verb (section 5). |
 | A whole block went off | A node verb was sent without `target` (rule 1). |
-| `on` acks `failed: failed` on a node with no LED | Section 5.1: use `power_on`. |
+| `on` acks `failed: no_host_light` on a node with no LED | Section 5.1: use `power_on`. |
 | `host` stays `unknown` with the rail on | Section 5.1: the LED reads dark and the slot draws less than `nodes.host_detect_w`, so nothing says a node is there. An empty slot, an unplugged front-panel cable, or a threshold set above what the node draws in standby. |
 | `off` takes minutes | It waits `t_soft_off_s` for the host. `force_off` for now; lower the setting for later. |
 | `force_off` acks `failed` | Escalation `none` or `hold` on that node, or `no_escalate`: the plane's own sequence failed. The rail still went down - check `rail_cut` in the ack. |

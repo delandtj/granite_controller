@@ -274,7 +274,9 @@ finish an `off` or a `force_off`. `error` values for a plane job:
 `failed`) and `<latch>` is `tripped`, `power_limit_tripped` or
 `unit_latched_off`: a verb that asked for a rail (`on`, `power_on`,
 `cycle`, `clear_latch`) on a slot that then reports a latch. The plane
-took the write, but the rail is not carrying.
+took the write, but the rail is not carrying. `failed: no_host_light`
+is the controller's own: an `on` or a `cycle` with the rail up, PWR
+pressed and no power LED seen.
 
 How long a job is given is not a fixed number: it is the longest
 sequence the node's own settings allow - an `off` on a node with

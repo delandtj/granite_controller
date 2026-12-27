@@ -149,7 +149,9 @@ on, `job` set in both. `code: latched` with its `latch` (`tripped`,
 `power_limit`, `unit_latched_off`; the text spells the plane's bit
 name, `power_limit_tripped`) is a verb that asked for a rail (`on`,
 `power_on`, `cycle`, `clear_latch`) on a slot that then reports a
-latch: the plane took the write, but the rail is not carrying. It
+latch: the plane took the write, but the rail is not carrying.
+`code: no_host_light` is an `on` or a `cycle` with the rail up and no
+power LED seen. It
 is meant for scripts that would otherwise poll `/api/v1/state`.
 
 Two limits:

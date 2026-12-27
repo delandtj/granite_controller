@@ -56,6 +56,10 @@ fn every_row_of_the_code_table_renders_to_its_text() {
         (End::coded(Outcome::Done, Code::IntentCleared), "cleared"),
         // failed: the plane's own result code, unchanged
         (
+            End::coded(Outcome::Failed, Code::NoHostLight),
+            "failed: no_host_light",
+        ),
+        (
             End::coded(Outcome::Failed, Code::Conflict),
             "failed: conflict",
         ),
@@ -363,6 +367,7 @@ fn a_finished_job_carries_the_typed_end_everywhere() {
             finished_ms: 500,
             rail_cut: false,
             latched,
+            no_host_light: false,
             already_off: already,
         };
         let done = log.finish(&finished, 500);
@@ -423,6 +428,7 @@ fn a_hard_cut_is_a_coded_done() {
         finished_ms: 500,
         rail_cut: false,
         latched: None,
+        no_host_light: false,
         already_off: false,
     };
     let reply = log
@@ -465,6 +471,7 @@ fn a_group_reports_counts_and_no_code() {
             finished_ms: 500,
             rail_cut: false,
             latched: None,
+            no_host_light: false,
             already_off: false,
         };
         reply = log.finish(&finished, 500).reply.or(reply);
@@ -503,6 +510,7 @@ fn a_group_that_worked_says_the_outcome() {
             finished_ms: 500,
             rail_cut: false,
             latched: None,
+            no_host_light: false,
             already_off: false,
         };
         reply = log.finish(&finished, 500).reply.or(reply);

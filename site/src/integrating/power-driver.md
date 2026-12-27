@@ -144,7 +144,8 @@ submitted one means something else has acted on the node since; use
 | `done` | `hard_cut` | `rail cut, no shutdown` | The power went without a shutdown (a node with no front panel). `hard_cut: true` says the same. |
 | `done` | `intent_cleared` | `cleared` | The node is not present and the controller dropped its intended-OFF entry. No job ran. |
 | `failed` | `conflict` | `failed: conflict` | Another sequence was already running on that node. Not queued: wait until `busy` is gone and submit again if the operation is still wanted. |
-| `failed` | `busy`, `bad_argument`, `not_present`, `refused`, `failed` | `failed: <code>` | The sequence did not reach its goal; the code is the plane's own. For `on`, see below. |
+| `failed` | `busy`, `bad_argument`, `not_present`, `refused`, `failed` | `failed: <code>` | The sequence did not reach its goal; the code is the plane's own. |
+| `failed` | `no_host_light` | `failed: no_host_light` | `on` or `cycle` brought the rail up and pressed PWR, and no power LED was seen. On, not off: see below. Firmware before 2026-12-27 says `failed` here. |
 | `failed` | `latched` | `slot latched: <latch>` | `on` or `cycle` brought the rail up and the slot latched. `latch` is `tripped`, `power_limit` or `unit_latched_off`: a fault on the node or its module. Report it; do not retry. An operator clears it. |
 | `absent` | `not_present`, `plane_not_present`, `unit_not_present` | `absent: <code>` | The node or its plane was gone when the plane looked. |
 | `link_lost` | - | `link_lost` | The plane stopped answering mid-job. The node's state tells what happened. |
@@ -168,8 +169,8 @@ submitted one means something else has acted on the node since; use
 
 `on` waits for the host's power LED. On a node whose front-panel cable
 is missing, or whose LED never lights, it presses PWR, waits again and
-ends `failed` after about 30 s with `cross_check` in the node's
-`faults`, while the rail is up and the machine may well be booting. A
+ends `failed` with `code: no_host_light` after about 30 s, with
+`cross_check` in the node's `faults`, while the rail is up and the machine may well be booting. A
 driver reports such a node as on but flagged, not as off. The cure is
 on the controller (`front_panel: false` for that node, or the cable),
 not in the client.

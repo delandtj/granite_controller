@@ -153,7 +153,7 @@ what the words mean, not so that it uses them.
 |---|---|
 | **Is** | How a command ended. |
 | **Identity** | Belongs to one command id. |
-| **States** | The typed `outcome`, from a closed list: `accepted` (the receipt, not an end), `done`, `refused` (checked and turned down: no job, nothing moved, HTTP 400), `failed`, `absent`, `link_lost`, `timed_out`. Beside it `code` says why (`already`, `hard_cut`, `intent_cleared`, `not_present`, `plane_not_present`, `unit_not_present`, `none_present`, `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`, `refused`, `failed`, `latched`), and `latch` exactly when `code` is `latched`. A command over several nodes carries `total` and `failed_count` and no code. Flags `hard_cut` and `rail_cut` say that power was pulled without a shutdown; they are not states. |
+| **States** | The typed `outcome`, from a closed list: `accepted` (the receipt, not an end), `done`, `refused` (checked and turned down: no job, nothing moved, HTTP 400), `failed`, `absent`, `link_lost`, `timed_out`. Beside it `code` says why (`already`, `hard_cut`, `intent_cleared`, `not_present`, `plane_not_present`, `unit_not_present`, `none_present`, `bad_target`, `no_front_panel`, `bad_argument`, `conflict`, `busy`, `refused`, `failed`, `latched`, `no_host_light`), and `latch` exactly when `code` is `latched`. A command over several nodes carries `total` and `failed_count` and no code. Flags `hard_cut` and `rail_cut` say that power was pulled without a shutdown; they are not states. |
 | **Not** | The sentence. `result` and `error` are one text rendered from the typed values, for people; a client acts on `outcome` and `code` and may see the wording change. `ok` is exactly `outcome` being `accepted` or `done`. |
 | **Bound to** | `Outcome`, `Code`, `Latch` and the renderer in `granite:firmware/granite-core/src/msg.rs`; `JobOutcome` in `granite:firmware/granite-core/src/plane/command.rs`; ADR `granite:firmware/docs/adr/0009-typed-command-outcome.md`; table in `granite:site/src/integrating/power-driver.md` |
 
@@ -351,8 +351,8 @@ Reading is not a verb: `GET /id`, `GET /api/v1/nodes`,
   graceful `off` that the host obeyed is not remembered.
 - **G10** A rail-on verb that ends with the slot latched reports
   `slot latched: <latch>`. A client reports it and does not retry.
-- **G11** `on` can end `failed` with the rail up and `cross_check` set
-  (no LED seen). The node is then on but flagged, not off.
+- **G11** `on` can end `failed: no_host_light` with the rail up and
+  `cross_check` set. The node is then on but flagged, not off.
 - **G12** `GET /id` needs no login and identifies a Granite controller.
   Every other route needs a token, and answers 403 until the controller
   has been set up.

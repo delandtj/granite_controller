@@ -410,6 +410,29 @@ fn a_cut_that_never_left_is_not_a_rail_cut() {
     assert!(off.rail_cut && reply.rail_cut);
 }
 
+/// "on: failed: failed" said nothing. The plane knows: the rail is up,
+/// PWR was pressed and the host's light never came.
+#[test]
+fn an_on_without_a_host_says_no_host_light() {
+    let mut rig = Rig::new();
+    rig.unplug_host(0x30, 1);
+    let on = rig.submit(NodeCommand::on(2));
+    let (on, reply) = rig.end(on, 60_000);
+    assert_eq!(on.outcome, JobOutcome::Failed);
+    assert_eq!(on.code, Some(ResultCode::Failed), "the plane's own result");
+    assert_eq!(on.latched, None);
+    assert_eq!(reply.error.as_deref(), Some("failed: no_host_light"));
+    let json: serde_json::Value =
+        serde_json::from_str(&reply.to_json().expect("json")).expect("json");
+    assert_eq!(json["outcome"], "failed");
+    assert_eq!(json["code"], "no_host_light");
+    assert!(rig.rail(2), "the rail is up");
+    assert_eq!(
+        rig.log.last(2).and_then(|l| l.result.clone()).as_deref(),
+        Some("failed: no_host_light")
+    );
+}
+
 #[test]
 fn an_on_that_fails_on_a_tripped_slot_names_the_latch() {
     let mut rig = Rig::new();

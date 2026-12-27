@@ -1594,9 +1594,9 @@ impl PlaneClient {
             code,
             rail_cut,
             latched,
+            no_host_light,
             already_off,
             at_ms,
-            ..
         } = end;
         self.note_intent(&command, outcome, rail_cut, now_ms);
         self.hold_reapply(&command, now_ms);
@@ -1611,6 +1611,7 @@ impl PlaneClient {
             finished_ms: at_ms,
             rail_cut,
             latched,
+            no_host_light,
             already_off,
         });
     }

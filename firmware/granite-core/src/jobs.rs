@@ -341,6 +341,7 @@ impl JobLog {
         // the text says so too (see `ack_end` below).
         let node_end = match (finished.latched, finished.code) {
             (Some(latch), _) => End::latched(Latch::from(latch)),
+            _ if finished.no_host_light => End::coded(Outcome::Failed, Code::NoHostLight),
             (None, code) if !finished.outcome.is_ok() => End {
                 outcome: finished.outcome.into(),
                 code: code.map(Code::from),
@@ -612,6 +613,7 @@ mod tests {
             finished_ms: 500,
             rail_cut: false,
             latched: None,
+            no_host_light: false,
             already_off: false,
         }
     }
