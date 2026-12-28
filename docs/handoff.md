@@ -139,7 +139,7 @@ the left): it may be an assembly fault to raise with JLC.
    put a known bad board in the first round. It does not test the 48 V side.
 6. Firmware: repair a reset expander faster than once a second. An idea,
    nothing designed.
-7. Controller memory, cause not proven: with MQTT over TLS on and a script
+7. Controller memory, not caused by the state machines: with MQTT over TLS on and a script
    opening a new https connection per request, free heap fell to 3844 bytes
    (ba7087d, 2026-12-27); about 100 KB free at rest. Older firmware was not
    measured the same way. In the on/off run (MQTT only) free heap stayed at
@@ -148,8 +148,9 @@ the left): it may be an assembly fault to raise with JLC.
    2026-12-28: the state machines are not the likely cause. The heap starts
    64 bytes later than in the image before the merge; stacks and socket
    limits are unchanged. One https client costs about 36 KB, so two plus a
-   broker reconnect would explain it. To do: the same https test on the old
-   and the new image, heap logged.
+   broker reconnect would explain it. Same https test on the image before the
+   merge (96d199e+dirty) and after it (42ba228), heap low in KB: at rest 80
+   and 78, one client 47 and 54, two clients 38 and 40. No real difference.
    Found on the way (2026-12-28): four https clients opening a connection
    per request restarted the controller (42ba228) through the task watchdog:
    TLS handshakes back to back in httpd, the idle task starved for 10 s.
@@ -159,7 +160,10 @@ the left): it may be an assembly fault to raise with JLC.
    for 25 s and 4 clients only connecting for 25 s, no restart. About half
    the requests of 4 clients are cut off, probably by the limit of 2 https
    connections, so scripts must retry. Heap low 36 KB with 2 clients, 27 KB
-   with 4. Whether the image before the merge crashes too: not tested.
+   with 4 (19 KB in a second run). The image before the merge restarts the
+   same way (task watchdog in httpd, 82 s after boot), so the bug is older
+   than the merge. The other slot now holds that image: a rollback brings
+   the bug back, until the next update overwrites it.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
 (C31 lower end to C29 lower end) and one plug. Three per block, 18 per
