@@ -7,6 +7,7 @@ plane-logic, plane-fd and web/app.js.
 **Built on 2026-12-27**: every item below, on branch sm-integration. The item
 texts describe the code *before* that. First bench run the
 same day, see below.
+Diagrams of all of them: docs/state-machines/README.md.
 
 | Item | Now lives in |
 |---|---|
