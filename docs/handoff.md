@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-27)
+# Handoff - granite-plane (updated 2026-12-28)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -23,18 +23,18 @@ production prints are with the contact.**
 
 Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
 
-**Firmware state machines (2026-12-27).** Branch sm-integration, worktree
-../granite-sm: node menu and Firmware tab, and every implicit state machine of
+**Firmware state machines (2026-12-27).** In master (bba973c); diagrams in
+docs/state-machines/README.md. Node menu and Firmware tab, and every implicit state machine of
 firmware/docs/state-machine-audit.md made explicit, in the controller and in
 the plane core. Host tests pass. **Flashed on the bench on 2026-12-27**:
-controller granite-b52b8f runs ba7087d (updated over the network twice), core
+controller granite-b52b8f (since 2026-12-28 on 42ba228, updated over the
+network), core
 00420047 (now at 0x30) runs the plane-fd of the same branch. on, off during a
 cycle, cycle and force_off pass on all 8 nodes, modules without load; what is
 still to try is in the audit file. The core's old flash is saved in
 ~/.local/share/granite-core-backups/. For the unit resets below it
 matters because a reset no longer counts a retry against the healthy slot
 beside it, and a repair that did not hold is repeated on the next cycle.
-Not merged to master, not pushed.
 
 ## 2026-12-27: units reset by the core's Fly-Buck - START HERE
 
@@ -122,6 +122,16 @@ the left): it may be an assembly fault to raise with JLC.
    off, nodes 2 4 6 8 on and 1 3 5 7 off, no load. The user touched everything
    within about a minute: 0 resets, no unit lost, no slot changed. So two
    cores pass. Short run; the exact spots are not noted.
+   Followed by an on/off run, 21:49 to 22:53 the same evening: 104 rounds,
+   3253 commands, in random patterns (staggered, random order, all 8 at once,
+   every port on its own), no load, nobody touching. 0 unit resets or
+   dropouts, 0 core or controller restarts, max 41 C. One bad round: an `off`
+   sent while the controller was not connected, the PC with the broker having
+   just woken from sleep (22:45:58 to 22:50:43). An hour, not a night.
+   Script, log and raw MQTT: ~/.local/share/granite-bench/ on the workstation
+   (soak.py; start with systemd-run --user and keep the PC awake).
+   2026-12-28: 8 h 45 min on 48 V with all modules off: 0 resets, 0 segment
+   errors. Node 8 has had a load of about 11 W since that evening.
 5. All units tested four at a time on the stick's 3.3 V before they go into a
    pod: `tools/bench/testunits.py`, about 20 s per round after the 3.3 V
    comes on, numbers the boards, writes tools/bench/unit-results.csv. Pull
@@ -129,10 +139,17 @@ the left): it may be an assembly fault to raise with JLC.
    put a known bad board in the first round. It does not test the 48 V side.
 6. Firmware: repair a reset expander faster than once a second. An idea,
    nothing designed.
-7. Controller memory, not looked into: with MQTT over TLS on and a script
+7. Controller memory, cause not proven: with MQTT over TLS on and a script
    opening a new https connection per request, free heap fell to 3844 bytes
    (ba7087d, 2026-12-27); about 100 KB free at rest. Older firmware was not
-   measured the same way.
+   measured the same way. In the on/off run (MQTT only) free heap stayed at
+   95 to 104 KB, no leak, but the largest free block was down to 14 KB once
+   (22:39:48, for 10 s at most).
+   2026-12-28: the state machines are not the likely cause. The heap starts
+   64 bytes later than in the image before the merge; stacks and socket
+   limits are unchanged. One https client costs about 36 KB, so two plus a
+   broker reconnect would explain it. To do: the same https test on the old
+   and the new image, heap logged.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
 (C31 lower end to C29 lower end) and one plug. Three per block, 18 per
