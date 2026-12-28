@@ -27,7 +27,7 @@ Older sessions (before 2026-12-08) are in docs/handoff-archive.md.
 docs/state-machines/README.md. Node menu and Firmware tab, and every implicit state machine of
 firmware/docs/state-machine-audit.md made explicit, in the controller and in
 the plane core. Host tests pass. **Flashed on the bench on 2026-12-27**:
-controller granite-b52b8f (since 2026-12-28 on 42ba228, updated over the
+controller granite-b52b8f (since 2026-12-28 on 0da27df, updated over the
 network), core
 00420047 (now at 0x30) runs the plane-fd of the same branch. on, off during a
 cycle, cycle and force_off pass on all 8 nodes, modules without load; what is
@@ -150,6 +150,16 @@ the left): it may be an assembly fault to raise with JLC.
    limits are unchanged. One https client costs about 36 KB, so two plus a
    broker reconnect would explain it. To do: the same https test on the old
    and the new image, heap logged.
+   Found on the way (2026-12-28): four https clients opening a connection
+   per request restarted the controller (42ba228) through the task watchdog:
+   TLS handshakes back to back in httpd, the idle task starved for 10 s.
+   Not memory. No password needed to do it. Fixed in 0da27df: X25519 off
+   (P-256 has hardware, handshake 410 -> 135 ms) and one tick of pause before
+   every handshake (`--wrap` in build.rs, http.rs). After the fix: 4 clients
+   for 25 s and 4 clients only connecting for 25 s, no restart. About half
+   the requests of 4 clients are cut off, probably by the limit of 2 https
+   connections, so scripts must retry. Heap low 36 KB with 2 clients, 27 KB
+   with 4. Whether the image before the merge crashes too: not tested.
 
 If it passes, today's boards are usable per block with: 10 nF on the core
 (C31 lower end to C29 lower end) and one plug. Three per block, 18 per
