@@ -1,4 +1,4 @@
 block_asm.step
-block_asm.sc
+*.sc
 *.bak
 .~*.lock

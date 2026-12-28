@@ -244,9 +244,7 @@ Key numbers:
   pilots of the board and core standoffs without splitting them (PETG), (2) the flood
   openings really open (walls 0 leaves the infill exposed on the rail side face),
   (3) the end frame's corner flood boxes (y 5.5..8.5, 95 % inside plastic) print clean.
-- Open: the user's new board STEP `mech/frame/Unnamed2-Board without cooler (with
-  backplate).step` (100 MB, untracked) is the same board model as MoboLink in Frame.FCStd;
-  keep it out of git. Backups `Frame.pre-*.FCStd` are untracked too.
+- Backups `Frame.pre-*.FCStd` are untracked: keep them out of git.
 - Dead end: drop-in claw mount (board slid into top/bottom slots, zip tie): built in
   2149b23, reverted the same day, would not fit.
 
