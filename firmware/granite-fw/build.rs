@@ -17,6 +17,10 @@ fn main() {
 
     check_app_version();
 
+    // Every HTTPS handshake goes through `__wrap_esp_tls_server_session_create`
+    // in src/http.rs, which gives the idle task a turn first.
+    println!("cargo:rustc-link-arg-bins=-Wl,--wrap=esp_tls_server_session_create");
+
     // Any rerun-if-changed turns off cargo's default (rerun on any change
     // in the package), so name every input the commit and stamp describe:
     // this crate's and its path dependencies' sources, and git's HEAD,

@@ -36,7 +36,7 @@
 //! write guard for seconds would park every blocking reader of the live
 //! configuration, the MQTT worker's 5 s refresh first of all.
 
-use std::ffi::CString;
+use std::ffi::{CString, c_int, c_void};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
@@ -567,6 +567,38 @@ fn start(ctx: HttpCtx) -> anyhow::Result<HttpHandle> {
         ctx.http_port
     );
     Ok(HttpHandle { https, http })
+}
+
+unsafe extern "C" {
+    fn __real_esp_tls_server_session_create(
+        cfg: *mut c_void,
+        sockfd: c_int,
+        tls: *mut c_void,
+    ) -> c_int;
+}
+
+/// Pause one tick before every HTTPS handshake.
+///
+/// A handshake is 100 ms or more of CPU in the `httpd` task, and clients
+/// that keep opening connections can chain them until the idle task has
+/// not run for 10 s and the task watchdog restarts the controller (bench,
+/// 2026-12-28). The linker sends ESP-IDF's call here (`--wrap` in
+/// build.rs) because its own callbacks only run after a handshake that
+/// succeeded. A whole tick, as for the password hash in `main`: anything
+/// shorter is a busy-wait.
+///
+/// # Safety
+///
+/// Called by ESP-IDF's HTTPS server only; the arguments are passed on
+/// unchanged.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __wrap_esp_tls_server_session_create(
+    cfg: *mut c_void,
+    sockfd: c_int,
+    tls: *mut c_void,
+) -> c_int {
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    unsafe { __real_esp_tls_server_session_create(cfg, sockfd, tls) }
 }
 
 fn leak_pem(pem: &str) -> Option<X509<'static>> {
