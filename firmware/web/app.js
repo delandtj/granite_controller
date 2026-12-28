@@ -359,7 +359,7 @@ function fillNodeRow(tr, n) {
     [n.node], [n.name],
     [n.busy ? n.power + ' (busy)' : n.power,
       n.busy ? 'state-busy' : POWER_CLASS[n.power]],
-    [n.host, HOST_CLASS[n.host]],
+    n.front_panel === false ? ['not connected', 'dim'] : [n.host, HOST_CLASS[n.host]],
     [n.w],
     [n.temp_c === null || n.temp_c === undefined ? '-' : n.temp_c + ' C'],
     [faults.length ? faults.join(', ') : '-', faults.length ? 'state-fault' : 'dim'],
