@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).parent
 PLANE, CTRL = "#dbe9f6", "#dff0dc"
 BAD, GOOD = "#f8d9d4", "#ffffff"
+# States that read the host's power LED, and states that hold a button.
+LED, BUTTON = "#fbeeb0", "#e6d9f2"
 
 # name: (title, source, fill, direction, {state: extra}, transitions)
 M = {
@@ -43,18 +45,20 @@ M = {
             ("Stuck", "Configuring", "answers\n(scan every 2 s)"),
         ]),
     "plane-slot-sequence": (
-        "One slot's running action (Phase)",
+        "One slot's running action (Phase)\nyellow reads the front panel's power LED, purple holds its button, blue needs no front panel",
         "plane-logic/src/sequencer.rs", PLANE, "TB",
-        {"Done": GOOD, "Failed": BAD},
+        {"Done": GOOD, "Failed": BAD, "WaitLight": LED, "WaitDark": LED,
+         "ConfirmDark": LED, "RawPress": BUTTON, "PressOn": BUTTON,
+         "PressOff": BUTTON, "HoldOff": BUTTON},
         [
-            ("*", "RawPress", "press"),
+            ("*", "RawPress", "press, reset"),
             ("*", "ClearLatch", "clear_latch"),
             ("*", "WaitStagger", "on_all\n(slot is cut first)"),
             ("*", "CycleOff", "cycle\n(slot is cut first)"),
-            ("*", "WaitLight", "on\n(rail up)"),
-            ("*", "PressOff", "off, force_off"),
-            ("*", "HoldOff", "off with timeout 0,\nescalate: hold PWR"),
-            ("*", "CutRail", "off with timeout 0,\nescalate: cut"),
+            ("*", "WaitLight", "on: rail up\n(LED lit already: done)"),
+            ("*", "PressOff", "off\n(LED dark already: done)"),
+            ("*", "HoldOff", "force_off, force_button_off:\nhold PWR"),
+            ("*", "CutRail", "force_off with\nescalation cut"),
             ("RawPress", "Done", "time up"),
             ("ClearLatch", "Done", "time up"),
             ("WaitStagger", "Done", "its turn: rail on"),
@@ -167,6 +171,33 @@ M = {
             ("CheckingLatch", "Done", "slot read, or 3 s over"),
             ("Sending", "Done", "last result\nof any other verb"),
             ("any", "Done", "deadline, plane lost,\nwrite lost"),
+        ]),
+    "ctrl-front-panel": (
+        "What a verb becomes, with and without a front panel (stages)",
+        "granite-core/src/plane/command.rs", CTRL, "TB",
+        {"front_panel\nset for the node?": 'shape=diamond, style=filled, fillcolor="#ffffff"',
+         "Refused": BAD, "Done": GOOD, "Failed": BAD,
+         "Plane runs the slot action\n(buttons and LED)": PLANE,
+         "Still drawing over\nhost_running_w for 2 s?": 'shape=diamond, style=filled, fillcolor="#ffffff"',
+         "Rail still up?": 'shape=diamond, style=filled, fillcolor="#ffffff"'},
+        [
+            ("*", "front_panel\nset for the node?", "verb on a node"),
+            ("front_panel\nset for the node?", "Rail switched,\nnothing else",
+             "no: on, off, force_off;\ncycle = off, 5 s, on"),
+            ("front_panel\nset for the node?", "Refused", "no: reset, press,\nforce_button_off"),
+            ("Rail switched,\nnothing else", "Done", "plane took the write;\nafter a rail-on: not tripped"),
+            ("front_panel\nset for the node?", "Plane runs the slot action\n(buttons and LED)", "yes"),
+            ("Plane runs the slot action\n(buttons and LED)", "Done", "on, cycle:\nLED lit"),
+            ("Plane runs the slot action\n(buttons and LED)", "Failed",
+             "on, cycle: LED stays dark\n(no_host_light), as with\na cable that is not plugged in"),
+            ("Plane runs the slot action\n(buttons and LED)", "Still drawing over\nhost_running_w for 2 s?",
+             "off ended well: LED dark,\nor no cable"),
+            ("Plane runs the slot action\n(buttons and LED)", "Rail still up?", "force_off ended,\nhowever it went"),
+            ("Still drawing over\nhost_running_w for 2 s?", "Done", "no, or not readable:\nrail stays up"),
+            ("Still drawing over\nhost_running_w for 2 s?", "Rail cut", "yes"),
+            ("Rail still up?", "Done", "no"),
+            ("Rail still up?", "Rail cut", "yes,\nor not readable"),
+            ("Rail cut", "Done", "plane took the write"),
         ]),
     "ctrl-command": (
         "One command, of one or more jobs (CommandState)",
@@ -324,7 +355,8 @@ def dot(title, source, fill, rank, extra, edges):
     for a, b, _ in edges:
         for s in (a, b):
             if s in extra:
-                out.append(f'{q(s)} [fillcolor="{extra[s]}"];')
+                look = extra[s] if "=" in extra[s] else f'fillcolor="{extra[s]}"'
+                out.append(f"{q(s)} [{look}];")
     out.append('any [label="any state", style="rounded,dashed"];' if any(a == "any" for a, _, _ in edges) else "")
     for a, b, label in edges:
         style = ", style=dashed" if a == "any" else ""
