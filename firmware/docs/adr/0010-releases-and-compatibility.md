@@ -2,6 +2,9 @@
 
 **Status**: Proposed
 **Date**: 2026-12-28
+**Updated**: 2026-12-28 (user: signing yes; a lock between controller and core
+is too harsh, so decision 3 is now a tested set in which a part that did not
+change keeps its number)
 
 Related: 0001 (OTA, component 11), 0002 (plane core, decision 9: update over
 the link), 0003 (plane link protocol, INFO block), hardware ADR
@@ -58,8 +61,11 @@ firmware checks the other markers itself.**
    last release and are told apart by commit, as now. A release is a tag
    `fw-26.12.0` on a clean tree, tested on the bench. What runs in a pod is a
    release.
-3. **Controller and core are released together** under one number, from one
-   commit, tested as a set. A release file lists what is in it.
+3. **A release is a tested set, not a lock.** It names one controller image
+   and one core image. A part that did not change keeps the image and the
+   number it had: release `26.12.1` can be controller `26.12.1` with core
+   `26.12.0`. The release file lists both. What decides whether two parts
+   work together is the link format (decision 4), never equal numbers.
 4. **A controller must work with older cores**, because it will meet them.
    The plane link format is raised only for a change an older side would
    misread; a new record or a new capability bit does not raise it, since
@@ -71,8 +77,8 @@ firmware checks the other markers itself.**
 6. **A security number, separate from the release number.** It is raised only
    when older images must not come back. A board refuses an image with a lower
    number than the highest it has confirmed.
-7. **Signed images before the first pod that is not ours to open.** Without a
-   signature, markers 5 and 6 stop mistakes and not attackers.
+7. **Signed images before the first pod leaves our hands** (user, 2026-12-28:
+   yes). Without a signature, markers 5 and 6 stop mistakes and not attackers.
 
 ---
 
@@ -82,8 +88,13 @@ firmware checks the other markers itself.**
 
 1. **Release number** (`granite-fw/Cargo.toml`, `sdkconfig.defaults`,
    `plane-fd/Cargo.toml`, the workspace version)
-   - All set to the release number in one commit, the one that gets the tag.
-     A check fails the release when they differ.
+   - Each part that changed is set to the release number in one commit, the
+     one that gets the tag. A check fails the release when the number an image
+     reports is not the one in the release file.
+   - The core counts as changed when `plane-fd`, `plane-logic`,
+     `granite-proto` or a dependency of theirs changed in a way that reaches
+     its image. An unchanged core is not rebuilt: the file and its SHA-256
+     come from the earlier release.
    - The core gains its commit in INFO, as a new tag: 4 bytes, the first 8 hex
      digits. Older controllers skip it.
    - Modbus gains one register for the third number. Register 12 keeps its
@@ -167,6 +178,13 @@ state. It earns a release, not a higher security number.
   build is marked as the one that was tested.
 - **Bets on**: the developer being the only operator.
 
+### Controller and core locked to the same number
+- **The idea**: a controller works only with the core of its own release.
+- **Optimizes for**: one combination to test.
+- **Sharpest tradeoff**: every controller fix makes the cores in a sealed pod
+  "wrong", and they cannot be updated there.
+- **Bets on**: both always being updated together.
+
 ### Separate releases for controller and core
 - **The idea**: each has its own number and a table says which pairs work.
 - **Optimizes for**: not releasing a core that did not change.
@@ -187,7 +205,8 @@ state. It earns a release, not a higher security number.
 ## Consequences
 
 ### Positive
-- "Which version is this pod on?" has one answer, and the date is in it.
+- "Which version is this pod on?" is answered by the release file: one release
+  names both images, and the date is in the number.
 - A wrong image is refused at upload instead of after a failed boot.
 - An old core in a sealed pod is a supported case and not a surprise.
 
@@ -236,8 +255,9 @@ release file, and the upload page should warn. Not solved further here.
 - **Number format.** Picked: `26.12.0`. Alternative: `2026.12.0`. Cost later:
   the long form needs a new INFO tag and a new Modbus register, and cores in
   the field would keep sending the short one.
-- **One release for both.** Alternative: separate numbers. Cost later: low,
-  the release file already lists both images.
+- **A set in which an unchanged part keeps its number.** Alternative: give
+  both the new number every time. Cost later: low, the release file already
+  lists both images.
 - **An image without a marker is accepted** until a floor is set.
   Alternative: refuse it at once. Cost later: none, but refusing now blocks
   going back to any image built before this ADR.
@@ -251,8 +271,8 @@ release file, and the upload page should warn. Not solved further here.
 
 ### The mechanical work
 
-- Release number in the manifests, a check that they agree, the tag, the
-  release file.
+- Release number in the manifests, a check against the release file, the tag,
+  the release file itself.
 - Marker with host tests, the upload and rollback checks, the console command
   for the board name, both shown in `/id` and on the Firmware page.
 - Link format range with host tests against the simulated plane.
@@ -262,10 +282,11 @@ release file, and the upload page should warn. Not solved further here.
 ### Review asks
 
 1. `26.12.0` as the number format: yes / no?
-2. One release number for controller and core together: yes / no?
+2. A release as a tested set, where an unchanged core keeps its number: yes /
+   no?
 3. A core outside the supported range keeps its slots as they are but takes no
    commands: yes / no?
-4. Signing required before the first pod leaves our hands: yes / no?
+4. Signing required before the first pod leaves our hands: answered, yes.
 
 ---
 
