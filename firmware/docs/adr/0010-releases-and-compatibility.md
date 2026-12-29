@@ -1,10 +1,10 @@
 # ADR 0010: Firmware releases and compatibility
 
-**Status**: Proposed
+**Status**: Accepted (not implemented yet)
 **Date**: 2026-12-28
-**Updated**: 2026-12-28 (user: signing yes; a lock between controller and core
-is too harsh, so decision 3 is now a tested set in which a part that did not
-change keeps its number)
+**Updated**: 2026-12-29 (accepted by the user: number format, tested set, and
+a core outside the link range keeps its slots but takes no commands; signing
+was decided on 2026-12-28)
 
 Related: 0001 (OTA, component 11), 0002 (plane core, decision 9: update over
 the link), 0003 (plane link protocol, INFO block), hardware ADR
@@ -250,7 +250,7 @@ release file, and the upload page should warn. Not solved further here.
 
 ## Implementation Plan
 
-### Decisions you will probably want to tweak
+### Decisions and what changing them later costs
 
 - **Number format.** Picked: `26.12.0`. Alternative: `2026.12.0`. Cost later:
   the long form needs a new INFO tag and a new Modbus register, and cores in
@@ -279,14 +279,14 @@ release file, and the upload page should warn. Not solved further here.
 - Docs: `building.md`, `firmware-updates.md`, `first-setup.md`,
   `modbus_map.md`.
 
-### Review asks
+### Review asks, all answered yes by the user
 
-1. `26.12.0` as the number format: yes / no?
-2. A release as a tested set, where an unchanged core keeps its number: yes /
-   no?
+1. `26.12.0` as the number format (2026-12-29).
+2. A release as a tested set, where an unchanged core keeps its number
+   (2026-12-29).
 3. A core outside the supported range keeps its slots as they are but takes no
-   commands: yes / no?
-4. Signing required before the first pod leaves our hands: answered, yes.
+   commands (2026-12-29).
+4. Signing required before the first pod leaves our hands (2026-12-28).
 
 ---
 

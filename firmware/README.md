@@ -27,7 +27,7 @@ Where the reasoning and the detail live:
 | CAN FD transport under that protocol | `docs/adr/0005-plane-link-can-fd-transport.md` |
 | The block switch | `docs/adr/0006-block-switch.md` |
 | The crash record | `docs/adr/0007-crash-record.md` |
-| Releases and compatibility (proposed) | `docs/adr/0010-releases-and-compatibility.md` |
+| Releases and compatibility (accepted, not implemented yet) | `docs/adr/0010-releases-and-compatibility.md` |
 | MQTT: topics, verbs, recipes (operator guide) | `docs/mqtt.md` |
 | The block switch (operator guide) | `docs/switch.md` |
 | Modbus register map (generated) | `docs/modbus_map.md` |
