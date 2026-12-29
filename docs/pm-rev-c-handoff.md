@@ -133,6 +133,37 @@ built for it:
    OV_KILL divider (R19) in case the 13.2 A load-release overshoot comes
    close to the trip.
 
+6. **Status LEDs on the module** (user, 2026-12-28: yes, green and amber;
+   values and parts below are a proposal). A latched fault cannot be shown
+   here: the latch is on the unit (U3 there), its trip cuts the slot's 48 V
+   and with it the module's only supply, and the aux header has no supply
+   pin and no free pin. The unit shows it (docs/adr/0005 decision 8).
+
+   | State | Green | Amber | On the unit |
+   |---|---|---|---|
+   | on, 19 V good | lit | off | ON lit |
+   | switched off | off | off | both off |
+   | latched fault | off | off | TRIP lit |
+   | 48 V in, no 19 V | off | lit | ON lit |
+
+   - **Green, "output up"**: from VOUT through a zener (about 13 V), a
+     resistor and the LED at ~1 mA, so it goes out around 15 V. It shows that
+     the output is up and is not a second PGOOD (17.26 V).
+   - **Amber, "input but no output"**: fed from VIN through 47k as R17 is
+     (~1 mA; 48-66 V: 45-90 mW in the resistor, check its rating) and
+     shorted by a small transistor whose gate or base hangs off VOUT. The
+     current flows all the time, lit or not: ~50 mW per module. Not from
+     VAUX, whose 47k feed already runs at about 1 mA for U2-U4.
+     Lit briefly at every start, during a hiccup, below UVLO, above OVLO, and
+     when the host holds RUN low: it says "no output", not "defect".
+   - **Neither LED touches OV_KILL, PGOOD or RUN**, their dividers or VAUX.
+   - Another output voltage (12 V, 24 V types) needs its own zener value.
+   - Placement: F side, which faces the open side, at the edge and clear of
+     L1. The keep-out around the screws stays. To check: visible through the
+     immersion fluid, with the coil next to them.
+   - Stock: LEDs, zener and transistor like every other line, for the full
+     quantity.
+
 Decided, not to reopen: no temperature sensor on the module (user,
 2026-11-26: the fluid keeps it cool); module stays a 58.4 x 22.9 plug-in
 on the existing units.

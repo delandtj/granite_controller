@@ -21,7 +21,9 @@ finger on a module coil reset every expander of the chain at once on
 the demo bench; a risk on bused lines over the joints); 2026-12-15
 (decision 8, proposed: status LEDs on the unit in the next unit
 revision, after a unit that the core had lost could not be read on
-the bench)
+the bench); 2026-12-28 (decision 8: the set stays as proposed, SLOT ON
+and TRIP confirmed by the user; module rev C gets a green and an amber
+LED of its own)
 
 Related: docs/adr/0004-plane-column-layout.md (decisions 1, 1a, 2, 6
 and 9 stand; 3, 4, 5, 7 and 8 are replaced here, see "What changes"),
@@ -333,6 +335,15 @@ instead of a column edge.
      | SLOT A / B TRIP | red | the slot's OV latch is set | LQ through a 2N7002, 3V3 |
      | ID | amber | firmware asks (identify, unit fault) | a small I2C expander, see below |
 
+   - **SLOT ON and TRIP confirmed** (user, 2026-12-28), together with
+     two LEDs on the module from rev C on (docs/pm-rev-c-handoff.md,
+     item 6): green = output up, amber = 48 V in but no output. TRIP has
+     to be on the unit: the latch sits here and its trip takes the
+     module's supply away, so a latched module is as dark as one that is
+     switched off. SLOT ON stays next to the module's own LEDs: with a
+     rev A or B module, which has none, it is the only sign of life.
+     TRIP needs the chain's 3V3; without it the 3V3 LED is dark too, so
+     "no TRIP" is only to be believed while 3V3 is lit.
    - **SLOT ON from the slot output, not from PGD.** It then shows the
      rail itself, also with no 3V3 and no expander. ~1 mA from 48 V
      is ~50 mW: a resistor (47k, 0805 or larger, check its voltage
@@ -621,8 +632,8 @@ input strip on the far side (right of slot B).
   NAKs).
 - [ ] EXP_RSTN filter value: 10 nF or 100 nF (the core's 5 ms pulse
   covers both), after the bench bodge (decision 4, 2026-12-14).
-- [ ] Unit status LEDs (decision 8, proposed 2026-12-15): confirm the
-  set and colours; pick the SLOT ON feed (resistor + zener or a
+- [ ] Unit status LEDs (decision 8, proposed 2026-12-15; SLOT ON and
+  TRIP confirmed 2026-12-28): confirm 3V3, UNIT and ID; pick the SLOT ON feed (resistor + zener or a
   constant-current diode) and the ID expander, both in LCSC stock;
   check visibility in the fluid. Firmware: an `identify` verb for a
   unit or slot, and the unit fault on the ID LED (ADR 0002).
