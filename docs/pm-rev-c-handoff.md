@@ -10,6 +10,9 @@ docs/handoff.md, the order that triggered this is docs/fd-batch2-order.md.
   one pod: JLC had 115 MCP65R46T-2402E/CHY (C623510, U2 / U3, two per
   module) against 200 needed. The user ordered **50 PM-19V-250W-B** (one
   pod, 100 comparators, inside stock). After that order JLC has ~15 left.
+  Correction 2026-12-30 (user): 100 were ordered, 50 arrived, 50 were
+  refunded; another 50 -B are wanted for the second pod, see
+  docs/fd-batch2-order.md, Status.
 - **The second pod's 48 modules are to be rev C**, not a B reorder with a
   pre-ordered comparator (user, 2026-11-26).
 - So the rev C bill of materials must be buildable at JLC for 100+

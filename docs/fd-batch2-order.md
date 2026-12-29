@@ -12,6 +12,17 @@ the wider bench history is docs/handoff.md.
   table below is the earlier one-pod plan), and **50 PM-19V-250W-B, one
   pod only**: JLC had 115 MCP65R46 (C623510) against 200 for two pods.
   The second pod's modules will be PM rev C: docs/pm-rev-c-handoff.md.
+- **Correction 2026-12-30 (user):** 100 modules were ordered, 50 arrived
+  and JLC refunded the other 50. The user wants to order another 50
+  PM-19V-250W-B. JLC stock that day, short for 50 modules: L1 C49261402 0,
+  R9 C852741 14, U2 / U3 C623510 13 (100 needed); the other 35 lines are
+  fine. Substitutes checked, not yet in the schematic or BOM:
+  - L1: C49261555 (AAPS1510M100F, 265): same maker, land, 22 A / 26.5 A,
+    8.6 mOhm, 55 V. Not FEXL1510A-100M: 30 V.
+  - R9 and R10 together: 37.4k C850978 and 2.55k C852702, 19.04 V
+    (18.69-19.32 V). Never R9 alone.
+  - U2 / U3: no drop-in at JLC. MCP65R41 is push-pull, not usable.
+    TPS3701 has another pinout (layout change). Open: how to source.
 - Fab sets are generated, checked and committed (master b77862c and
   earlier); the PM-B set is in fab-archive/fd-batch2 since 80281ba.
 - JLC's "Reorder" of the batch 1 orders is refused (parts out of stock),
