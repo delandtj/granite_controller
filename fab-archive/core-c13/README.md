@@ -7,7 +7,7 @@ set stays in fab-archive/core-c12 (KiCad source: commit 4752353).
 | Set | U3 | For |
 |---|---|---|
 | `g070/` | STM32G070CBT6, LQFP-48, 128 KB (C529338) | first two pods: the firmware of today |
-| `g0b1/` | STM32G0B1CEU6, UFQFPN-48, 512 KB (C2829190) | later pods. **Do not order before the firmware and the bootloader have run on a G0B1** |
+| `g0b1/` | STM32G0B1CEU6, UFQFPN-48, 512 KB (C2829190) | a few now to develop on (user, 2026-12-30), the later pods after that. **No pod quantity before the firmware and the bootloader have run on these** |
 
 Upload the gerbers zip, the BOM csv and the CPL csv of **one** folder, never
 mixed: the copper is the same, solder mask and paste are not. A g070 board
@@ -43,6 +43,9 @@ Board settings: as the batch 2 core order (4 layers, parts on both sides).
 
 - [ ] 3.3 V and SWD first, 48 V off; then the touch test of docs/handoff.md
       with the cap plug in the last unit, then once without it.
+
+- [ ] g0b1: these are bench boards. Flash over SWD (J5, J6 or J7); the
+      `link-fdcan` build first, then the bootloader.
 
 ## Checks (2026-12-30)
 
