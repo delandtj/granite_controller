@@ -28,6 +28,7 @@ Where the reasoning and the detail live:
 | The block switch | `docs/adr/0006-block-switch.md` |
 | The crash record | `docs/adr/0007-crash-record.md` |
 | Releases and compatibility (accepted, not implemented yet) | `docs/adr/0010-releases-and-compatibility.md` |
+| Core bootloader and signed updates (proposed) | `docs/adr/0011-core-bootloader.md` |
 | MQTT: topics, verbs, recipes (operator guide) | `docs/mqtt.md` |
 | The block switch (operator guide) | `docs/switch.md` |
 | Modbus register map (generated) | `docs/modbus_map.md` |

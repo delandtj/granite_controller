@@ -25,6 +25,9 @@ land pattern for U3 that takes the STM32G070 (LQFP) or the STM32G0B1CEU6
 (UFQFPN, 512 KB), J7 with more room, USART2 pads. Two order sets and what to
 check: fab-archive/core-c13/README.md.**
 
+**Core bootloader (G0B1 cores only): design proposed 2026-12-31, waiting for
+the user's review, no code yet: firmware/docs/adr/0011-core-bootloader.md.**
+
 **Immersion frames (node / infra / end frame, plane carrier)? Read
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
