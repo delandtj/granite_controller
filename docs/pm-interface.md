@@ -192,8 +192,8 @@ ID table (module resistor to GND, host 10k pull-up to 3V3, 1k series,
 | 2.2k | 0.18 | reserved |
 | 4.7k | 0.32 | reserved |
 | 10k | 0.50 | PM-19V-200W rev 0.1 |
-| 22k | 0.69 | PM-19V-250W |
-| 47k | 0.82 | reserved |
+| 22k | 0.69 | PM-19V-250W rev A, B |
+| 47k | 0.82 | PM-19V-250W-C |
 | open | 1.00 | no module |
 
 ## Gap and part heights

@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-28)
+# Handoff - granite-plane (updated 2026-12-30)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -13,8 +13,9 @@ docs/integration-metal-provider-handoff.md: decisions so far (controller
 owns the switch, RB5009 VLAN mapping), the MQTT broker question, what is
 still to decide.**
 
-**Designing the PM rev C module (second pod's 48 modules)? Read
-docs/pm-rev-c-handoff.md: why, the fixed interface, what to decide first.**
+**PM rev C module (second pod's 48 modules): designed 2026-12-30, not
+ordered or tested. Spec and bench test list docs/pm-19v-250w-c.md, order
+files fab-archive/pm-19v-250w-c.**
 
 **Immersion frames (node / infra / end frame, plane carrier)? Read
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping

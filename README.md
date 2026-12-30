@@ -22,7 +22,7 @@ on top of granite_controller's history, so both histories are here.
   and routing scripts), pp.kicad_sym, pp48.pretty, pp48.3dshapes; its
   schematic engine is also used by pm-19v-250w-b, and the attic boards
   use its libraries.
-- power/pm-19v-250w, power/pm-19v-250w-b: the port module. power/pm-bench-carrier: bench
+- power/pm-19v-250w, -b, -c: the port module (C is built from B's board). power/pm-bench-carrier: bench
   carrier for one module. power/tools: module mount geometry.
 - mech: the mechanical side. mech/frame: the 3D-printed pod frames
   (node, infra and end frame, plane carrier), FreeCAD models and

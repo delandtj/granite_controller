@@ -22,7 +22,9 @@ the wider bench history is docs/handoff.md.
   - R9 and R10 together: 37.4k C850978 and 2.55k C852702, 19.04 V
     (18.69-19.32 V). Never R9 alone.
   - U2 / U3: no drop-in at JLC. MCP65R41 is push-pull, not usable.
-    TPS3701 has another pinout (layout change). Open: how to source.
+    TPS3701 has another pinout (layout change).
+  - Decided the same day (user): new layout with TPS3701, rev C, instead of
+    more -B: docs/pm-19v-250w-c.md.
 - Fab sets are generated, checked and committed (master b77862c and
   earlier); the PM-B set is in fab-archive/fd-batch2 since 80281ba.
 - JLC's "Reorder" of the batch 1 orders is refused (parts out of stock),

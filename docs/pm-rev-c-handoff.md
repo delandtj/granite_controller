@@ -1,5 +1,11 @@
 # PM-19V-250W rev C: start here
 
+**Designed 2026-12-30: docs/pm-19v-250w-c.md is the spec, order files in
+fab-archive/pm-19v-250w-c. Not built or tested.** Decided there: two TPS3701
+(decision 1), ID 47k (4), LEDs (6). Not changed: forced continuous mode (3),
+no VIN bleed (2), no cap across the OV divider (5). The rest of this file is the state before
+the design.
+
 Restart point for the next port module, written 2026-11-26 for a design
 start on 2026-11-27. Self-contained; the wider bench history is
 docs/handoff.md, the order that triggered this is docs/fd-batch2-order.md.
