@@ -1,4 +1,4 @@
-# Handoff - granite-plane (updated 2026-12-30)
+# Handoff - granite-plane (updated 2026-12-31)
 
 Read this first, then README.md and docs/adr/0005-chained-plane-boards.md.
 
@@ -13,10 +13,10 @@ docs/integration-metal-provider-handoff.md: decisions so far (controller
 owns the switch, RB5009 VLAN mapping), the MQTT broker question, what is
 still to decide.**
 
-**PM rev C module (second pod's 48 modules): designed 2026-12-30, not
-tested. The user's JLC order was cancelled in the audit: JLC took the board
-for 2 designs. It is one (one outline, 67 parts once each), so the files stay
-as they are. Whether it has been placed again is not recorded. Spec and bench test list docs/pm-19v-250w-c.md, order
+**PM rev C module (second pod's 48 modules): designed 2026-12-30,
+ordered at JLC (planned: 50), not built or tested. JLC's audit cancelled the
+first order, taking the board for 2 designs (it is one: one outline, 67 parts
+once each); the user placed it again and it went through (2026-12-31). Spec and bench test list docs/pm-19v-250w-c.md, order
 files fab-archive/pm-19v-250w-c.**
 
 **Core C13: both sets ordered at JLC by the user on 2026-12-30 (planned: 12
