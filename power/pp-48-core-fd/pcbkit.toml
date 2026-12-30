@@ -7,6 +7,7 @@
 # 56 x 72 mm: the rev1 core (x 52-100) without the tile input plus an 8 mm right margin (x 100-108) for
 # the chain OUT header
 # J301 on B (same height as the units' headers) and the right-hand holes; XT30 at the bottom edge.
+# C13 (2026-12-30): tools/core_c13.sh on the C12 board; tools/core_g0b1.py for the G0B1 fab set.
 # Board flow (tools in ../pp-48-fd/tools): gensch.py core -> netlist -> mkboard -> outline -> setrules ->
 # place_core.py -> route_core.sh.
 
@@ -60,6 +61,8 @@ ground = { net = "GND", width = 0.4 }
 # fitting each EasyEDA footprint's numbered pads onto ours (method checked against pcbkit's own
 # LQFP-48 / SOIC-8 / SOIC-4 entries). Still check the JLC placement preview.
 corrections = [
+    ["^LQFP_UFQFPN-48_7x7mm_P0.5mm_LQFP$", "C529338", 270, 0.0, 0.0],     # U3 G070: as KiCad's LQFP-48
+    ["^LQFP_UFQFPN-48_7x7mm_P0.5mm_UFQFPN$", "C2829190", 270, 0.0, 0.0],  # U3 G0B1: fitted 2026-12-30, EasyEDA pad 1 where the LQFP has it
     ["^PinHeader_2x02_P2.54mm_Vertical$", "C492419", 270, 0.0, 0.0],      # termination header: fitted 2026-11-05 (EasyEDA pad 1 lower left); symmetric, so only the pin-1 mark turns
     ["^Crystal_SMD_3225-4Pin_3.2x2.5mm$", "C7424755", 0, 0.0, 0.0], # 8 MHz Y1: no EasyEDA footprint for this part; SMD3225-4P as C9010 (fitted, 0). JLC places it by package: check pin 1 in the preview
     # CAN FD parts, fitted 2026-11-04 (EasyEDA pads onto ours):

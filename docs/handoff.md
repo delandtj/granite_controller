@@ -17,6 +17,11 @@ still to decide.**
 ordered or tested. Spec and bench test list docs/pm-19v-250w-c.md, order
 files fab-archive/pm-19v-250w-c.**
 
+**Core C13: drawn 2026-12-30, not ordered, built or approved. C12 with one
+land pattern for U3 that takes the STM32G070 (LQFP) or the STM32G0B1CEU6
+(UFQFPN, 512 KB), J7 with more room, USART2 pads. Two order sets and what to
+check: fab-archive/core-c13/README.md.**
+
 **Immersion frames (node / infra / end frame, plane carrier)? Read
 docs/handoff-frames.md. 2026-11-27: frames now take 3 x 10 self-tapping
 screws (no heat-set inserts), infra and end frames have flood openings,
@@ -190,9 +195,10 @@ boards are the same and any board can be last:
 - ADR 0005 decision 4 already asks for the cap at R30; the series resistor
   and the 3V3 caps are new. The core's 5 ms reset pulse is long enough.
 
-### Core rev C12 (in master since 2026-12-27, NOT ordered)
+### Core rev C12 (NOT ordered; followed by C13 on 2026-12-30)
 
-power/pp-48-core-fd in master is C12 now. The cores in hand are batch 2:
+power/pp-48-core-fd in master is C13 since 2026-12-30; C12's KiCad source is
+at commit 4752353, its fab set stays in fab-archive/core-c12. The cores in hand are batch 2:
 fab files in fab-archive/fd-batch2, KiCad source at commit 428a0c4. **12 cores in one JLC order** (user,
 2026-12-27; for bigger orders another fab is possible, then the BOM needs
 manufacturer part numbers, it only has LCSC numbers). Order sheet with the
@@ -210,7 +216,7 @@ checks before paying: fab-archive/core-c12/README.md.
   The fab set is in fab-archive/core-c12/.
 - Copper: power/pp-48-fd/tools/core_c12.py on the batch 2 board after
   fdsync.py. gensch.py core also rewrites firmware/plane-core-fd-pins.toml
-  with an old ADR0 comment: revert that file.
+  (its ADR0 comment is right since C13).
 - **J7 (SWD on 2.54 mm) fits, but barely** (user, 2026-12-27, looking at the
   layout). Leave it as it is for this order. Give it more room in the next
   core revision (and tidy the 3V3 hump at C18 / C20 on the back), and try a header in it before fitting one for good.
@@ -308,10 +314,12 @@ Bench and firmware
   (2026-11-12)
 
 Hardware next revs and orders
-- G0B1CCT6 for the second order: LCSC stock, pcbkit variant, ADR 0002
+- G0B1 for the later pods. JLC, 2026-12-30: CCT6 22 pieces ($13.70), CET6
+  263 ($22), CEU6 1245 ($5.00, the one core C13 is drawn for). To prove the
+  firmware: a CET6 on a core in hand (U5 and Y2 off). ADR 0002
   flash layout for 256 KB, plane-boot then link updates. G070 cores
   stay on SWD (image ~54 KB, over the 52 KB slot). (2026-11-25)
-- core-fd next rev: DNP SWD header, USART2 and BOOT0 / NRST test pads.
+- core-fd next rev: done in C13 (BOOT0 = SWCLK and NRST are on J7).
   (2026-11-25: core-fd next rev)
 - unit-fd next rev: 10 nF on each TCA6424A /RESET (U5 pin 28), with
   the core's EXP_RSTN pulse raised to 5 ms. (2026-12-14)

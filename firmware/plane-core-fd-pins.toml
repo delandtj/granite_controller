@@ -26,6 +26,20 @@ mode = "input, EXTI falling"
 use = "MCP2518FD U5 nINT (100k pull-up R34); G070 build"
 
 [[pin]]
+port = "PA2"
+pin = 13
+net = "UART_TX"
+mode = "USART2_TX AF1"
+use = "test pad TP1 (core C13 on): ROM bootloader port; the firmware leaves it in reset"
+
+[[pin]]
+port = "PA3"
+pin = 14
+net = "UART_RX"
+mode = "USART2_RX AF1"
+use = "test pad TP2 (core C13 on): ROM bootloader port; the firmware leaves it in reset"
+
+[[pin]]
 port = "PA4"
 pin = 15
 net = "MCP_CS"
@@ -167,4 +181,4 @@ use = "8 MHz HSE crystal (fixed)"
 
 # not connected (pins 29 / 32 are not bonded on the G070; PA9 / PA10 on the G0B1, left open)
 [unused]
-pins = [1, 2, 3, 12, 13, 14, 19, 20, 21, 22, 27, 29, 30, 31, 32, 40, 41, 42, 43, 44, 45, 46]
+pins = [1, 2, 3, 12, 19, 20, 21, 22, 27, 29, 30, 31, 32, 40, 41, 42, 43, 44, 45, 46]

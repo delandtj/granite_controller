@@ -121,6 +121,10 @@ ordered (handoff "Boards ordered": rev C only).
      $0.11).
    - **G0B1 build**: STM32G0B1CCT6 in the same footprint, FDCAN1 on
      PB8 / PB9; MCP2518FD and its crystal not fitted.
+     Since core C13 (2026-12-30) U3's land pattern also takes the
+     UFQFPN-48, and the G0B1 build is the STM32G0B1CEU6 (512 KB,
+     C2829190): the CCT6 was at 22 pieces. Same pin numbers, the belly
+     pad is GND.
    - ISO1044 RXD drives both the MCP2518FD RXCAN and PB8; ISO1044 TXD
      is driven by the MCP2518FD TXCAN or PB9, never both (the G0B1
      build does not fit the MCP2518FD, the G070 firmware leaves PB9 in

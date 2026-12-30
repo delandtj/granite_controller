@@ -218,6 +218,129 @@
 			)
 			(embedded_fonts no)
 		)
+		(symbol "Connector:TestPoint"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0.762)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "TP"
+				(at 0 6.858 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "TestPoint"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "test point"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "test point tp"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "Pin* Test*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "TestPoint_0_1"
+				(circle
+					(center 0 3.302)
+					(radius 0.762)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "TestPoint_1_1"
+				(pin passive line
+					(at 0 0 90)
+					(length 2.54)
+					(name "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
 		(symbol "Connector_Generic:Conn_01x05"
 			(pin_names
 				(offset 1.016)
@@ -4452,14 +4575,6 @@
 		(uuid "ab40f479-322e-526d-b2c2-67fb1a8ab83d")
 	)
 	(no_connect
-		(at 220.98 132.08)
-		(uuid "c8b503cf-94d4-596a-9cd9-a7b174293427")
-	)
-	(no_connect
-		(at 220.98 134.62)
-		(uuid "d31e34b0-0acc-574a-8974-8d56b14c65da")
-	)
-	(no_connect
 		(at 220.98 165.1)
 		(uuid "09ff4c2e-a52d-5671-99a3-7938626f018f")
 	)
@@ -4791,6 +4906,26 @@
 		)
 		(uuid "8124c083-0957-5c9a-a125-f33ecfb1a3e8")
 	)
+	(label "UART_TX"
+		(at 261.62 218.44 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "ee741599-e7ef-5d72-9897-9331882c04aa")
+	)
+	(label "UART_RX"
+		(at 271.78 218.44 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "2a632b35-a072-523a-8389-9904d6226e86")
+	)
 	(label "MCP_INT"
 		(at 220.98 127 0)
 		(effects
@@ -4800,6 +4935,26 @@
 			(justify left bottom)
 		)
 		(uuid "bc680800-dd54-5d0e-a451-513cda0f6960")
+	)
+	(label "UART_TX"
+		(at 220.98 132.08 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "3cd0a46b-f885-5e77-87ca-decd214408ca")
+	)
+	(label "UART_RX"
+		(at 220.98 134.62 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "2f5a2e9b-adfc-58b3-bd8d-d43088fbcac6")
 	)
 	(label "MCP_CS"
 		(at 220.98 137.16 0)
@@ -5014,7 +5169,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_QFP:LQFP-48_7x7mm_P0.5mm"
+		(property "Footprint" "pp48:LQFP_UFQFPN-48_7x7mm_P0.5mm_LQFP"
 			(at 203.2 165.1 0)
 			(hide yes)
 			(show_name no)
@@ -5038,7 +5193,7 @@
 				(justify left)
 			)
 		)
-		(property "Description" "plane MCU (G070 build; STM32G0B1CCT6 in the G0B1 build, same footprint): CAN_RX / CAN_TX (PB8/PB9), SPI1 to the MCP2518FD (PA4-PA7, nINT PA0), I2C2 master to the mux and the units (PA11/PA12), SWD on PA13/PA14"
+		(property "Description" "plane MCU (G070 build; STM32G0B1CEU6 or any LQFP-48 STM32G0B1 without the N suffix in the G0B1 build, same land pattern, tools/core_g0b1.py): CAN_RX / CAN_TX (PB8/PB9), SPI1 to the MCP2518FD (PA4-PA7, nINT PA0), I2C2 master to the mux and the units (PA11/PA12), SWD on PA13/PA14"
 			(at 203.2 165.1 0)
 			(hide yes)
 			(show_name no)
@@ -6214,6 +6369,279 @@
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
 					(reference "J7")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector:TestPoint")
+		(at 261.62 218.44 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "2e0c2fc9-bfdc-5b63-a5de-94e3fa341c9e")
+		(property "Reference" "TP1"
+			(at 265.152 215.138 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "TX"
+			(at 264.652 217.678 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm"
+			(at 261.62 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 261.62 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" "USART2 pads: TX"
+			(at 261.62 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "LCSC" ""
+			(at 261.62 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "2e9305e8-1931-5c57-a39b-04be095f5eeb")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
+					(reference "TP1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector:TestPoint")
+		(at 271.78 218.44 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "9f9b8f41-169f-5c1c-8c42-fe1ee4e452c5")
+		(property "Reference" "TP2"
+			(at 275.312 215.138 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "RX"
+			(at 274.812 217.678 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm"
+			(at 271.78 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 271.78 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" "USART2 pads: RX"
+			(at 271.78 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "LCSC" ""
+			(at 271.78 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "7b6de845-b2d6-56cc-bad1-622737ca5e80")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
+					(reference "TP2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector:TestPoint")
+		(at 281.94 218.44 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "f883f147-5992-54e7-93fc-3218748503e6")
+		(property "Reference" "TP3"
+			(at 285.472 215.138 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 285.472 217.678 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm"
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" "USART2 pads: GND"
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "LCSC" ""
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "0cac36b5-a67b-5b7f-8152-4470b988f37e")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
+					(reference "TP3")
 					(unit 1)
 				)
 			)
@@ -10234,7 +10662,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 160.02 187.96 90)
+		(at 281.94 218.44 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -10244,6 +10672,86 @@
 		(dnp no)
 		(uuid "1e269b29-b0a3-53ad-8b72-d722d6791f82")
 		(property "Reference" "#PWR3029"
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 281.94 222.885 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Datasheet" ""
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Description" ""
+			(at 281.94 218.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "29536737-37ca-5d98-bf05-b5fc43efaa5c")
+		)
+		(instances
+			(project "pp-48-core-fd"
+				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
+					(reference "#PWR3029")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 160.02 187.96 90)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "ae70b3a4-9a19-5985-acd1-3021ddfd776b")
+		(property "Reference" "#PWR3030"
 			(at 160.02 187.96 90)
 			(hide yes)
 			(show_name no)
@@ -10301,12 +10809,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "29536737-37ca-5d98-bf05-b5fc43efaa5c")
+			(uuid "eea696a0-d9f4-5f93-bbb2-1e963d08209d")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3029")
+					(reference "#PWR3030")
 					(unit 1)
 				)
 			)
@@ -10322,8 +10830,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "ae70b3a4-9a19-5985-acd1-3021ddfd776b")
-		(property "Reference" "#PWR3030"
+		(uuid "b3c3fa83-5124-549c-99f4-6822e35e72c7")
+		(property "Reference" "#PWR3031"
 			(at 160.02 185.42 90)
 			(hide yes)
 			(show_name no)
@@ -10381,12 +10889,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "eea696a0-d9f4-5f93-bbb2-1e963d08209d")
+			(uuid "2e52bd8c-21a5-50df-9854-a416f54e5fb5")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3030")
+					(reference "#PWR3031")
 					(unit 1)
 				)
 			)
@@ -10402,8 +10910,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "b3c3fa83-5124-549c-99f4-6822e35e72c7")
-		(property "Reference" "#PWR3031"
+		(uuid "b9db6fcf-325c-52db-8a87-3e75198171dc")
+		(property "Reference" "#PWR3032"
 			(at 160.02 182.88 90)
 			(hide yes)
 			(show_name no)
@@ -10461,12 +10969,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "2e52bd8c-21a5-50df-9854-a416f54e5fb5")
+			(uuid "d94e6773-2488-5ed1-8362-7ba678518c29")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3031")
+					(reference "#PWR3032")
 					(unit 1)
 				)
 			)
@@ -10482,8 +10990,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "b9db6fcf-325c-52db-8a87-3e75198171dc")
-		(property "Reference" "#PWR3032"
+		(uuid "416ac901-2b6d-5dd8-9016-c7024fec9dfb")
+		(property "Reference" "#PWR3033"
 			(at 320.04 123.19 0)
 			(hide yes)
 			(show_name no)
@@ -10541,12 +11049,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "d94e6773-2488-5ed1-8362-7ba678518c29")
+			(uuid "a527b429-1618-504d-9db9-39aba99d3ab7")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3032")
+					(reference "#PWR3033")
 					(unit 1)
 				)
 			)
@@ -10562,8 +11070,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "416ac901-2b6d-5dd8-9016-c7024fec9dfb")
-		(property "Reference" "#PWR3033"
+		(uuid "022ac485-7ad1-59a9-9d23-ff0adb123957")
+		(property "Reference" "#PWR3034"
 			(at 312.42 92.71 0)
 			(hide yes)
 			(show_name no)
@@ -10621,12 +11129,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "a527b429-1618-504d-9db9-39aba99d3ab7")
+			(uuid "ec3978c5-e0f9-5a18-afdf-bc0eebc5b880")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3033")
+					(reference "#PWR3034")
 					(unit 1)
 				)
 			)
@@ -10642,8 +11150,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "022ac485-7ad1-59a9-9d23-ff0adb123957")
-		(property "Reference" "#PWR3034"
+		(uuid "c3d1824d-6784-5d50-9ead-44664118ae6b")
+		(property "Reference" "#PWR3035"
 			(at 302.26 133.35 0)
 			(hide yes)
 			(show_name no)
@@ -10701,12 +11209,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "ec3978c5-e0f9-5a18-afdf-bc0eebc5b880")
+			(uuid "af71f43f-b9d3-54cf-ae15-85a64e515f8d")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3034")
+					(reference "#PWR3035")
 					(unit 1)
 				)
 			)
@@ -10722,8 +11230,8 @@
 		(on_board no)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "c3d1824d-6784-5d50-9ead-44664118ae6b")
-		(property "Reference" "#PWR3035"
+		(uuid "f9d9900f-12ca-5c62-a09b-327df0282264")
+		(property "Reference" "#PWR3036"
 			(at 287.02 133.35 0)
 			(hide yes)
 			(show_name no)
@@ -10781,12 +11289,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "af71f43f-b9d3-54cf-ae15-85a64e515f8d")
+			(uuid "5b4aa06f-311b-5aee-83e6-f4692882d373")
 		)
 		(instances
 			(project "pp-48-core-fd"
 				(path "/e5bb253a-b09b-543d-a2f4-5ed9bcf7917b/35c9a518-b263-5fb9-9a0b-4b5185df8808"
-					(reference "#PWR3035")
+					(reference "#PWR3036")
 					(unit 1)
 				)
 			)

@@ -31,8 +31,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// Nets the MCU does not drive: debug, crystal and reset.
-const FIXED: &[&str] = &["NRST", "SWDIO", "SWCLK", "OSC_IN", "OSC_OUT"];
+/// Nets the firmware does not drive: debug, crystal, reset and the ROM
+/// bootloader's USART2 test pads (core C13 on).
+const FIXED: &[&str] = &["NRST", "SWDIO", "SWCLK", "OSC_IN", "OSC_OUT", "UART_TX", "UART_RX"];
 
 /// The two link features, with the pin module, the generated pin map
 /// and the linker script each one builds against.

@@ -58,6 +58,7 @@ CORE_PINS = {
     "24": "PRESS_TRIG",              # PB12: edges retrigger the press deadline (docs/press-deadline-line.md)
     "25": "MUX_RST",                 # PB13
     "26": "LED_RUN",                 # PB14
+    "13": "UART_TX", "14": "UART_RX",   # PA2 / PA3 USART2: test pads TP1 / TP2 (the ROM bootloader's port)
     "38": "EXP_RSTN",                # PD0 open drain: the units' TCA6424A /RESET (R30 pull-ups on the units)
     "37": "ADR0", "39": "ADR1", "28": "ADR2",   # PA15 / PD1 / PA8 straps (DIP switch SW1 to GND, R20-22 up)
 }
@@ -78,8 +79,10 @@ PIN_USE = {
     "24": ("PB12", "output push-pull", "toggle to retrigger the press deadline U301 (~1 s); never toggle when no press runs"),
     "25": ("PB13", "output push-pull", "high = mux reset, all channels off (Q6 inverts; 100k pull-down)"),
     "26": ("PB14", "output push-pull", "heartbeat LED, high = on"),
+    "13": ("PA2", "USART2_TX AF1", "test pad TP1 (core C13 on): ROM bootloader port; the firmware leaves it in reset"),
+    "14": ("PA3", "USART2_RX AF1", "test pad TP2 (core C13 on): ROM bootloader port; the firmware leaves it in reset"),
     "38": ("PD0", "output open-drain", "low = reset every unit's TCA6424A (bused, pull-ups on the units)"),
-    "37": ("PA15", "input", "address strap ADR0: pulled up, DIP switch SW1 ON = 0; CAN node id = ADR[2:0] (ADR 0006)"),
+    "37": ("PA15", "input", "address strap ADR0: pulled up, DIP switch SW1 ON = 1 (firmware reads low as 1, all OFF = 0x30, since 2026-12-14); CAN node id = ADR[2:0] (ADR 0006)"),
     "39": ("PD1", "input", "address strap ADR1"),
     "28": ("PA8", "input", "address strap ADR2"),
     "35": ("PA13", "SWDIO", "debug (fixed)"),
@@ -127,9 +130,9 @@ def block(N=2, tile=True):
     b = Block("MCU")
     X, Y = 160 * G, 130 * G            # U3 origin
     nets = mcu_nets(N, tile)
-    u = b.sym("U3", "MCU_ST_STM32G0:STM32G070CBTx", "STM32G070CBT6", "Package_QFP:LQFP-48_7x7mm_P0.5mm", nets,
+    u = b.sym("U3", "MCU_ST_STM32G0:STM32G070CBTx", "STM32G070CBT6", "pp48:LQFP_UFQFPN-48_7x7mm_P0.5mm_LQFP", nets,
               at=(X, Y), fields={"LCSC": "C529338"}, ref_at=(20.05, -49.53),
-              desc="plane MCU (G070 build; STM32G0B1CCT6 in the G0B1 build, same footprint): CAN_RX / CAN_TX (PB8/PB9), SPI1 to the MCP2518FD (PA4-PA7, nINT PA0), I2C2 master to the mux and the units (PA11/PA12), SWD on PA13/PA14")
+              desc="plane MCU (G070 build; STM32G0B1CEU6 or any LQFP-48 STM32G0B1 without the N suffix in the G0B1 build, same land pattern, tools/core_g0b1.py): CAN_RX / CAN_TX (PB8/PB9), SPI1 to the MCP2518FD (PA4-PA7, nINT PA0), I2C2 master to the mux and the units (PA11/PA12), SWD on PA13/PA14")
     pin = lambda n: u.pin_xy(n)
 
     # ---------------------------------------------------------- +3V3 rail and decoupling (top); VREF+ (pin 5) on its own symbol
@@ -195,13 +198,20 @@ def block(N=2, tile=True):
     for num, net in (("1", "NRST"), ("2", "SWCLK"), ("3", "SWDIO")):
         b.tie(net, ("J7", num), 180)
 
+    # USART2 on bare pads: a blank part boots its ROM bootloader, so a 3.3 V USB-serial adapter can flash it
+    for i, (ref, net, what) in enumerate((("TP1", "UART_TX", "TX"), ("TP2", "UART_RX", "RX"), ("TP3", "GND", "GND"))):
+        b.sym(ref, "Connector:TestPoint", what, "TestPoint:TestPoint_Pad_D1.5mm", {"1": net}, at=((206 + 8 * i) * G, 172 * G),
+              desc="USART2 pads: " + what, bom=False)
+        if net != "GND":
+            b.tie(net, (ref, "1"), 270)
+
     # ---------------------------------------------------------- signal pins: ports for the sheet's nets, labels for
     # the local ones (straps, U5's SPI), on whichever side the pin is
     for num, net in sorted(nets.items(), key=lambda kv: int(kv[0])):
         if net in ("SCL2", "SDA2"): continue
         if net in RIGHT_PORTS or net in SHAPES:
             b.port(net, shape(net), side="right" if u.pin_out(num) == (1, 0) else "left", pos=("U3", num))
-        elif net.startswith("ADR") or net in MCP_NETS:
+        elif net.startswith(("ADR", "UART_")) or net in MCP_NETS:
             b.tie(net, ("U3", num), 0 if u.pin_out(num) == (1, 0) else 180)
 
     # ---------------------------------------------------------- run LED (right, below the pins), wired from PB14
