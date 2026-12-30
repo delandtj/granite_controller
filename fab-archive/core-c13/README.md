@@ -1,8 +1,9 @@
 # Core C13: order sheet
 
-C12 with a land pattern for U3 that takes two chips. Drawn 2026-12-30, not
-ordered, nothing built or tested, layout not yet approved by the user. C12's
-set stays in fab-archive/core-c12 (KiCad source: commit 4752353).
+C12 with a land pattern for U3 that takes two chips. Drawn 2026-12-30.
+**Both sets ordered at JLC by the user on 2026-12-30** (planned: 12 `g070`,
+5 `g0b1`; the exact quantities are in the JLC orders). Nothing built or tested
+yet: work through "First board" when they arrive. C12's set stays in fab-archive/core-c12 (KiCad source: commit 4752353).
 
 | Set | U3 | For |
 |---|---|---|
@@ -31,13 +32,21 @@ Board settings: as the batch 2 core order (4 layers, parts on both sides).
 - Not touched: the Fly-Buck and its noise fixes, the isolation gap, the
   connectors, the outline, the holes.
 
-## Before paying
+## JLC checks
 
-- [ ] Layout looked over by the user.
-- [ ] JLC preview: U3's pin 1 dot at the upper left (by the triangle), the
+Seen in JLC's top view of the `g0b1` set on 2026-12-30: U3 is the flat
+package, its pin 1 dot at the marked corner (JLC's view is turned a quarter
+clockwise: upper right there); U5 and Y2 empty as meant. J2, J3 and J301 are
+on the bottom, so not in that view; the BOM has 61 lines (`g070`: 64).
+
+To check again in JLC's DFM result, which comes after the order:
+
+- [ ] Both sets, both sides: U3's pin 1 at the upper left (by the triangle),
+      J2, J3 and J301 on the bottom with their open ends off the edge, the
       rest as on the C12 sheet (D2, pin 1 of U1, U2, U5, U6, C1).
 - [ ] JLC may ask about U3's long pads: they are meant, two packages share them.
-- [ ] Stock again on the day (2026-12-30: all lines fine for 15 g070, 30 g0b1).
+- [ ] For a reorder: stock again on the day (2026-12-30: all lines fine for
+      15 g070, 30 g0b1).
 
 ## First board
 

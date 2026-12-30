@@ -1,7 +1,8 @@
 # Core rev C12: order sheet
 
 12 assembled cores (user, 2026-12-27), one JLC order, replacing the batch 2
-cores whose Fly-Buck U2 resets the units' expanders. Not ordered yet.
+cores whose Fly-Buck U2 resets the units' expanders. Never ordered:
+core C13 was ordered instead on 2026-12-30 (../core-c13/README.md).
 
 Upload from `pp-48-core-fd/`: the gerbers zip, the BOM csv and the CPL csv.
 Made with `pcbkit jlcfab` from power/pp-48-core-fd. If JLC

@@ -14,10 +14,13 @@ owns the switch, RB5009 VLAN mapping), the MQTT broker question, what is
 still to decide.**
 
 **PM rev C module (second pod's 48 modules): designed 2026-12-30, not
-ordered or tested. Spec and bench test list docs/pm-19v-250w-c.md, order
+tested. The user's JLC order was cancelled in the audit: JLC took the board
+for 2 designs. It is one (one outline, 67 parts once each), so the files stay
+as they are. Whether it has been placed again is not recorded. Spec and bench test list docs/pm-19v-250w-c.md, order
 files fab-archive/pm-19v-250w-c.**
 
-**Core C13: drawn 2026-12-30, not ordered, built or approved. C12 with one
+**Core C13: both sets ordered at JLC by the user on 2026-12-30 (planned: 12
+`g070` for the first two pods, 5 `g0b1` to test firmware on), not built or tested. C12 with one
 land pattern for U3 that takes the STM32G070 (LQFP) or the STM32G0B1CEU6
 (UFQFPN, 512 KB), J7 with more room, USART2 pads. Two order sets and what to
 check: fab-archive/core-c13/README.md.**
@@ -195,7 +198,7 @@ boards are the same and any board can be last:
 - ADR 0005 decision 4 already asks for the cap at R30; the series resistor
   and the 3V3 caps are new. The core's 5 ms reset pulse is long enough.
 
-### Core rev C12 (NOT ordered; followed by C13 on 2026-12-30)
+### Core rev C12 (never ordered: C13 was, on 2026-12-30)
 
 power/pp-48-core-fd in master is C13 since 2026-12-30; C12's KiCad source is
 at commit 4752353, its fab set stays in fab-archive/core-c12. The cores in hand are batch 2:
