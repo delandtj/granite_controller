@@ -20,7 +20,13 @@ Pre-crimped AWG 28 was the preference. It does not work here:
 
 - No non-PVC pre-crimped GH, PH or 2.54 mm lead was found. JST's
   AGHGH28K305 is UL1571, which is PVC (not allowed in the fluid).
-- The longest catalog GH lead found is 305 mm. W_FP needs up to 0.6 m.
+- Length is no longer the problem: W_FP is 0.25 m (user, 2026-12-31), the
+  estimate was 0.6 m.
+- Candidate found 2026-12-31: MKTechnic GH4P-DPF-L30, GH 4p to four single
+  2.54 mm female housings, 30 cm, AWG 28, $7.32 for 50. Two things to ask
+  before ordering: **is the insulation free of PVC** (silicone is accepted in
+  PAO; the page does not say), and does the plug mate with SM04B-GHS-TB, with
+  the latch. If it is PVC it is for the bench only.
 
 So one halogen-free AWG 28 flat cable makes both W_LINK and W_FP. To
 stay pre-crimped, have a cable house make 8 pieces of W_FP, non-PVC, once
@@ -108,7 +114,8 @@ The motherboard's header is on the other side of the plane (user,
 - J2 / J52 sit 3.5 mm from the unit's bottom edge and exit over it. The
   cable turns round that edge, and round the bar if it runs there.
   Leave room below the plane for the bend.
-- Start at 0.6 m, make one, route it, then cut the other seven:
+- 0.25 m, measured on the frame (user, 2026-12-31). Make one, route it, then
+  cut the other seven. The estimate before that, 0.6 m, for the record:
 
   | Part of the run | Worst case |
   |-----------------|-----------:|

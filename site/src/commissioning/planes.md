@@ -213,7 +213,7 @@ Per slot:
   input, a barrel plug at the node end. **Open**: the plug is not
   chosen yet (jack not measured, no plug rated for the node's 6.3 A
   found); meter the jack's polarity before the first plug goes in.
-- **Front panel**: a 4-wire cable, about 0.6 m, from J2 (slot A) or
+- **Front panel**: a 4-wire cable, about 0.25 m, from J2 (slot A) or
   J52 (slot B) to the motherboard's front-panel header: 1 PWR_SW,
   2 RST_SW, 3 PLED+, 4 PLED-, to AXB35-03 header pins 6, 7, 2 and 4.
   JST GH at the slot, single 2.54 mm housings at the motherboard.

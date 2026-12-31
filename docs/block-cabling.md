@@ -62,7 +62,7 @@ Cabled:
 | W8 | 1 | distribution block | CUI DQD50-48-S12-T, 1 +Vin, 2 -Vin | 2 x 0.75 mm2 | screw terminal, 0.4 Nm max | 0.6-0.9 A |
 | W9 | 1 | DQD50, 6 +Vout, 5 -Vout | switch 12 V inlet | 2 x 0.75 mm2 | screw terminal, barrel plug | up to 2.5 A |
 | W_19V | 8 | unit J1 / J51 | node DC-045D jack | 2 x 14 AWG | screw terminal, barrel plug | 6.3 A at the node's 120 W maximum; the slot can give 13.2 A |
-| W_FP | 8 | unit J2 / J52 | motherboard front-panel header | 4 x 28 AWG ribbon, 0.6 m | JST GH 4p, 2.54 mm housing | signal |
+| W_FP | 8 | unit J2 / J52 | motherboard front-panel header | 4 x 28 AWG ribbon, 0.25 m | JST GH 4p, 2.54 mm housing | signal |
 | W_LINK | 1 | controller-fd J15 | core J2 | 6-way ribbon, 0.35 m | 2x3 IDC socket both ends | about 0.2 A at 12 V |
 | W_CHAIN | 1 | core J301 | unit 1 J301 | 14-way ribbon, 0.15 m | 2x7 male IDC plug, 2x7 IDC socket | signal |
 | W_CORELINK | 1 | core J3 | unit 1 link plug | 6-way ribbon, 0.15 m | 2x3 male IDC plug, 2x3 IDC socket | about 0.2 A at 12 V |
@@ -72,8 +72,8 @@ Cabled:
 
 Not a cable: two jumper caps on JP301 of unit 4 terminate the link.
 
-What to buy is in `docs/block-bom.md`. The front-panel cable is 0.6 m
-because the motherboard's header is on the other side of the plane.
+What to buy is in `docs/block-bom.md`. The front-panel cable is 0.25 m,
+measured on the frame by the user (2026-12-31); the estimate was 0.6 m.
 
 Ribbon lengths follow the pod layout (pitch 41.6 mm, 216 mm frame, core
 in the infra frame). The power leads are still placeholders (0.3-0.4 m

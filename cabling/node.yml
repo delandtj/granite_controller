@@ -48,7 +48,7 @@ cables:
     notes: node 6.3 A at its 120 W maximum; slot limit 13.2 A at 250 W
   W_FP:
     gauge: 28 AWG
-    length: 0.6
+    length: 0.25
     colors: [RD, GY, GY, GY]
     notes: 4 ways of halogen-free ribbon, stripe = pin 1, round the plane to the header; PLED is polarised
 

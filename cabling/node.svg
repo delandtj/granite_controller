@@ -139,7 +139,7 @@
 <polygon fill="none" stroke="black" points="720.67,-352.5 720.67,-376.25 929.08,-376.25 929.08,-352.5 720.67,-352.5"/>
 <text xml:space="preserve" text-anchor="start" x="799" y="-359.5" font-family="arial" font-size="14.00">28 AWG</text>
 <polygon fill="none" stroke="black" points="929.08,-352.5 929.08,-376.25 1120.25,-376.25 1120.25,-352.5 929.08,-352.5"/>
-<text xml:space="preserve" text-anchor="start" x="1007.42" y="-359.5" font-family="arial" font-size="14.00">0.6 m</text>
+<text xml:space="preserve" text-anchor="start" x="1007.42" y="-359.5" font-family="arial" font-size="14.00">0.25 m</text>
 <text xml:space="preserve" text-anchor="start" x="643.21" y="-337.75" font-family="arial" font-size="14.00"> </text>
 <text xml:space="preserve" text-anchor="start" x="578.33" y="-318" font-family="arial" font-size="14.00">UNIT_FP:1:PWR_SW</text>
 <text xml:space="preserve" text-anchor="start" x="769.38" y="-318" font-family="arial" font-size="14.00"> &#160;&#160;&#160;&#160;1:RD &#160;&#160;&#160;</text>

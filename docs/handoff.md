@@ -19,8 +19,9 @@ first order, taking the board for 2 designs (it is one: one outline, 67 parts
 once each); the user placed it again and it went through (2026-12-31). Spec and bench test list docs/pm-19v-250w-c.md, order
 files fab-archive/pm-19v-250w-c.**
 
-**Core C13: both sets ordered at JLC by the user on 2026-12-30 (planned: 12
-`g070` for the first two pods, 5 `g0b1` to test firmware on), not built or tested. C12 with one
+**Core C13: only the `g0b1` set is ordered (JLC, 2026-12-30, planned: 5, to
+test firmware on). The `g070` set, 12 for the first two pods, is NOT ordered
+(user, 2026-12-31). Nothing built or tested. C12 with one
 land pattern for U3 that takes the STM32G070 (LQFP) or the STM32G0B1CEU6
 (UFQFPN, 512 KB), J7 with more room, USART2 pads. Two order sets and what to
 check: fab-archive/core-c13/README.md.**
@@ -201,7 +202,7 @@ boards are the same and any board can be last:
 - ADR 0005 decision 4 already asks for the cap at R30; the series resistor
   and the 3V3 caps are new. The core's 5 ms reset pulse is long enough.
 
-### Core rev C12 (never ordered: C13 was, on 2026-12-30)
+### Core rev C12 (never ordered; followed by C13)
 
 power/pp-48-core-fd in master is C13 since 2026-12-30; C12's KiCad source is
 at commit 4752353, its fab set stays in fab-archive/core-c12. The cores in hand are batch 2:
@@ -329,6 +330,10 @@ Hardware next revs and orders
   (2026-11-25: core-fd next rev)
 - unit-fd next rev: 10 nF on each TCA6424A /RESET (U5 pin 28), with
   the core's EXP_RSTN pulse raised to 5 ms. (2026-12-14)
+- unit-fd next rev: replace the front-panel JST GH (J2 / J52). Too fiddly to
+  crimp, pre-crimped leads hard to find (user, 2026-12-31). First candidate
+  JST PH 4p, 2.0 mm; check that it fits the 8.25 mm the GH takes and clears
+  the frame clips. The 50 units in hand keep GH: docs/block-bom.md.
 - PM boards next rev: COILANK land for the coil. (2026-11-23)
 - Batch 1 boards: decide the slot-FET rework. Pod: protection outside
   the fluid, frames checked before filling. (2026-11-12)

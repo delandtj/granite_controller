@@ -227,7 +227,7 @@ the input strip.
 
 Four wires per node, from the slot to the motherboard's front-panel
 header. The header is on the other side of the plane, so the cable is
-about 0.6 m: a JST GH 4p housing at the slot, single 2.54 mm
+about 0.25 m: a JST GH 4p housing at the slot, single 2.54 mm
 Dupont-style housings (one per wire) at the motherboard. The AXB35-03
 pinout and its power LED drive are below (from the board's layout and
 schematic). PWR_SW and RST_SW go on the switch pins that are not

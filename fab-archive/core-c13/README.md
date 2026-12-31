@@ -1,8 +1,9 @@
 # Core C13: order sheet
 
 C12 with a land pattern for U3 that takes two chips. Drawn 2026-12-30.
-**Both sets ordered at JLC by the user on 2026-12-30** (planned: 12 `g070`,
-5 `g0b1`; the exact quantities are in the JLC orders). Nothing built or tested
+**Only the `g0b1` set is ordered** (JLC, 2026-12-30, SMT026123066780; planned: 5,
+the exact quantity is in the JLC order). **The `g070` set is not ordered**
+(user, 2026-12-31). Nothing built or tested
 yet: work through "First board" when they arrive. C12's set stays in fab-archive/core-c12 (KiCad source: commit 4752353).
 
 | Set | U3 | For |
@@ -39,9 +40,13 @@ package, its pin 1 dot at the marked corner (JLC's view is turned a quarter
 clockwise: upper right there); U5 and Y2 empty as meant. J2, J3 and J301 are
 on the bottom, so not in that view; the BOM has 61 lines (`g070`: 64).
 
-To check again in JLC's DFM result, which comes after the order:
+JLC's placement pictures of the `g0b1` order, both sides, were checked against
+the board file on 2026-12-31: pin 1 or polarity of every polarised part is right.
+JLC asked about D1 and J6; both are right as drawn (D1's cathode is on VIN).
 
-- [ ] Both sets, both sides: U3's pin 1 at the upper left (by the triangle),
+To check if the `g070` set is ordered:
+
+- [ ] Both sides: U3's pin 1 at the upper left (by the triangle),
       J2, J3 and J301 on the bottom with their open ends off the edge, the
       rest as on the C12 sheet (D2, pin 1 of U1, U2, U5, U6, C1).
 - [ ] JLC may ask about U3's long pads: they are meant, two packages share them.
